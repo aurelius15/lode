@@ -51,6 +51,17 @@ jobs:
       - run: make test
       - name: build (CGO_ENABLED=0)
         run: make build
+
+  # Cold cross-compiles of four platforms are slow; run them in parallel.
+  cross:
+    name: cross
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
       - name: cross-compile release platforms
         run: make cross
 
@@ -102,7 +113,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [lint, test, race, integration, macos]
+    needs: [lint, test, race, cross, integration, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
