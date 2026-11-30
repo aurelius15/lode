@@ -29,6 +29,15 @@ var (
 	Tab4     = key.NewBinding(key.WithKeys("4"))
 )
 
+// List and grid bindings (SPEC §6.1).
+var (
+	SortPrev = key.NewBinding(key.WithKeys("<"), key.WithHelp("<", "previous sort column"))
+	SortNext = key.NewBinding(key.WithKeys(">"), key.WithHelp(">", "next sort column"))
+	SortDir  = key.NewBinding(key.WithKeys("S"), key.WithHelp("S", "sort direction"))
+	Left     = key.NewBinding(key.WithKeys("left"), key.WithHelp("←", "column left"))
+	Right    = key.NewBinding(key.WithKeys("right"), key.WithHelp("→", "column right"))
+)
+
 // Home screen bindings.
 var (
 	Check      = key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "check connection"))

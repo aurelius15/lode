@@ -4,16 +4,15 @@ package home
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/spinner"
-	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/aurelius15/lode/internal/backend"
 	"github.com/aurelius15/lode/internal/config"
+	"github.com/aurelius15/lode/internal/tui/components/filterbar"
 	"github.com/aurelius15/lode/internal/tui/keys"
 	"github.com/aurelius15/lode/internal/tui/status"
 	"github.com/aurelius15/lode/internal/tui/theme"
@@ -65,9 +64,8 @@ type Model struct {
 	selected string // name of the highlighted connection
 	offset   int    // first visible list row
 
-	filter    textinput.Model
-	filtering bool
-	sideOn    bool
+	filter filterbar.Model
+	sideOn bool
 
 	statuses map[string]status.Status
 	spinner  spinner.Model
@@ -86,16 +84,12 @@ type Model struct {
 
 // New creates the home screen for cfg.
 func New(t *theme.Theme, cfg *config.Config, checker CheckFunc) Model {
-	ti := textinput.New()
-	ti.Prompt = "/ "
-	ti.Placeholder = "filter"
-	ti.CharLimit = 128
 	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot))
 	sp.Style = t.Accent
 	m := Model{
 		theme:    t,
 		checker:  checker,
-		filter:   ti,
+		filter:   filterbar.New(t),
 		sideOn:   true,
 		statuses: map[string]status.Status{},
 		spinner:  sp,
@@ -140,7 +134,7 @@ func (m *Model) Status(name string) status.Status { return m.statuses[name] }
 func (m *Model) Spinner() string { return m.spinner.View() }
 
 // Filtering reports whether the filter input has focus.
-func (m *Model) Filtering() bool { return m.filtering }
+func (m *Model) Filtering() bool { return m.filter.Focused() }
 
 // Selected returns the highlighted connection, if any.
 func (m *Model) Selected() *config.Connection {
@@ -155,7 +149,7 @@ func (m *Model) Selected() *config.Connection {
 // SetSize sets the screen size.
 func (m *Model) SetSize(w, h int) {
 	m.width, m.height = w, h
-	m.filter.Width = max(w/2, 10)
+	m.filter.SetWidth(w / 2)
 	m.ensureVisible()
 }
 
@@ -273,28 +267,18 @@ func (m *Model) summary() string {
 }
 
 func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
-	if m.filtering {
-		switch {
-		case key.Matches(msg, keys.Esc):
-			m.filtering = false
-			m.filter.Blur()
-			m.filter.SetValue("")
+	if m.filter.Focused() {
+		res, cmd := m.filter.Update(msg)
+		switch res {
+		case filterbar.Move:
+			if msg.Type == tea.KeyUp {
+				m.move(-1)
+			} else {
+				m.move(1)
+			}
+		case filterbar.Changed, filterbar.Cleared:
 			m.rebuild()
-			return nil
-		case msg.Type == tea.KeyEnter:
-			m.filtering = false
-			m.filter.Blur()
-			return nil
-		case msg.Type == tea.KeyUp:
-			m.move(-1)
-			return nil
-		case msg.Type == tea.KeyDown:
-			m.move(1)
-			return nil
 		}
-		var cmd tea.Cmd
-		m.filter, cmd = m.filter.Update(msg)
-		m.rebuild()
 		return cmd
 	}
 
@@ -312,11 +296,10 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	case key.Matches(msg, keys.Bottom):
 		m.move(len(m.rows))
 	case key.Matches(msg, keys.Filter):
-		m.filtering = true
 		return m.filter.Focus()
 	case key.Matches(msg, keys.Esc):
 		if m.filter.Value() != "" {
-			m.filter.SetValue("")
+			m.filter.Clear()
 			m.rebuild()
 		}
 	case key.Matches(msg, keys.Enter):
@@ -381,7 +364,7 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 
 // rebuild recomputes the visible rows from the config and the filter.
 func (m *Model) rebuild() {
-	q := strings.ToLower(strings.TrimSpace(m.filter.Value()))
+	q := m.filter.Query()
 	m.rows = m.rows[:0]
 	for _, k := range backend.Kinds {
 		var group []row
@@ -411,15 +394,7 @@ func (m *Model) rebuild() {
 }
 
 func matches(c *config.Connection, q string) bool {
-	if q == "" {
-		return true
-	}
-	for _, s := range []string{c.Name, string(c.Type), string(c.Env)} {
-		if strings.Contains(strings.ToLower(s), q) {
-			return true
-		}
-	}
-	return false
+	return filterbar.Matches(q, c.Name, string(c.Type), string(c.Env))
 }
 
 func (m *Model) selectedIndex() int {

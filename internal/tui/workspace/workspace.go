@@ -1,7 +1,7 @@
 // Package workspace is the shell shared by every connection workspace: the
-// env-coloured header with tabs, the tab body and the status bar (SPEC §6.1).
-//
-// In M1 every tab is a placeholder; M2+ plug real tabs in per kind.
+// env-coloured header with tabs, the active tab's body and the status bar
+// (SPEC §6.1). Kind-specific packages (sqlws, later redisws / kafkaws)
+// provide the tabs.
 package workspace
 
 import (
@@ -23,27 +23,78 @@ import (
 // GoHomeMsg asks the app to return to the connection picker.
 type GoHomeMsg struct{}
 
+// CopyMsg asks the app to copy text to the clipboard.
+type CopyMsg struct{ Text string }
+
+// Tab is the content of one workspace tab.
+//
+// Commands returned by a tab run like any Bubble Tea command, and their
+// messages are routed back to the same tab (see Msg), so several open
+// workspaces never see each other's results. CopyMsg and GoHomeMsg go to
+// the app. Tabs must not use tea.Sequence (its message cannot be routed).
+type Tab interface {
+	// Key handles a key press and reports whether it used it; unused esc
+	// takes the user home.
+	Key(msg tea.KeyMsg) (tea.Cmd, bool)
+	// Update handles everything else: results of the tab's own commands,
+	// and mouse events with coordinates relative to the tab body.
+	Update(msg tea.Msg) tea.Cmd
+	// View renders the body: height lines of exactly width cells.
+	View(width, height int) string
+	// Status is the status-bar message (left side).
+	Status() (text string, isErr bool)
+	// Hints are the key hints for the status bar (right side).
+	Hints() []components.Hint
+	// Help is the tab's part of the help overlay for its current view.
+	Help() []components.HelpSection
+	// Capturing reports whether a text input has focus; plain keys then go
+	// to the tab, not to the global bindings (SPEC §6.2 focus rule).
+	Capturing() bool
+	// Activate is called when the tab becomes visible; it may start or
+	// resume loading.
+	Activate() tea.Cmd
+	// Deactivate is called when the tab is hidden; it cancels in-flight
+	// requests (SPEC §8).
+	Deactivate()
+	// Cancel cancels the running user operation (ctrl+c) and reports
+	// whether there was one.
+	Cancel() bool
+}
+
+// Closer releases a workspace's resources (backend connections). It may
+// block briefly, so it runs in a tea.Cmd.
+type Closer func() error
+
 // Model is one open workspace. It is kept alive while the app runs so tab
 // state survives switching connections.
 type Model struct {
-	theme  *theme.Theme
-	conn   config.Connection
-	kind   backend.Kind
-	tabs   []string
-	active int
+	theme   *theme.Theme
+	conn    config.Connection
+	tabs    []Tab
+	names   []string
+	active  int
+	visible bool
+	closer  Closer
 
 	status status.Status
 	spin   string
 	zones  []components.Zone
 	tabsX  int
 
+	message string
+	msgErr  bool
+
 	width, height int
 }
 
-// New creates a workspace for c, opening tab (0-based).
-func New(t *theme.Theme, c config.Connection, tab int) *Model {
+// New creates a workspace for c showing tab (0-based). tabs must match
+// the kind's tab names; close releases the tabs' resources (may be nil).
+func New(t *theme.Theme, c config.Connection, tab int, tabs []Tab, close Closer) *Model {
 	k := backend.KindOf(c.Type)
-	m := &Model{theme: t, conn: c, kind: k, tabs: k.Tabs()}
+	m := &Model{theme: t, conn: c, names: k.Tabs(), tabs: tabs, closer: close}
+	if len(m.tabs) != len(m.names) {
+		panic(fmt.Sprintf("workspace: %d tabs for %d names", len(m.tabs), len(m.names)))
+	}
 	if tab >= 0 && tab < len(m.tabs) {
 		m.active = tab
 	}
@@ -65,14 +116,32 @@ func TabIndex(k backend.Kind, s string) int {
 // Conn returns the workspace's connection.
 func (m *Model) Conn() config.Connection { return m.conn }
 
-// SetConn updates the connection after a config reload.
+// SetConn updates the connection after a config reload that did not change
+// anything the backend depends on.
 func (m *Model) SetConn(c config.Connection) { m.conn = c }
+
+// Reset replaces the connection and the tabs after a config change that
+// affects the backend. It returns the command that closes the old
+// resources and, when the workspace is visible, activates the new tab.
+func (m *Model) Reset(c config.Connection, tabs []Tab, close Closer) tea.Cmd {
+	old := m.shutdown()
+	m.conn, m.tabs, m.closer = c, tabs, close
+	m.message = ""
+	cmds := []tea.Cmd{old}
+	if m.visible {
+		cmds = append(cmds, m.wrap(m.active, m.tabs[m.active].Activate()))
+	}
+	return tea.Batch(cmds...)
+}
 
 // Active returns the active tab index.
 func (m *Model) Active() int { return m.active }
 
 // Tabs returns the tab names.
-func (m *Model) Tabs() []string { return m.tabs }
+func (m *Model) Tabs() []string { return m.names }
+
+// Tab returns the tab at index i.
+func (m *Model) Tab(i int) Tab { return m.tabs[i] }
 
 // SetSize sets the screen size.
 func (m *Model) SetSize(w, h int) { m.width, m.height = w, h }
@@ -80,32 +149,159 @@ func (m *Model) SetSize(w, h int) { m.width, m.height = w, h }
 // SetStatus sets the connection's check status shown in the header.
 func (m *Model) SetStatus(s status.Status, spin string) { m.status, m.spin = s, spin }
 
-// Update handles keys and mouse events.
+// SetMessage shows a transient status-bar message until the next key.
+func (m *Model) SetMessage(s string, isErr bool) { m.message, m.msgErr = s, isErr }
+
+// Show is called when the workspace becomes visible.
+func (m *Model) Show() tea.Cmd {
+	if m.visible {
+		return nil
+	}
+	m.visible = true
+	return m.wrap(m.active, m.tabs[m.active].Activate())
+}
+
+// Hide is called when the user leaves the workspace (home screen).
+func (m *Model) Hide() {
+	if !m.visible {
+		return
+	}
+	m.visible = false
+	m.tabs[m.active].Deactivate()
+}
+
+// Capturing reports whether the active tab has a focused text input.
+func (m *Model) Capturing() bool { return m.tabs[m.active].Capturing() }
+
+// Cancel cancels the active tab's running operation (ctrl+c).
+func (m *Model) Cancel() bool { return m.tabs[m.active].Cancel() }
+
+// Close hides the workspace and returns the command that releases its
+// resources; nil when there is nothing to release.
+func (m *Model) Close() tea.Cmd { return m.shutdown() }
+
+// Closer hides the workspace and returns its resource release function
+// (for quitting, where it runs before the program exits).
+func (m *Model) Closer() Closer {
+	m.Hide()
+	for _, t := range m.tabs {
+		t.Deactivate()
+	}
+	c := m.closer
+	m.closer = nil
+	return c
+}
+
+func (m *Model) shutdown() tea.Cmd {
+	c := m.Closer()
+	if c == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		_ = c()
+		return nil
+	}
+}
+
+// Msg carries a message produced by a tab's command back to that tab.
+type Msg struct {
+	ws  *Model
+	tab int
+	msg tea.Msg
+}
+
+// Workspace returns the workspace the message belongs to.
+func (m Msg) Workspace() *Model { return m.ws }
+
+// wrap routes the messages of cmd back to tab i.
+func (m *Model) wrap(i int, cmd tea.Cmd) tea.Cmd {
+	if cmd == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		switch msg := cmd().(type) {
+		case nil:
+			return nil
+		case tea.BatchMsg:
+			out := make(tea.BatchMsg, 0, len(msg))
+			for _, c := range msg {
+				if w := m.wrap(i, c); w != nil {
+					out = append(out, w)
+				}
+			}
+			return out
+		case CopyMsg, GoHomeMsg:
+			return msg
+		default:
+			return Msg{ws: m, tab: i, msg: msg}
+		}
+	}
+}
+
+// Update handles keys, mouse events and routed messages.
 func (m *Model) Update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
+		return m.handleKey(msg)
+	case tea.MouseMsg:
+		return m.handleMouse(msg)
+	case Msg:
+		if msg.ws != m || msg.tab < 0 || msg.tab >= len(m.tabs) {
+			return nil
+		}
+		return m.wrap(msg.tab, m.tabs[msg.tab].Update(msg.msg))
+	}
+	return nil
+}
+
+func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
+	m.message = ""
+	tab := m.tabs[m.active]
+	if !tab.Capturing() {
 		switch {
 		case keys.TabIndex(msg.String()) >= 0:
 			if i := keys.TabIndex(msg.String()); i < len(m.tabs) {
-				m.active = i
+				return m.switchTo(i)
 			}
+			return nil
 		case key.Matches(msg, keys.NextTab):
-			m.active = (m.active + 1) % len(m.tabs)
+			return m.switchTo((m.active + 1) % len(m.tabs))
 		case key.Matches(msg, keys.PrevTab):
-			m.active = (m.active + len(m.tabs) - 1) % len(m.tabs)
-		case key.Matches(msg, keys.Esc), key.Matches(msg, keys.Home):
-			return func() tea.Msg { return GoHomeMsg{} }
+			return m.switchTo((m.active + len(m.tabs) - 1) % len(m.tabs))
 		}
-	case tea.MouseMsg:
-		if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress && msg.Y == 0 {
+	}
+	cmd, ok := tab.Key(msg)
+	if !ok && key.Matches(msg, keys.Esc) {
+		return func() tea.Msg { return GoHomeMsg{} }
+	}
+	return m.wrap(m.active, cmd)
+}
+
+func (m *Model) switchTo(i int) tea.Cmd {
+	if i == m.active {
+		return nil
+	}
+	m.tabs[m.active].Deactivate()
+	m.active = i
+	return m.wrap(i, m.tabs[i].Activate())
+}
+
+func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
+	if msg.Y == 0 {
+		if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress {
 			for i, z := range m.zones {
 				if z.Contains(msg.X - m.tabsX) {
-					m.active = i
+					return m.switchTo(i)
 				}
 			}
 		}
+		return nil
 	}
-	return nil
+	if msg.Y >= m.height-1 {
+		return nil // status bar
+	}
+	msg.Y--
+	return m.wrap(m.active, m.tabs[m.active].Update(msg))
 }
 
 // View renders the workspace.
@@ -113,28 +309,8 @@ func (m *Model) View() string {
 	if m.width <= 0 || m.height <= 0 {
 		return ""
 	}
-	header := m.header()
-	frameH := max(m.height-2, 2)
-	inner := frameH - 2
-	w := m.width - 2
-	cw := components.ContentWidth(w)
-	tab := m.tabs[m.active]
-	msg := []string{
-		m.theme.Title.Render(tab),
-		"",
-		m.theme.Dim.Render("coming in M2+"),
-	}
-	lines := make([]string, 0, inner)
-	top := max((inner-len(msg))/2, 0)
-	for range top {
-		lines = append(lines, "")
-	}
-	for _, l := range msg {
-		pad := max((cw-lipgloss.Width(l))/2, 0)
-		lines = append(lines, strings.Repeat(" ", pad)+l)
-	}
-	frame := components.Frame(m.theme, frameH, components.Pane{Title: tab, Lines: lines, Width: w})
-	return header + "\n" + frame + "\n" + m.statusBar()
+	body := m.tabs[m.active].View(m.width, max(m.height-2, 2))
+	return m.header() + "\n" + body + "\n" + m.statusBar()
 }
 
 func (m *Model) header() string {
@@ -157,7 +333,7 @@ func (m *Model) header() string {
 		parts = append(parts, st.Inherit(t.ReadOnly).Render(" READ-ONLY "))
 	}
 	left := st.Render(strings.Join(parts, st.Render("  ")))
-	tabs, zones := components.Tabs(t, st, m.tabs, m.active)
+	tabs, zones := components.Tabs(t, st, m.names, m.active)
 	m.zones = zones
 	m.tabsX = max(m.width-lipgloss.Width(tabs), 0)
 	return components.Bar(st, m.width, left, tabs)
@@ -165,29 +341,39 @@ func (m *Model) header() string {
 
 func (m *Model) statusBar() string {
 	t := m.theme
+	tab := m.tabs[m.active]
 	left := ""
-	if m.status.State == status.Failed && m.status.Result.Err != nil {
-		left = " " + t.Error.Render("check failed: "+m.status.Result.Err.Error())
+	text, isErr := tab.Status()
+	switch {
+	case m.message != "":
+		text, isErr = m.message, m.msgErr
+	case text == "" && m.status.State == status.Failed && m.status.Result.Err != nil:
+		text, isErr = "check failed: "+m.status.Result.Err.Error(), true
 	}
-	hints := components.Hints(t, []components.Hint{
-		{Key: "1-4", Desc: "tabs"}, {Key: "h", Desc: "home"}, {Key: "?", Desc: "help"}, {Key: "q", Desc: "quit"},
-	})
-	return components.Bar(t.StatusBar, m.width, left, hints+" ")
+	if text != "" {
+		if isErr {
+			left = " " + t.Error.Render(text)
+		} else {
+			left = " " + text
+		}
+	}
+	hints := append(tab.Hints(), components.Hint{Key: "?", Desc: "help"})
+	return components.Bar(t.StatusBar, m.width, left, components.Hints(t, hints)+" ")
 }
 
 // HelpSections returns the help overlay content for a workspace.
 func (m *Model) HelpSections() []components.HelpSection {
-	tabKeys := make([]components.Hint, 0, len(m.tabs)+1)
-	for i, n := range m.tabs {
+	tabKeys := make([]components.Hint, 0, len(m.names)+1)
+	for i, n := range m.names {
 		tabKeys = append(tabKeys, components.Hint{Key: fmt.Sprint(i + 1), Desc: n})
 	}
 	tabKeys = append(tabKeys, components.Hint{Key: "tab / shift+tab", Desc: "next / previous tab"})
-	return []components.HelpSection{
-		{Title: "Tabs", Keys: tabKeys},
-		{Title: "General", Keys: []components.Hint{
-			{Key: "h / esc", Desc: "back to connections"},
-			{Key: "?", Desc: "toggle help"},
-			{Key: "q / ctrl+c", Desc: "quit"},
-		}},
-	}
+	sections := []components.HelpSection{{Title: "Tabs", Keys: tabKeys}}
+	sections = append(sections, m.tabs[m.active].Help()...)
+	return append(sections, components.HelpSection{Title: "General", Keys: []components.Hint{
+		{Key: "h", Desc: "back to connections"},
+		{Key: "?", Desc: "toggle help"},
+		{Key: "q", Desc: "quit"},
+		{Key: "ctrl+c", Desc: "cancel loading; quit when idle"},
+	}})
 }

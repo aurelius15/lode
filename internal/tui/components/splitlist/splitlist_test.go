@@ -1,0 +1,203 @@
+package splitlist
+
+import (
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
+
+	"github.com/aurelius15/lode/internal/tui/theme"
+)
+
+func init() {
+	lipgloss.SetHasDarkBackground(true)
+	lipgloss.SetColorProfile(termenv.Ascii)
+}
+
+func runes(s string) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)} }
+
+func sample(w, h int) Model {
+	m := New(theme.New(), []Column{{Title: "name"}, {Title: "kind"}, {Title: "rows≈", Right: true}})
+	m.SetSize(w, h)
+	row := func(name, kind string, rows any) Row {
+		text := "–"
+		if n, ok := rows.(int64); ok {
+			text = strings.Repeat("9", int(n%5)+1)
+		}
+		return Row{Key: name, Cells: []Cell{TextCell(name), TextCell(kind), {Text: text, Sort: rows}}}
+	}
+	m.SetRows([]Row{
+		row("orders", "table", int64(250)),
+		row("Users", "table", int64(120)),
+		row("v_totals", "view", nil),
+		row("events", "table", int64(230)),
+	})
+	m.SetSort(0, false)
+	return m
+}
+
+func order(m *Model) string {
+	var keys []string
+	for _, i := range m.view {
+		keys = append(keys, m.rows[i].Key)
+	}
+	return strings.Join(keys, ",")
+}
+
+func TestSortAndCycle(t *testing.T) {
+	m := sample(120, 20)
+	if got := order(&m); got != "events,orders,Users,v_totals" {
+		t.Fatalf("by name: %s", got)
+	}
+	m.Update(runes(">"))
+	m.Update(runes(">"))
+	if col, desc := m.Sort(); col != 2 || desc {
+		t.Fatalf("sort = %d %v", col, desc)
+	}
+	if got := order(&m); got != "Users,events,orders,v_totals" {
+		t.Fatalf("by rows: %s", got)
+	}
+	m.Update(runes("S"))
+	if got := order(&m); got != "orders,events,Users,v_totals" {
+		t.Fatalf("by rows desc (unknown last): %s", got)
+	}
+	m.Update(runes("<"))
+	if col, desc := m.Sort(); col != 1 || desc {
+		t.Fatalf("after <: %d %v", col, desc)
+	}
+	m.Update(runes(">"))
+	m.Update(runes(">"))
+	if col, _ := m.Sort(); col != 0 {
+		t.Fatalf("> should wrap to the first column, got %d", col)
+	}
+}
+
+func TestFilterAndSelection(t *testing.T) {
+	m := sample(120, 20)
+	// The selection (first row in natural order) survives re-sorting.
+	if m.SelectedKey() != "orders" {
+		t.Fatalf("initial selection %q", m.SelectedKey())
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	if m.SelectedKey() != "Users" {
+		t.Fatalf("down: %q", m.SelectedKey())
+	}
+	if _, ok := m.Update(runes("/")); !ok || !m.Filtering() {
+		t.Fatal("/ should focus the filter")
+	}
+	for _, r := range "VIEW" {
+		m.Update(runes(string(r)))
+	}
+	if m.Len() != 1 || m.SelectedKey() != "v_totals" {
+		t.Fatalf("filter on kind: len %d sel %q", m.Len(), m.SelectedKey())
+	}
+	// q is text while filtering.
+	m.Update(runes("q"))
+	if m.Len() != 0 || !strings.Contains(m.View("t", nil), `no rows match "VIEWq"`) {
+		t.Fatalf("no-match view:\n%s", m.View("t", nil))
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.Filtering() || m.FilterValue() != "VIEW" || m.Len() != 1 {
+		t.Fatalf("enter should keep the filter: %q %d", m.FilterValue(), m.Len())
+	}
+	if _, ok := m.Update(tea.KeyMsg{Type: tea.KeyEsc}); !ok || m.FilterValue() != "" || m.Len() != 4 {
+		t.Fatal("esc should clear an applied filter")
+	}
+	if _, ok := m.Update(tea.KeyMsg{Type: tea.KeyEsc}); ok {
+		t.Fatal("esc without a filter belongs to the owner")
+	}
+	if _, ok := m.Update(runes("x")); ok {
+		t.Fatal("unknown keys belong to the owner")
+	}
+	m.Update(runes("G"))
+	if m.SelectedKey() != "v_totals" {
+		t.Fatalf("G: %q", m.SelectedKey())
+	}
+	m.SetRows(m.rows[:2])
+	if m.SelectedKey() != "orders" {
+		t.Fatalf("selection after rows vanished: %q", m.SelectedKey())
+	}
+}
+
+func TestMouse(t *testing.T) {
+	m := sample(120, 20)
+	click := func(x, y int) bool {
+		_, ok := m.Update(tea.MouseMsg{X: x, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+		return ok
+	}
+	if !click(5, firstRow+2) || m.SelectedKey() != "Users" {
+		t.Fatalf("click row: %q", m.SelectedKey())
+	}
+	view := ansi.Strip(m.View("t", nil))
+	header := strings.Split(view, "\n")[headerRow]
+	x := strings.Index(header, "kind")
+	if x < 0 {
+		t.Fatalf("no kind header in %q", header)
+	}
+	click(ansi.StringWidth(header[:x])+1, headerRow)
+	if col, desc := m.Sort(); col != 1 || desc {
+		t.Fatalf("header click: %d %v", col, desc)
+	}
+	click(ansi.StringWidth(header[:x])+1, headerRow)
+	if col, desc := m.Sort(); col != 1 || !desc {
+		t.Fatalf("second header click should reverse: %d %v", col, desc)
+	}
+	m.Update(tea.MouseMsg{Button: tea.MouseButtonWheelDown, Action: tea.MouseActionPress})
+	if m.SelectedKey() == "Users" {
+		t.Fatal("wheel did not move")
+	}
+	if cmd, ok := m.Update(tea.MouseMsg{X: 5, Y: filterRow, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress}); !ok || cmd == nil || !m.Filtering() {
+		t.Fatal("clicking the filter row should focus it")
+	}
+}
+
+func TestSidePanel(t *testing.T) {
+	side := func(w, h int) (string, []string) { return "detail", []string{"side line"} }
+	m := sample(120, 12)
+	if !m.SideVisible() || !strings.Contains(m.View("t", side), "side line") {
+		t.Fatal("side panel should show at 120 columns")
+	}
+	m.Update(runes("v"))
+	if m.SideVisible() || strings.Contains(m.View("t", side), "side line") {
+		t.Fatal("v should hide the side panel")
+	}
+	m = sample(99, 12)
+	if m.SideVisible() {
+		t.Fatal("side panel should hide below 100 columns")
+	}
+}
+
+func TestViewFits(t *testing.T) {
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	defer lipgloss.SetColorProfile(termenv.Ascii)
+	for _, sz := range [][2]int{{60, 8}, {80, 20}, {120, 30}} {
+		m := sample(sz[0], sz[1])
+		m.SetRows(append(m.rows, Row{Key: "long", Cells: []Cell{TextCell(strings.Repeat("very_long_table_name_", 8) + "\x1b[2J")}}))
+		lines := strings.Split(m.View("title", func(w, h int) (string, []string) { return "side", nil }), "\n")
+		if len(lines) != sz[1] {
+			t.Errorf("%v: %d lines", sz, len(lines))
+		}
+		for i, l := range lines {
+			if w := ansi.StringWidth(l); w != sz[0] {
+				t.Errorf("%v: line %d is %d wide: %q", sz, i, w, ansi.Strip(l))
+			}
+			if strings.Contains(ansi.Strip(l), "\x1b") {
+				t.Errorf("control characters reached the view: %q", l)
+			}
+		}
+	}
+}
+
+func TestEmpty(t *testing.T) {
+	m := New(theme.New(), []Column{{Title: "name"}})
+	m.SetSize(80, 10)
+	m.SetEmpty("loading…")
+	if !strings.Contains(m.View("t", nil), "loading…") || m.SelectedKey() != "" {
+		t.Fatal("empty message missing")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyDown}) // must not panic
+}

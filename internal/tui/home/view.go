@@ -66,15 +66,7 @@ func plural(n int, word string) string {
 // listLines renders the filter row and the visible list rows.
 func (m *Model) listLines(w int) []string {
 	t := m.theme
-	var lines []string
-	switch {
-	case m.filtering:
-		lines = append(lines, m.filter.View())
-	case m.filter.Value() != "":
-		lines = append(lines, t.Accent.Render("/ ")+t.Text.Render(m.filter.Value())+t.Dim.Render("  esc clears"))
-	default:
-		lines = append(lines, t.Dim.Render("/ filter"))
-	}
+	lines := []string{m.filter.View()}
 
 	if len(m.rows) == 0 {
 		switch {
@@ -366,7 +358,7 @@ func (m *Model) statusBar() string {
 		left = " " + m.message
 	}
 	var hints []components.Hint
-	if m.filtering {
+	if m.filter.Focused() {
 		hints = []components.Hint{{Key: "enter", Desc: "apply"}, {Key: "esc", Desc: "clear"}, {Key: "↑↓", Desc: "move"}}
 	} else {
 		hints = []components.Hint{

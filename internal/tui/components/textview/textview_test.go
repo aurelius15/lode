@@ -1,0 +1,52 @@
+package textview
+
+import (
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+func TestScrollAndWrap(t *testing.T) {
+	var m Model
+	m.SetText("CREATE TABLE t (\n\tid bigint,\n" + strings.Repeat("word ", 30) + "\n);\n")
+	m.SetSize(40, 3)
+	if m.Lines() < 6 {
+		t.Fatalf("long line not wrapped: %d lines", m.Lines())
+	}
+	if got := m.View(); len(got) != 3 || got[1] != "    id bigint," {
+		t.Fatalf("view = %q", got)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("G")})
+	if m.Top() != m.Lines()-3 || m.View()[2] != ");" {
+		t.Fatalf("G: top %d view %q", m.Top(), m.View())
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	if m.Top() != m.Lines()-3 {
+		t.Fatal("scrolled past the end")
+	}
+	m.Update(tea.MouseMsg{Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress})
+	if m.Top() != m.Lines()-6 {
+		t.Fatalf("wheel up: top %d", m.Top())
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("g")})
+	if m.Top() != 0 {
+		t.Fatal("g did not go to the top")
+	}
+	if m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")}) {
+		t.Fatal("unknown key used")
+	}
+	m.SetSize(200, 3)
+	if m.Lines() != 4 {
+		t.Fatalf("rewrap at 200: %d lines", m.Lines())
+	}
+}
+
+func TestControlCharacters(t *testing.T) {
+	var m Model
+	m.SetSize(40, 5)
+	m.SetText("a \x1b[2J b")
+	if got := m.View()[0]; got != "a �[2J b" {
+		t.Fatalf("view = %q", got)
+	}
+}

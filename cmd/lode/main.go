@@ -12,16 +12,19 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/aurelius15/lode/internal/backend"
+	"github.com/aurelius15/lode/internal/backend/sqldb"
 	"github.com/aurelius15/lode/internal/cli"
 	"github.com/aurelius15/lode/internal/clipboard"
 	"github.com/aurelius15/lode/internal/config"
 	"github.com/aurelius15/lode/internal/secret"
 	"github.com/aurelius15/lode/internal/tui"
+	"github.com/aurelius15/lode/internal/tui/sqlws"
 	"github.com/aurelius15/lode/internal/tui/workspace"
 )
 
@@ -111,10 +114,14 @@ func runTUI(inv cli.Invocation, cfg *config.Config, log *slog.Logger, stderr io.
 	// stdin, so the reply cannot race key input; the result is cached.
 	lipgloss.HasDarkBackground()
 
-	checker := backend.NewChecker(secret.NewResolver(true), cfg.Defaults.Timeout)
+	// One caching resolver for checks and workspaces, so a keychain or
+	// password-manager prompt appears once per source.
+	secrets := secret.NewResolver(true)
+	checker := backend.NewChecker(secrets, cfg.Defaults.Timeout)
 	model := tui.New(tui.Options{
 		Config:  cfg,
 		Checker: loggedCheck(log, checker),
+		OpenSQL: loggedOpenSQL(log, secrets, cfg.Defaults.Timeout),
 		Editor:  cli.EditorCommand,
 		Copy:    clipboard.Copy,
 		Open:    inv.Open,
@@ -138,6 +145,20 @@ func loggedCheck(log *slog.Logger, ch *backend.Checker) cli.CheckFunc {
 			log.Debug("check failed", "conn", c.Name, "err", r.Err, "elapsed", r.Elapsed)
 		}
 		return r
+	}
+}
+
+// loggedOpenSQL opens SQL workspace backends. Only the connection name and
+// the error are logged; errors never contain the secret.
+func loggedOpenSQL(log *slog.Logger, secrets *secret.Resolver, timeout time.Duration) sqlws.OpenFunc {
+	return func(ctx context.Context, c config.Connection) (sqldb.SQL, error) {
+		db, err := backend.OpenSQL(ctx, secrets, &c, timeout)
+		if err != nil {
+			log.Debug("open sql backend failed", "conn", c.Name, "err", err)
+		} else {
+			log.Debug("open sql backend", "conn", c.Name)
+		}
+		return db, err
 	}
 }
 

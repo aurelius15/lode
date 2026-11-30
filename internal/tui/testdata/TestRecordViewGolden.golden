@@ -1,0 +1,30 @@
+ ● orders-prod  postgres 16.4  PROD   READ-ONLY                                   1 Tables  2 Query  3 Activity  4 Info 
+┌ public.orders · row 2 of 100 · page 1 · id ──────────────────────────────────────────────────────────────────────────┐
+│ ▸ id          2                                                                                                      │
+│   user_id     3                                                                                                      │
+│   status      shipped                                                                                                │
+│   total       6.42                                                                                                   │
+│   created_at  2026-02-01 00:34:00+00:00                                                                              │
+│   meta        {                                                                                                      │
+│                 "source": "web",                                                                                     │
+│                 "items": 3                                                                                           │
+│               }                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ id · int8                                                       ↑↓ fields · ←→ rows · y copy value · esc back · ? help 

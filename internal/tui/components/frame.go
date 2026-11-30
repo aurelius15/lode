@@ -127,6 +127,21 @@ func Fit(s string, w int) string {
 	return s
 }
 
+// Align fits s into exactly w cells, truncating with … and padding on the
+// right, or on the left when right is set. It is ANSI-aware.
+func Align(s string, w int, right bool) string {
+	if !right {
+		return Fit(s, w)
+	}
+	if w <= 0 {
+		return ""
+	}
+	if lipgloss.Width(s) > w {
+		s = ansi.Truncate(s, w, "…")
+	}
+	return strings.Repeat(" ", max(w-lipgloss.Width(s), 0)) + s
+}
+
 // PadRight pads s with spaces to w cells without truncating.
 func PadRight(s string, w int) string {
 	if pad := w - lipgloss.Width(s); pad > 0 {

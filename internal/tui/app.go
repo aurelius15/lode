@@ -6,14 +6,19 @@ import (
 	"fmt"
 	"log/slog"
 	"os/exec"
+	"reflect"
+	"sync"
+	"time"
 
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/aurelius15/lode/internal/backend"
 	"github.com/aurelius15/lode/internal/config"
 	"github.com/aurelius15/lode/internal/tui/components"
 	"github.com/aurelius15/lode/internal/tui/home"
 	"github.com/aurelius15/lode/internal/tui/keys"
+	"github.com/aurelius15/lode/internal/tui/sqlws"
 	"github.com/aurelius15/lode/internal/tui/theme"
 	"github.com/aurelius15/lode/internal/tui/workspace"
 )
@@ -24,11 +29,18 @@ const (
 	MinHeight = 10
 )
 
+// closeTimeout bounds how long quitting waits for backends to close.
+const closeTimeout = 2 * time.Second
+
 // Options configures the app.
 type Options struct {
 	Config *config.Config
 	// Checker runs connection checks.
 	Checker home.CheckFunc
+	// OpenSQL opens the backend of a SQL workspace, resolving its password
+	// through the same caching resolver as Checker. Nil: SQL workspaces
+	// report that no backend is available.
+	OpenSQL sqlws.OpenFunc
 	// Reload re-reads the config file. Defaults to config.Load.
 	Reload func(path string) *config.Config
 	// Editor returns the command that edits the config file. Nil disables
@@ -91,13 +103,16 @@ func New(o Options) Model {
 		home:       home.New(t, o.Config, o.Checker),
 		workspaces: map[string]*workspace.Model{},
 	}
+	var show tea.Cmd
 	if o.Open != "" {
 		if c, ok := o.Config.Lookup(o.Open); ok && c.Valid {
-			m.workspaces[c.Name] = workspace.New(t, *c, o.Tab)
+			ws := m.newWorkspace(*c, o.Tab)
+			m.workspaces[c.Name] = ws
 			m.active = c.Name
+			show = ws.Show()
 		}
 	}
-	m.initCmd = m.home.CheckAll()
+	m.initCmd = tea.Batch(m.home.CheckAll(), show)
 	return m
 }
 
@@ -129,11 +144,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.home.Update(msg)
 
+	case workspace.Msg:
+		// Results of a workspace's requests; dropped once it was closed.
+		if ws := msg.Workspace(); m.workspaces[ws.Conn().Name] == ws {
+			return m, ws.Update(msg)
+		}
+		return m, nil
+
 	case home.OpenMsg:
 		return m, m.open(msg.Name)
 
 	case workspace.GoHomeMsg:
-		m.active = ""
+		m.goHome()
 		return m, nil
 
 	case home.ReloadMsg:
@@ -150,17 +172,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.reload("config saved")
 
 	case home.CopyMsg:
-		if m.opts.Copy == nil {
-			return m, nil
-		}
-		text, cp := msg.Text, m.opts.Copy
-		return m, func() tea.Msg { return copyDoneMsg{text: text, err: cp(text)} }
+		return m, m.copy(msg.Text)
+
+	case workspace.CopyMsg:
+		return m, m.copy(msg.Text)
 
 	case copyDoneMsg:
+		text, isErr := copiedMessage(msg.text), false
 		if msg.err != nil {
-			m.home.SetMessage("copy failed: "+msg.err.Error(), true)
+			text, isErr = "copy failed: "+msg.err.Error(), true
+		}
+		if ws := m.current(); ws != nil {
+			ws.SetMessage(text, isErr)
 		} else {
-			m.home.SetMessage(fmt.Sprintf("copied %q", msg.text), false)
+			m.home.SetMessage(text, isErr)
 		}
 		return m, nil
 	}
@@ -168,10 +193,31 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, m.home.Update(msg)
 }
 
+func (m *Model) copy(text string) tea.Cmd {
+	if m.opts.Copy == nil {
+		return nil
+	}
+	cp := m.opts.Copy
+	return func() tea.Msg { return copyDoneMsg{text: text, err: cp(text)} }
+}
+
+// copiedMessage confirms a copy, summarising long or multi-line text.
+func copiedMessage(text string) string {
+	q := fmt.Sprintf("%q", text)
+	if n := len([]rune(text)); n > 60 || len(q) > 70 {
+		return fmt.Sprintf("copied %d characters", n)
+	}
+	return "copied " + q
+}
+
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	// ctrl+c: nothing cancellable runs in M1 (background checks are not a
-	// user operation), so it always quits.
+	// ctrl+c cancels the visible view's running load; with nothing to
+	// cancel it quits (SPEC §6.2). Home-screen checks are background work,
+	// not a user operation.
 	if key.Matches(msg, keys.Cancel) {
+		if ws := m.current(); ws != nil && !m.help && ws.Cancel() {
+			return m, nil
+		}
 		return m.quit()
 	}
 	if m.help {
@@ -181,9 +227,12 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	ws := m.current()
-	// Focus rule: while the filter has focus, plain keys go to it.
+	// Focus rule: while a text input has focus, plain keys go to it.
 	if ws == nil && m.home.Filtering() {
 		return m, m.home.Update(msg)
+	}
+	if ws != nil && ws.Capturing() {
+		return m, ws.Update(msg)
 	}
 	switch {
 	case key.Matches(msg, keys.Quit):
@@ -192,7 +241,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.help = true
 		return m, nil
 	case key.Matches(msg, keys.Home):
-		m.active = ""
+		m.goHome()
 		return m, nil
 	}
 	if ws != nil {
@@ -201,9 +250,47 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, m.home.Update(msg)
 }
 
+// quit stops background work and closes every backend (waiting at most
+// closeTimeout) before the program exits.
 func (m Model) quit() (tea.Model, tea.Cmd) {
 	m.home.Stop()
-	return m, tea.Quit
+	var closers []workspace.Closer
+	for _, ws := range m.workspaces {
+		if c := ws.Closer(); c != nil {
+			closers = append(closers, c)
+		}
+	}
+	if len(closers) == 0 {
+		return m, tea.Quit
+	}
+	return m, func() tea.Msg {
+		closeAll(closers, closeTimeout)
+		return tea.QuitMsg{}
+	}
+}
+
+// closeAll runs the closers in parallel and waits at most d for them.
+func closeAll(closers []workspace.Closer, d time.Duration) {
+	var wg sync.WaitGroup
+	for _, c := range closers {
+		wg.Go(func() { _ = c() })
+	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(d):
+	}
+}
+
+func (m *Model) goHome() {
+	if ws := m.current(); ws != nil {
+		ws.Hide()
+	}
+	m.active = ""
 }
 
 func (m *Model) current() *workspace.Model {
@@ -218,35 +305,74 @@ func (m *Model) open(name string) tea.Cmd {
 	if !ok || !c.Valid {
 		return nil
 	}
-	if _, ok := m.workspaces[name]; !ok {
-		ws := workspace.New(m.theme, *c, 0)
-		ws.SetSize(m.width, m.height)
+	ws, ok := m.workspaces[name]
+	if !ok {
+		ws = m.newWorkspace(*c, 0)
 		m.workspaces[name] = ws
 	}
 	m.active = name
 	m.log.Debug("open workspace", "conn", name)
-	return nil
+	return ws.Show()
+}
+
+// newWorkspace builds the workspace and its tabs for c.
+func (m *Model) newWorkspace(c config.Connection, tab int) *workspace.Model {
+	tabs, closer := m.content(c)
+	ws := workspace.New(m.theme, c, tab, tabs, closer)
+	ws.SetSize(m.width, m.height)
+	return ws
+}
+
+// content returns the tabs of a connection's workspace: real tabs where a
+// milestone built them, placeholders elsewhere.
+func (m *Model) content(c config.Connection) ([]workspace.Tab, workspace.Closer) {
+	k := backend.KindOf(c.Type)
+	if k == backend.KindSQL {
+		return sqlws.New(sqlws.Options{
+			Theme:   m.theme,
+			Conn:    c,
+			Open:    m.opts.OpenSQL,
+			Timeout: m.home.Config().Defaults.Timeout,
+		})
+	}
+	return workspace.Placeholders(m.theme, k), nil
+}
+
+// sameConn reports whether two configs of a connection are the same for
+// its backend (the position in the file aside).
+func sameConn(a, b config.Connection) bool {
+	a.Index, a.Line, b.Index, b.Line = 0, 0, 0, 0
+	return reflect.DeepEqual(a, b)
 }
 
 func (m *Model) reload(msg string) tea.Cmd {
 	cfg := m.opts.Reload(m.home.Config().Path)
-	cmd := m.home.SetConfig(cfg)
+	cmds := []tea.Cmd{m.home.SetConfig(cfg)}
 	for name, ws := range m.workspaces {
 		c, ok := cfg.Lookup(name)
-		if !ok || !c.Valid || c.Type != ws.Conn().Type {
+		switch {
+		case !ok || !c.Valid || c.Type != ws.Conn().Type:
+			// Removed, broken or another kind: close it.
+			cmds = append(cmds, ws.Close())
 			delete(m.workspaces, name)
 			if m.active == name {
 				m.active = ""
 			}
-			continue
+		case !sameConn(ws.Conn(), *c):
+			// Changed (URL, password source, env, …): fresh tabs that
+			// reconnect lazily; the old backend is closed.
+			tabs, closer := m.content(*c)
+			cmds = append(cmds, ws.Reset(*c, tabs, closer))
+			m.log.Debug("workspace reset after config change", "conn", name)
+		default:
+			ws.SetConn(*c)
 		}
-		ws.SetConn(*c)
 	}
 	if len(cfg.FileProblems()) == 0 {
 		m.home.SetMessage(msg, false)
 	}
 	m.log.Debug("config reloaded", "path", cfg.Path, "connections", len(cfg.Connections), "problems", len(cfg.Problems))
-	return cmd
+	return tea.Batch(cmds...)
 }
 
 func (m *Model) editConfig() tea.Cmd {

@@ -1,0 +1,30 @@
+ ● orders-prod  postgres 16.4  PROD   READ-ONLY                                   1 Tables  2 Query  3 Activity  4 Info 
+┌ public.orders · DDL (reconstructed) ─────────────────────────────────────────────────────────────────────────────────┐
+│ -- Reconstructed by lode from the system catalog (columns,                                                           │
+│ -- pg_get_constraintdef, pg_get_indexdef); this is not pg_dump output.                                               │
+│ CREATE TABLE public.orders (                                                                                         │
+│     id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,                                                                 │
+│     user_id bigint NOT NULL,                                                                                         │
+│     status text DEFAULT 'pending'::text NOT NULL,                                                                    │
+│     total numeric(10,2),                                                                                             │
+│     created_at timestamp with time zone DEFAULT now() NOT NULL,                                                      │
+│     meta json,                                                                                                       │
+│     CONSTRAINT orders_pkey PRIMARY KEY (id),                                                                         │
+│     CONSTRAINT orders_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id)                                        │
+│ );                                                                                                                   │
+│                                                                                                                      │
+│ CREATE INDEX orders_status_created_idx ON public.orders USING btree (status, created_at);                            │
+│ CREATE INDEX orders_user_id_idx ON public.orders USING btree (user_id);                                              │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+                                                                             ↑↓ scroll · y copy DDL · esc back · ? help 
