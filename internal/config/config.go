@@ -71,6 +71,10 @@ const (
 	DefaultQueryRowLimit = 1000
 	DefaultTimeout       = 5 * time.Second
 	DefaultRefresh       = 3 * time.Second
+	// DefaultKafkaBuffer is the Messages tab ring buffer size (SPEC §6.6).
+	DefaultKafkaBuffer = 5000
+	// MaxKafkaBuffer bounds kafka_buffer: every message is kept in memory.
+	MaxKafkaBuffer = 1_000_000
 )
 
 // Defaults holds global settings.
@@ -78,6 +82,8 @@ type Defaults struct {
 	QueryRowLimit int           `yaml:"query_row_limit"`
 	Timeout       time.Duration `yaml:"timeout"`
 	Refresh       time.Duration `yaml:"refresh"`
+	// KafkaBuffer is how many messages the Kafka Messages tab keeps.
+	KafkaBuffer int `yaml:"kafka_buffer"`
 }
 
 // SASL configures Kafka authentication.

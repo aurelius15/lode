@@ -174,8 +174,16 @@ func TestReadOnlyResolution(t *testing.T) {
 func TestDefaultsApplied(t *testing.T) {
 	c := parse(t, "connections:\n  - name: r\n    type: redis\n    url: redis://localhost:6379\n")
 	requireNoProblems(t, c)
-	if c.Defaults.QueryRowLimit != DefaultQueryRowLimit || c.Defaults.Timeout != DefaultTimeout || c.Defaults.Refresh != DefaultRefresh {
+	if c.Defaults.QueryRowLimit != DefaultQueryRowLimit || c.Defaults.Timeout != DefaultTimeout || c.Defaults.Refresh != DefaultRefresh || c.Defaults.KafkaBuffer != DefaultKafkaBuffer {
 		t.Fatalf("defaults = %+v", c.Defaults)
+	}
+}
+
+func TestKafkaBuffer(t *testing.T) {
+	c := parse(t, "defaults:\n  kafka_buffer: 200\nconnections:\n  - name: k\n    type: kafka\n    brokers: [localhost:9092]\n")
+	requireNoProblems(t, c)
+	if c.Defaults.KafkaBuffer != 200 {
+		t.Fatalf("kafka_buffer = %d", c.Defaults.KafkaBuffer)
 	}
 }
 
@@ -197,6 +205,7 @@ func TestValidationErrors(t *testing.T) {
 		{"bad redis db", "connections:\n  - name: a\n    type: redis\n    url: redis://localhost/x\n", "must be a DB number"},
 		{"bad mode", "connections:\n  - name: a\n    type: redis\n    url: redis://localhost\n    mode: sentinel\n", `mode "sentinel"`},
 		{"kafka no brokers", "connections:\n  - name: a\n    type: kafka\n", "brokers is required"},
+		{"bad kafka_buffer", "defaults:\n  kafka_buffer: 0\n", "kafka_buffer must be between 1 and"},
 		{"kafka bad broker", "connections:\n  - name: a\n    type: kafka\n    brokers: [localhost]\n", `broker "localhost" must be host:port`},
 		{"kafka sasl user", "connections:\n  - name: a\n    type: kafka\n    brokers: [localhost:9092]\n    tls: true\n    sasl:\n      mechanism: scram-sha-256\n      password: env:X\n", "scram-sha-256 needs a username"},
 		{"kafka bad mech", "connections:\n  - name: a\n    type: kafka\n    brokers: [localhost:9092]\n    sasl:\n      mechanism: gssapi\n", `mechanism "gssapi"`},

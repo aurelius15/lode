@@ -1,4 +1,8 @@
 // Package kafka is the Apache Kafka backend (franz-go).
+//
+// Browsing never joins a consumer group and never commits offsets:
+// messages are read with direct partition assignment (SPEC §6.6), so lode
+// has no side effects on the cluster unless the user produces.
 package kafka
 
 import (
@@ -6,6 +10,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,13 +38,20 @@ type Options struct {
 	AWS CredentialsFunc
 	// TLSConfig overrides the TLS settings (tests).
 	TLSConfig *tls.Config
+	// ReadOnly makes Produce refuse (SPEC §7.1); the UI refuses first.
+	ReadOnly bool
 }
 
-// Client wraps a franz-go client and its admin client.
+// Client wraps a franz-go client and its admin client. It implements
+// Kafka.
 type Client struct {
-	cl  *kgo.Client
-	adm *kadm.Client
+	cl       *kgo.Client
+	adm      *kadm.Client
+	opts     []kgo.Opt // connection options, reused by consumers
+	readOnly bool
 }
+
+var _ Kafka = (*Client)(nil)
 
 // Open creates a client for c. It does not connect; the first request does.
 func Open(c *config.Connection, o Options) (*Client, error) {
@@ -65,11 +77,14 @@ func Open(c *config.Connection, o Options) (*Client, error) {
 	if mech != nil {
 		kopts = append(kopts, kgo.SASL(mech))
 	}
-	cl, err := kgo.NewClient(kopts...)
+	// The main client produces (with an explicit partition when asked) and
+	// runs admin requests; it never consumes. Consumers get their own
+	// client per Consume call (direct assignment, no group).
+	cl, err := kgo.NewClient(append(slices.Clone(kopts), kgo.RecordPartitioner(newPartitioner()))...)
 	if err != nil {
 		return nil, err
 	}
-	return &Client{cl: cl, adm: kadm.NewClient(cl)}, nil
+	return &Client{cl: cl, adm: kadm.NewClient(cl), opts: kopts, readOnly: o.ReadOnly}, nil
 }
 
 func mechanism(c *config.Connection, o Options) (sasl.Mechanism, error) {

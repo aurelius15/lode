@@ -20,6 +20,7 @@ defaults:
   query_row_limit: 1000
   timeout: 5s
   refresh: 3s
+  kafka_buffer: 5000              # messages kept by the Kafka Messages tab
 
 connections:
   # - name: local-postgres

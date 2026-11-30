@@ -118,6 +118,30 @@ func OpenSQL(ctx context.Context, res *secret.Resolver, c *config.Connection, ti
 	return db, nil
 }
 
+// OpenKafka resolves c's password with res and prepares a Kafka backend
+// (read-only connections refuse to produce). It does not connect: the
+// first request does, bounded by its own context.
+func OpenKafka(ctx context.Context, res *secret.Resolver, c *config.Connection, timeout time.Duration) (kafka.Kafka, error) {
+	if !c.Valid {
+		return nil, ErrInvalidConfig
+	}
+	if c.Type != config.TypeKafka {
+		return nil, fmt.Errorf("%s is not a Kafka connection", c.Name)
+	}
+	if timeout <= 0 {
+		timeout = config.DefaultTimeout
+	}
+	pw, err := res.Resolve(ctx, c.PasswordSource())
+	if err != nil {
+		return nil, fmt.Errorf("password: %w", err)
+	}
+	cl, err := kafka.Open(c, kafka.Options{Timeout: timeout, Password: pw, ReadOnly: c.IsReadOnly()})
+	if err != nil {
+		return nil, err
+	}
+	return cl, nil
+}
+
 // Result is the outcome of a connection check.
 type Result struct {
 	OK      bool

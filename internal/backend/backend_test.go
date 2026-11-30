@@ -11,6 +11,7 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	"github.com/twmb/franz-go/pkg/kfake"
 
+	"github.com/aurelius15/lode/internal/backend/kafka"
 	"github.com/aurelius15/lode/internal/config"
 	"github.com/aurelius15/lode/internal/secret"
 )
@@ -251,5 +252,33 @@ func TestOpenSQL(t *testing.T) {
 	db, err = OpenSQL(ctx, res, bad, time.Second)
 	if err == nil || db != nil {
 		t.Errorf("bad driver config: db=%v err=%v", db, err)
+	}
+}
+
+func TestOpenKafka(t *testing.T) {
+	ctx := context.Background()
+	res := resolver(map[string]string{"PW": "pw"})
+	k := conn(t, "  - {name: k, type: kafka, brokers: ['localhost:1'], env: prod, sasl: {mechanism: plain, username: u, password: 'env:PW'}, tls: true}\n")
+	cl, err := OpenKafka(ctx, res, k, time.Second)
+	if err != nil || cl == nil {
+		t.Fatalf("open: %v", err)
+	}
+	// env: prod is read-only: the backend refuses to produce on its own.
+	if _, err := cl.Produce(ctx, kafka.ProduceRecord{Topic: "t", Partition: kafka.AllPartitions}); !errors.Is(err, kafka.ErrReadOnly) {
+		t.Errorf("read-only produce: %v", err)
+	}
+	_ = cl.Close()
+
+	missing := conn(t, "  - {name: k, type: kafka, brokers: ['localhost:1'], sasl: {mechanism: plain, username: u, password: 'env:MISSING'}}\n")
+	if _, err := OpenKafka(ctx, res, missing, time.Second); err == nil || !strings.Contains(err.Error(), "password: env:MISSING") {
+		t.Errorf("secret error = %v", err)
+	}
+	redis := conn(t, "  - {name: r, type: redis, url: 'redis://localhost'}\n")
+	if _, err := OpenKafka(ctx, res, redis, time.Second); err == nil {
+		t.Error("redis connection opened as Kafka")
+	}
+	invalid := conn(t, "  - {name: bad, type: kafka}\n")
+	if _, err := OpenKafka(ctx, res, invalid, time.Second); !errors.Is(err, ErrInvalidConfig) {
+		t.Errorf("invalid config: %v", err)
 	}
 }

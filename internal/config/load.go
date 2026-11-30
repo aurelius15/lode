@@ -69,6 +69,7 @@ func defaultDefaults() Defaults {
 		QueryRowLimit: DefaultQueryRowLimit,
 		Timeout:       DefaultTimeout,
 		Refresh:       DefaultRefresh,
+		KafkaBuffer:   DefaultKafkaBuffer,
 	}
 }
 
@@ -78,7 +79,7 @@ func (c *Config) addFile(sev Severity, format string, args ...any) {
 
 var knownTopLevel = []string{"defaults", "connections"}
 
-var knownDefaults = []string{"query_row_limit", "timeout", "refresh"}
+var knownDefaults = []string{"query_row_limit", "timeout", "refresh", "kafka_buffer"}
 
 var knownConnection = []string{"name", "type", "url", "password", "env", "readonly", "mode", "brokers", "tls", "sasl"}
 
@@ -155,6 +156,13 @@ func (c *Config) parseDefaults(raw any) {
 			c.addFile(SeverityError, "defaults: query_row_limit must be positive")
 		} else {
 			c.Defaults.QueryRowLimit = d.QueryRowLimit
+		}
+	}
+	if _, set := m["kafka_buffer"]; set {
+		if d.KafkaBuffer <= 0 || d.KafkaBuffer > MaxKafkaBuffer {
+			c.addFile(SeverityError, "defaults: kafka_buffer must be between 1 and %d", MaxKafkaBuffer)
+		} else {
+			c.Defaults.KafkaBuffer = d.KafkaBuffer
 		}
 	}
 	setDuration := func(key string, v time.Duration, dst *time.Duration) {
