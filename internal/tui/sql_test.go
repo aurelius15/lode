@@ -118,10 +118,11 @@ func TestSQLWorkspaceFlow(t *testing.T) {
 	// Global keys still work inside the data view, and the view survives
 	// switching tabs and going home.
 	m = drive(t, m, keyMsg("2"))
-	if !strings.Contains(view(m), "coming in M3") {
+	if !strings.Contains(view(m), "ctrl+r runs") {
 		t.Fatal("2 did not switch to the Query tab")
 	}
-	m = drive(t, m, keyMsg("1"), keyMsg("h"), keyMsg("enter"))
+	// The editor has focus: plain keys are text until esc leaves it.
+	m = drive(t, m, keyMsg("esc"), keyMsg("1"), keyMsg("h"), keyMsg("enter"))
 	if v := view(m); !strings.Contains(v, "rows 101–200") {
 		t.Fatalf("data view state lost:\n%s", v)
 	}

@@ -120,6 +120,7 @@ func (s *Session) Do(ctx context.Context, fn func(ctx context.Context, db sqldb.
 	}
 	qctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
+	defer context.AfterFunc(s.ctx, cancel)()
 	err = fn(qctx, db)
 	if err != nil && ctx.Err() == nil && errors.Is(qctx.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf("timed out after %s", s.timeout)
@@ -127,9 +128,23 @@ func (s *Session) Do(ctx context.Context, fn func(ctx context.Context, db sqldb.
 	return err
 }
 
-// Close cancels a pending open and closes the backend. Further requests
-// fail with ErrClosed. Closing may wait for running queries, so call it
-// from a tea.Cmd after cancelling them.
+// Run is Do without the request timeout, for the Query tab's statements:
+// they run until they finish or ctx is cancelled (connecting is still
+// bounded by the timeout). Closing the session cancels them.
+func (s *Session) Run(ctx context.Context, fn func(ctx context.Context, db sqldb.SQL) error) error {
+	db, err := s.DB(ctx)
+	if err != nil {
+		return err
+	}
+	qctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(s.ctx, cancel)()
+	return fn(qctx, db)
+}
+
+// Close cancels a pending open and every running request, and closes the
+// backend. Further requests fail with ErrClosed. Closing may wait briefly
+// for cancelled statements to stop, so call it from a tea.Cmd.
 func (s *Session) Close() error {
 	s.mu.Lock()
 	if s.closed {

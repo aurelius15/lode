@@ -1,0 +1,30 @@
+ ● orders-prod  postgres 16.4  PROD   READ-ONLY                                   1 Tables  2 Query  3 Activity  4 Info 
+┌ query · i edits ─────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ select * from users                                                                                                  │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+├ result · 120 rows ·╭────────────────────────────────────────────────────────────────────────────╮────────────────────┤
+│    id  email       │  Export as CSV                                                             │                    │
+│ ▸   1  user1@exampl│                                                                            │                    │
+│     2  user2@exampl│  120 rows of orders-prod.                                                  │                    │
+│     3  user3@exampl│                                                                            │                    │
+│     4  user4@exampl│  > ~/Downloads/orders-prod-20261130-182451.csv                             │                    │
+│     5  user5@exampl│                                                                            │                    │
+│     6  user6@exampl│  enter export · esc cancel                                                 │                    │
+│     7  user7@exampl╰────────────────────────────────────────────────────────────────────────────╯                    │
+│     8  user8@example.com    User 8    {"plan": "free", "age": 28, "langs": ["…  0xdeadbeef08                         │
+│     9  user9@example.com    User 9    {"plan": "free", "age": 29, "langs": ["…  avatar-9                             │
+│    10  user10@example.com   User 10   {"plan": "free", "age": 30, "langs": ["…  NULL                                 │
+│    11  user11@example.com   User 11   {"plan": "free", "age": 31, "langs": ["…  NULL                                 │
+│    12  user12@example.com   User 12   {"plan": "free", "age": 32, "langs": ["…  0xdeadbeef0c                         │
+│    13  user13@example.com   User 13   {"plan": "free", "age": 33, "langs": ["…  avatar-13                            │
+│    14  user14@example.com   NULL      {"plan": "free", "age": 34, "langs": ["…  NULL                                 │
+│    15  user15@example.com   User 15   {"plan": "free", "age": 35, "langs": ["…  NULL                                 │
+│    16  user16@example.com   User 16   {"plan": "free", "age": 36, "langs": ["…  0xdeadbeef10                         │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ 120 rows · 38 ms                                                                                                       

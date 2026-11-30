@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"sync"
 	"time"
@@ -56,6 +57,14 @@ type Options struct {
 	Log *slog.Logger
 	// Theme overrides the default theme.
 	Theme *theme.Theme
+	// HomeDir is the user's home directory: ~ in export paths, the
+	// default export directory ~/Downloads. "" leaves paths relative.
+	HomeDir string
+	// StateDir holds query history (<StateDir>/history/<conn>.sql),
+	// normally ~/.local/state/lode. "" keeps history in memory only.
+	StateDir string
+	// Now is the clock for default export file names; time.Now when nil.
+	Now func() time.Time
 }
 
 // Model is the root Bubble Tea model.
@@ -352,11 +361,20 @@ func (m *Model) newWorkspace(c config.Connection, tab int) *workspace.Model {
 func (m *Model) content(c config.Connection) ([]workspace.Tab, workspace.Closer) {
 	k := backend.KindOf(c.Type)
 	if k == backend.KindSQL {
+		q := sqlws.QueryOptions{
+			RowLimit: m.home.Config().Defaults.QueryRowLimit,
+			Home:     m.opts.HomeDir,
+			Now:      m.opts.Now,
+		}
+		if m.opts.StateDir != "" {
+			q.HistoryDir = filepath.Join(m.opts.StateDir, "history")
+		}
 		return sqlws.New(sqlws.Options{
 			Theme:   m.theme,
 			Conn:    c,
 			Open:    m.opts.OpenSQL,
 			Timeout: m.home.Config().Defaults.Timeout,
+			Query:   q,
 		})
 	}
 	return workspace.Placeholders(m.theme, k), nil

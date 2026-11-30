@@ -241,9 +241,16 @@ func (d *DB) query(ctx context.Context, q string, args ...any) (*ResultSet, erro
 }
 
 func readRows(f Flavor, rows *sql.Rows) (*ResultSet, error) {
+	rs, _, err := readRowsLimit(f, rows, 0)
+	return rs, err
+}
+
+// readRowsLimit reads at most limit rows (limit <= 0: all) and reports
+// whether more rows followed. It does not close rows.
+func readRowsLimit(f Flavor, rows *sql.Rows, limit int) (*ResultSet, bool, error) {
 	cts, err := rows.ColumnTypes()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	rs := &ResultSet{Fields: make([]Field, len(cts))}
 	binary := make([]bool, len(cts))
@@ -252,13 +259,16 @@ func readRows(f Flavor, rows *sql.Rows) (*ResultSet, error) {
 		binary[i] = isBinaryType(f, rs.Fields[i].Type)
 	}
 	for rows.Next() {
+		if limit > 0 && len(rs.Rows) == limit {
+			return rs, true, nil
+		}
 		vals := make([]any, len(cts))
 		ptrs := make([]any, len(cts))
 		for i := range vals {
 			ptrs[i] = &vals[i]
 		}
 		if err := rows.Scan(ptrs...); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		for i, v := range vals {
 			if b, ok := v.([]byte); ok && !binary[i] {
@@ -267,7 +277,7 @@ func readRows(f Flavor, rows *sql.Rows) (*ResultSet, error) {
 		}
 		rs.Rows = append(rs.Rows, vals)
 	}
-	return rs, rows.Err()
+	return rs, false, rows.Err()
 }
 
 // isBinaryType reports whether a driver type name holds raw bytes rather

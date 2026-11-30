@@ -5,9 +5,12 @@ package tui
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/aurelius15/lode/internal/backend"
 	"github.com/aurelius15/lode/internal/backend/sqldb"
@@ -86,6 +89,88 @@ func TestIntegrationSQLWorkspaces(t *testing.T) {
 				t.Fatalf("next namespace:\n%s", v)
 			}
 			t.Logf("tables:\n%s", view(m))
+		})
+	}
+}
+
+// TestIntegrationQueryTab runs, cancels and exports queries through the
+// Query tab on Postgres, MySQL and MariaDB (M3 done-when).
+func TestIntegrationQueryTab(t *testing.T) {
+	if os.Getenv("LODE_TEST_PASSWORD") == "" {
+		t.Skip("LODE_TEST_PASSWORD not set (run via make it)")
+	}
+	old := cmdTimeout
+	cmdTimeout = 10 * time.Second
+	t.Cleanup(func() { cmdTimeout = old })
+
+	cfg := config.Load("../../example.config.yaml")
+	secrets := secret.NewResolver(true)
+	open := func(ctx context.Context, c config.Connection, timeout time.Duration) (sqldb.SQL, error) {
+		return backend.OpenSQL(ctx, secrets, &c, timeout)
+	}
+	cases := map[string]struct{ users, sleep, label string }{
+		"pg-local":      {"public.users", "select pg_sleep(30)", "'User ' || id"},
+		"pg-prod-sim":   {"public.users", "select pg_sleep(30)", "'User ' || id"},
+		"mysql-local":   {"lode.users", "select sleep(30)", "concat('User ', id)"},
+		"mariadb-local": {"lode.users", "select sleep(30)", "concat('User ', id)"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			m := newModel(t, Options{Config: cfg, Checker: func(context.Context, *config.Connection) backend.Result { return backend.Result{} },
+				OpenSQL: open, HomeDir: home, StateDir: t.TempDir()}, 140, 40)
+			defer func() { _, _ = m.quit() }()
+			m = drive(t, openByFilter(t, m, name), keyMsg("2"))
+			m = run(t, m, "select id, email, name from "+tc.users+" order by id")
+			if v := view(m); !strings.Contains(v, "result · 120 rows") || !strings.Contains(v, "user1@example.com") {
+				t.Fatalf("query:\n%s", v)
+			}
+			m = drive(t, m, keyMsg("esc"), keyMsg("e"), keyMsg("enter"))
+			files, _ := filepath.Glob(filepath.Join(home, "Downloads", name+"-*.csv"))
+			if len(files) != 1 {
+				t.Fatalf("export: %v\n%s", files, view(m))
+			}
+			data, _ := os.ReadFile(files[0])
+			if !strings.HasPrefix(string(data), "id,email,name\n1,user1@example.com,User 1\n") {
+				t.Fatalf("csv:\n%.200s", data)
+			}
+
+			// A write: rows affected, or refused on the read-only connection.
+			m = drive(t, m, keyMsg("i"), tea.KeyMsg{Type: tea.KeyCtrlU})
+			m = run(t, m, "update "+tc.users+" set name = upper(name) where id <= 2")
+			v := view(m)
+			if name == "pg-prod-sim" {
+				if !strings.Contains(v, "read-only") {
+					t.Fatalf("read-only write:\n%s", v)
+				}
+			} else {
+				if !strings.Contains(v, "2 rows affected") {
+					t.Fatalf("update:\n%s", v)
+				}
+				// Put the seed back.
+				m = drive(t, m, tea.KeyMsg{Type: tea.KeyCtrlU})
+				m = run(t, m, "update "+tc.users+" set name = "+tc.label+" where id <= 2")
+				if v := view(m); !strings.Contains(v, "2 rows affected") {
+					t.Fatalf("revert:\n%s", v)
+				}
+			}
+
+			// A long statement is cancelled with ctrl+c.
+			cmdTimeout = 50 * time.Millisecond // shorter than a spinner tick
+			m = drive(t, m, tea.KeyMsg{Type: tea.KeyCtrlU})
+			m = run(t, m, tc.sleep)
+			cmdTimeout = 10 * time.Second
+			if !strings.Contains(view(m), "running") {
+				t.Fatalf("not running:\n%s", view(m))
+			}
+			next, cmd := m.Update(keyMsg("ctrl+c"))
+			if cmd != nil {
+				t.Fatal("ctrl+c quit instead of cancelling")
+			}
+			m = next.(Model)
+			if !strings.Contains(view(m), "result · cancelled") {
+				t.Fatalf("cancel:\n%s", view(m))
+			}
 		})
 	}
 }

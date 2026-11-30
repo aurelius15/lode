@@ -368,7 +368,11 @@ func (m *Model) statusBar() string {
 			left = " " + text
 		}
 	}
-	hints := append(tab.Hints(), components.Hint{Key: "?", Desc: "help"})
+	hints := tab.Hints()
+	if !tab.Capturing() {
+		// While a text input has focus, ? is text.
+		hints = append(hints, components.Hint{Key: "?", Desc: "help"})
+	}
 	return components.Bar(t.StatusBar, m.width, left, components.Hints(t, hints)+" ")
 }
 

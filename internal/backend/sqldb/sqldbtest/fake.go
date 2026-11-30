@@ -33,8 +33,10 @@ type Fake struct {
 	// Delay is added to every call (cancelled by ctx).
 	Delay time.Duration
 
-	calls  map[string]int
-	closed bool
+	calls   map[string]int
+	closed  bool
+	queryFn func(stmt string, limit int) (*sqldb.QueryResult, error)
+	queries []string
 }
 
 var _ sqldb.SQL = (*Fake)(nil)
@@ -172,6 +174,75 @@ func (f *Fake) Page(ctx context.Context, ns, table string, after sqldb.PageCurso
 		next.After = []any{rs.Rows[end-1][0]}
 	}
 	return out, next, nil
+}
+
+// SetQuery replaces the default answers of Query.
+func (f *Fake) SetQuery(fn func(stmt string, limit int) (*sqldb.QueryResult, error)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.queryFn = fn
+}
+
+// Queries returns the statements Query ran, oldest first.
+func (f *Fake) Queries() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.queries)
+}
+
+// Query implements sqldb.Querier. By default a statement that only reads
+// returns the sample rows of the first known table it names ("select …
+// from orders"), or one row with the value 1; anything else affects 3
+// rows. Results take 38 ms.
+func (f *Fake) Query(ctx context.Context, stmt string, limit int) (*sqldb.QueryResult, error) {
+	stmt = sqldb.TrimStatement(stmt)
+	if sqldb.Blank(f.flavor, stmt) {
+		return nil, sqldb.ErrEmptyStatement
+	}
+	if err := f.enter(ctx, "Query"); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	f.queries = append(f.queries, stmt)
+	fn := f.queryFn
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(stmt, limit)
+	}
+	res := &sqldb.QueryResult{RowsAffected: -1}
+	res.Elapsed = 38 * time.Millisecond
+	if sqldb.MayWrite(f.flavor, stmt) {
+		res.RowsAffected = 3
+		if f.flavor == sqldb.Postgres {
+			words := strings.Fields(strings.ToUpper(stmt))
+			switch words[0] {
+			case "INSERT":
+				res.Command = "INSERT 0 3"
+			case "UPDATE", "DELETE", "MERGE":
+				res.Command = words[0] + " 3"
+			default:
+				res.RowsAffected = 0
+				res.Command = strings.Join(words[:min(2, len(words))], " ")
+			}
+		}
+		res.SessionReset = sqldb.ChangesSession(f.flavor, stmt)
+		return res, nil
+	}
+	lower := strings.ToLower(stmt)
+	for _, t := range f.tables {
+		rs, ok := f.data[key(t.Namespace, t.Name)]
+		if !ok || !strings.Contains(lower, " "+t.Name) {
+			continue
+		}
+		res.Fields, res.Rows = rs.Fields, rs.Rows
+		if limit > 0 && len(res.Rows) > limit {
+			res.Rows, res.Truncated = res.Rows[:limit], true
+		}
+		return res, nil
+	}
+	res.Fields = []sqldb.Field{{Name: "?column?", Type: "INT4"}}
+	res.Rows = [][]any{{int64(1)}}
+	return res, nil
 }
 
 // Close implements sqldb.SQL.

@@ -118,15 +118,24 @@ func runTUI(inv cli.Invocation, cfg *config.Config, log *slog.Logger, stderr io.
 	// password-manager prompt appears once per source.
 	secrets := secret.NewResolver(true)
 	checker := backend.NewChecker(secrets, cfg.Defaults.Timeout)
+	// Query history lives in ~/.local/state/lode/history; without a home
+	// directory it is kept in memory only.
+	home, _ := os.UserHomeDir()
+	stateDir := ""
+	if home != "" {
+		stateDir = filepath.Join(home, ".local", "state", "lode")
+	}
 	model := tui.New(tui.Options{
-		Config:  cfg,
-		Checker: loggedCheck(log, checker),
-		OpenSQL: loggedOpenSQL(log, secrets),
-		Editor:  cli.EditorCommand,
-		Copy:    clipboard.Copy,
-		Open:    inv.Open,
-		Tab:     tab,
-		Log:     log,
+		HomeDir:  home,
+		StateDir: stateDir,
+		Config:   cfg,
+		Checker:  loggedCheck(log, checker),
+		OpenSQL:  loggedOpenSQL(log, secrets),
+		Editor:   cli.EditorCommand,
+		Copy:     clipboard.Copy,
+		Open:     inv.Open,
+		Tab:      tab,
+		Log:      log,
 	})
 	p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	if _, err := p.Run(); err != nil && !errors.Is(err, tea.ErrProgramKilled) {

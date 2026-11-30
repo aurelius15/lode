@@ -99,6 +99,56 @@ func Frame(t *theme.Theme, height int, panes ...Pane) string {
 	return out.String()
 }
 
+// Section is one part of a Stack.
+type Section struct {
+	Title string
+	// Lines is the content, padded or truncated to the width.
+	Lines []string
+	// Height is the number of content rows.
+	Height int
+}
+
+// Stack renders sections one above the other inside one border of total
+// width w, each titled in the line above it:
+//
+//	┌ query ───────┐
+//	│ content      │
+//	├ result ──────┤
+//	│ content      │
+//	└──────────────┘
+//
+// The height is the sum of the section heights plus one line per section
+// and the bottom border.
+func Stack(t *theme.Theme, w int, sections ...Section) string {
+	if len(sections) == 0 || w < 2 {
+		return ""
+	}
+	b := t.Border.Render
+	inner := w - 2
+	cw := ContentWidth(inner)
+	var out strings.Builder
+	for i, s := range sections {
+		if i == 0 {
+			out.WriteString(b("┌") + titleSegment(t, s.Title, inner) + b("┐"))
+		} else {
+			out.WriteString("\n" + b("├") + titleSegment(t, s.Title, inner) + b("┤"))
+		}
+		for r := range s.Height {
+			line := ""
+			if r < len(s.Lines) {
+				line = s.Lines[r]
+			}
+			out.WriteString("\n" + b("│") + " " + Fit(line, cw))
+			if inner >= 2 {
+				out.WriteString(" ")
+			}
+			out.WriteString(b("│"))
+		}
+	}
+	out.WriteString("\n" + b("└"+strings.Repeat("─", inner)+"┘"))
+	return out.String()
+}
+
 func titleSegment(t *theme.Theme, title string, w int) string {
 	if w <= 0 {
 		return ""

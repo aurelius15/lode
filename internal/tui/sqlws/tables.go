@@ -46,17 +46,20 @@ type Options struct {
 	Conn  config.Connection
 	// Open opens the backend (resolving the password); called lazily.
 	Open OpenFunc
-	// Timeout bounds every request (defaults.timeout).
+	// Timeout bounds every request (defaults.timeout) except the Query
+	// tab's statements.
 	Timeout time.Duration
+	// Query configures the Query tab.
+	Query QueryOptions
 }
 
-// New returns the SQL workspace tabs — Tables, and placeholders for Query
-// (M3), Activity and Info (M7) — and the closer of the shared backend.
+// New returns the SQL workspace tabs — Tables, Query, and placeholders
+// for Activity and Info (M7) — and the closer of the shared backend.
 func New(o Options) ([]workspace.Tab, workspace.Closer) {
 	sess := NewSession(o.Conn, o.Open, o.Timeout)
 	return []workspace.Tab{
 		NewTables(o.Theme, o.Conn, sess),
-		workspace.NewPlaceholder(o.Theme, "Query", "coming in M3"),
+		NewQuery(o.Theme, o.Conn, sess, o.Query),
 		workspace.NewPlaceholder(o.Theme, "Activity", "coming in M7"),
 		workspace.NewPlaceholder(o.Theme, "Info", "coming in M7"),
 	}, sess.Close

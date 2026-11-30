@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aurelius15/lode/internal/config"
@@ -75,12 +76,17 @@ type Browser interface {
 	Page(ctx context.Context, ns, table string, after PageCursor, size int) (*ResultSet, PageCursor, error)
 }
 
-// SQL is a SQL backend. Later milestones extend it with further interfaces
-// (M3: Query; M7: Info, Activity, Cancel) without changing Browser.
+// SQL is a SQL backend. Milestones extend it with further interfaces
+// (M3: Querier; M7: Info, Activity, Cancel) without changing Browser.
 type SQL interface {
 	Browser
+	Querier
 	Close() error
 }
+
+// closeWait bounds how long Close waits for running statements to finish
+// their cancellation (a MySQL KILL QUERY needs the pool).
+const closeWait = 2 * time.Second
 
 // DB is an open SQL connection pool. It implements SQL.
 type DB struct {
@@ -88,6 +94,12 @@ type DB struct {
 	flavor Flavor
 	// defaultNS is the namespace from the URL (MySQL / MariaDB).
 	defaultNS string
+	readOnly  bool
+
+	mu      sync.Mutex
+	running int           // Query calls in progress
+	closing bool          // Close was called
+	drained chan struct{} // closed when running drops to 0 during Close
 }
 
 var _ SQL = (*DB)(nil)
@@ -112,7 +124,7 @@ func Open(c *config.Connection, password secret.Value, timeout time.Duration) (*
 	db.SetMaxOpenConns(4)
 	db.SetMaxIdleConns(2)
 	db.SetConnMaxIdleTime(5 * time.Minute)
-	d := &DB{db: db, flavor: flavor}
+	d := &DB{db: db, flavor: flavor, readOnly: c.IsReadOnly()}
 	if flavor != Postgres {
 		d.defaultNS = c.Database()
 	}
@@ -141,8 +153,27 @@ func (d *DB) Version(ctx context.Context) (string, error) {
 	return shortVersion(v), nil
 }
 
-// Close closes the pool.
-func (d *DB) Close() error { return d.db.Close() }
+// Close closes the pool. Statements still running (whose context the
+// caller cancelled) get up to closeWait to finish their cancellation.
+func (d *DB) Close() error {
+	d.mu.Lock()
+	d.closing = true
+	var wait chan struct{}
+	if d.running > 0 {
+		if d.drained == nil {
+			d.drained = make(chan struct{})
+		}
+		wait = d.drained
+	}
+	d.mu.Unlock()
+	if wait != nil {
+		select {
+		case <-wait:
+		case <-time.After(closeWait):
+		}
+	}
+	return d.db.Close()
+}
 
 // shortVersion trims build suffixes: "16.4 (Debian 16.4-1)" → "16.4",
 // "11.4.4-MariaDB-ubu2404" → "11.4.4".

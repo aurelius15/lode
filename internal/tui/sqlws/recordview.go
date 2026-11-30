@@ -12,18 +12,24 @@ import (
 	"github.com/aurelius15/lode/internal/decode"
 	"github.com/aurelius15/lode/internal/tui/components"
 	"github.com/aurelius15/lode/internal/tui/keys"
+	"github.com/aurelius15/lode/internal/tui/theme"
 )
 
 // recordView shows one row vertically — column name, full value — with
-// JSON pretty-printed (SPEC §6.4). It works on a snapshot of the page its
-// Data view showed when it opened; ← → move between that page's rows.
+// JSON pretty-printed (SPEC §6.4). It works on a snapshot of the rows its
+// grid (Data view page or Query result) showed when it opened; ← → move
+// between those rows.
 type recordView struct {
-	t     *Tables
-	data  *dataView
-	table sqldb.Table
-	rs    *sqldb.ResultSet
-	// offset and page number of the snapshot, for the title.
+	theme *theme.Theme
+	note  func(text string, isErr bool)
+	// name starts the title: the qualified table or "result".
+	name string
+	rs   *sqldb.ResultSet
+	// offset and page number of the snapshot, for the title; page 0 has
+	// no page.
 	offset, page int
+	// follow moves the originating grid's cursor along with the record.
+	follow func(rs *sqldb.ResultSet, row, field int)
 
 	row   int
 	field int
@@ -51,10 +57,21 @@ const (
 	wheelLines   = 3
 )
 
-func newRecordView(t *Tables, data *dataView, row, field int) *recordView {
+// newPageRecord opens the record view on a Data view's page.
+func newPageRecord(t *Tables, data *dataView, row, field int) *recordView {
+	v := newRecordView(t.theme, t.setNote, qualified(data.table), data.rs, row, field)
+	v.offset, v.page = data.current().Offset, len(data.pages)
+	v.follow = func(rs *sqldb.ResultSet, row, field int) {
+		if data.rs == rs {
+			data.grid.SetCursor(row, field)
+		}
+	}
+	return v
+}
+
+func newRecordView(th *theme.Theme, note func(string, bool), name string, rs *sqldb.ResultSet, row, field int) *recordView {
 	return &recordView{
-		t: t, data: data, table: data.table, rs: data.rs,
-		offset: data.current().Offset, page: len(data.pages),
+		theme: th, note: note, name: name, rs: rs,
 		row: row, field: field, linesRow: -1, viewHeight: 1,
 	}
 }
@@ -188,28 +205,35 @@ func (v *recordView) key(msg tea.KeyMsg) (tea.Cmd, bool) {
 		v.scroll(max(v.viewHeight-1, 1))
 	case key.Matches(msg, keys.Left):
 		if v.row == 0 {
-			v.t.setNote("first row of this page", false)
+			v.note("first row"+v.scope(), false)
 			return nil, true
 		}
 		v.setRow(v.row - 1)
 	case key.Matches(msg, keys.Right):
 		if v.row >= len(v.rs.Rows)-1 {
-			v.t.setNote("last row of this page", false)
+			v.note("last row"+v.scope(), false)
 			return nil, true
 		}
 		v.setRow(v.row + 1)
 	case key.Matches(msg, keys.Copy):
-		return copyValue(v.t, v.rs, v.row, v.field), true
+		return copyValue(v.note, v.rs, v.row, v.field), true
 	default:
 		return nil, false
 	}
 	return nil, true
 }
 
+func (v *recordView) scope() string {
+	if v.page > 0 {
+		return " of this page"
+	}
+	return ""
+}
+
 func (v *recordView) setRow(r int) {
 	v.row = r
-	if v.data.rs == v.rs {
-		v.data.grid.SetCursor(v.row, v.field)
+	if v.follow != nil {
+		v.follow(v.rs, v.row, v.field)
 	}
 }
 
@@ -232,7 +256,7 @@ func (v *recordView) update(msg tea.Msg) tea.Cmd {
 }
 
 func (v *recordView) view(w, h int) string {
-	t := v.t.theme
+	t := v.theme
 	cw := components.ContentWidth(w - 2)
 	v.viewHeight = max(h-2, 1)
 	v.build(cw)
@@ -255,9 +279,12 @@ func (v *recordView) view(w, h int) string {
 		}
 		lines = append(lines, gutter+text)
 	}
-	title := fmt.Sprintf("%s · row %d of %d · page %d · %s", qualified(v.table),
-		v.offset+v.row+1, v.offset+len(v.rs.Rows), v.page, v.rs.Fields[v.field].Name)
-	return v.t.frame(w, h, decode.SingleLine(title), lines)
+	title := fmt.Sprintf("%s · row %d of %d", v.name, v.offset+v.row+1, v.offset+len(v.rs.Rows))
+	if v.page > 0 {
+		title += fmt.Sprintf(" · page %d", v.page)
+	}
+	title += " · " + v.rs.Fields[v.field].Name
+	return components.Frame(t, h, components.Pane{Title: decode.SingleLine(title), Lines: lines, Width: w - 2})
 }
 
 func (v *recordView) status() (string, bool) {

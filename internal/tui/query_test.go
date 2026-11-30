@@ -1,0 +1,398 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/exp/golden"
+	"github.com/charmbracelet/x/exp/teatest"
+	"github.com/muesli/termenv"
+
+	"github.com/aurelius15/lode/internal/backend"
+	"github.com/aurelius15/lode/internal/backend/sqldb"
+	"github.com/aurelius15/lode/internal/backend/sqldb/sqldbtest"
+	"github.com/aurelius15/lode/internal/config"
+	"github.com/aurelius15/lode/internal/history"
+)
+
+// fixedNow stamps default export names in tests.
+func fixedNow() time.Time { return time.Date(2026, 11, 30, 18, 24, 51, 0, time.UTC) }
+
+// fakeHome is shown as ~ in export paths; nothing is written there.
+const fakeHome = "/home/lode-test"
+
+var ctrlR = tea.KeyMsg{Type: tea.KeyCtrlR}
+
+// paste sends text as one bracketed paste (typing it key by key waits for
+// a cursor blink command per key).
+func paste(s string) tea.Msg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s), Paste: true} }
+
+// prodRW is a config with a prod connection that is not read-only, where
+// writes ask for confirmation (SPEC §7.2).
+func prodRW(t *testing.T) *config.Config {
+	t.Helper()
+	cfg := config.Parse("c.yaml", []byte(`connections:
+  - name: billing-prod
+    type: postgres
+    url: postgres://app@localhost:5432/billing?sslmode=disable
+    password: env:LODE_BILLING_PASSWORD
+    env: prod
+    readonly: false
+`))
+	for _, p := range cfg.Problems {
+		if p.Severity == config.SeverityError {
+			t.Fatalf("config: %s", p)
+		}
+	}
+	return cfg
+}
+
+// --- golden tests (teatest, 120x30, dark theme) ---
+
+func openQueryTab(t *testing.T, opts Options) *teatest.TestModel {
+	t.Helper()
+	opts.HomeDir, opts.Now = fakeHome, fixedNow
+	if opts.OpenSQL == nil {
+		opts.OpenSQL = newFakes(nil).open
+	}
+	tm := newTestModel(t, opts)
+	waitFor(t, tm, "checked")
+	tm.Send(tea.KeyMsg{Type: tea.KeyEnter})
+	waitFor(t, tm, "public · 5 tables")
+	tm.Send(keyMsg("2"))
+	waitFor(t, tm, "ctrl+r runs")
+	return tm
+}
+
+func TestQueryGolden(t *testing.T) {
+	tm := openQueryTab(t, Options{})
+	tm.Type("select *\nfrom orders\nwhere status <> 'cancelled';")
+	tm.Send(ctrlR)
+	waitFor(t, tm, "250 rows · 38 ms")
+	_, view := finalView(t, tm)
+	golden.RequireEqual(t, []byte(view))
+}
+
+func TestQueryConfirmGolden(t *testing.T) {
+	ok := func(context.Context, *config.Connection) backend.Result {
+		return backend.Result{OK: true, Version: "16.4", Latency: 9 * time.Millisecond}
+	}
+	tm := openQueryTab(t, Options{Config: prodRW(t), Checker: ok})
+	tm.Type("update orders set status = 'paid' where id = 7")
+	tm.Send(ctrlR)
+	waitFor(t, tm, "n/esc cancel")
+	_, view := finalView(t, tm)
+	golden.RequireEqual(t, []byte(view))
+}
+
+func TestQueryExportGolden(t *testing.T) {
+	tm := openQueryTab(t, Options{})
+	tm.Type("select * from users")
+	tm.Send(ctrlR)
+	waitFor(t, tm, "120 rows")
+	tm.Send(tea.KeyMsg{Type: tea.KeyEsc})
+	tm.Send(keyMsg("e"))
+	waitFor(t, tm, "enter export")
+	_, view := finalView(t, tm)
+	golden.RequireEqual(t, []byte(view))
+}
+
+// --- behaviour ---
+
+func queryModel(t *testing.T, opts Options, name string) Model {
+	t.Helper()
+	if opts.HomeDir == "" {
+		opts.HomeDir = t.TempDir()
+	}
+	if opts.Now == nil {
+		opts.Now = fixedNow
+	}
+	m := openByFilter(t, newModel(t, opts, 120, 30), name)
+	return drive(t, m, keyMsg("2"))
+}
+
+func run(t *testing.T, m Model, stmt string) Model {
+	t.Helper()
+	return drive(t, m, paste(stmt), ctrlR)
+}
+
+func TestQueryRunAndBrowse(t *testing.T) {
+	var copied []string
+	m := queryModel(t, Options{Copy: func(s string) error { copied = append(copied, s); return nil }}, "orders-prod")
+	// While the editor has focus, q, ?, h and 1 are text.
+	m = drive(t, m, typeKeys("q?h1")...)
+	if m.ActiveWorkspace() != "orders-prod" || m.HelpOpen() || m.Workspace("orders-prod").Active() != 1 {
+		t.Fatal("plain keys escaped the editor")
+	}
+	m = drive(t, m, tea.KeyMsg{Type: tea.KeyCtrlU})
+	m = run(t, m, "select * from users")
+	v := view(m)
+	for _, want := range []string{"result · 120 rows · 38 ms", "user1@example.com", "NULL", "120 rows · 38 ms"} {
+		if !strings.Contains(v, want) {
+			t.Fatalf("result lacks %q:\n%s", want, v)
+		}
+	}
+	// esc: editor → result; enter: record view; y copies.
+	m = drive(t, m, keyMsg("esc"), keyMsg("down"), keyMsg("enter"))
+	if v := view(m); !strings.Contains(v, "result · row 2 of 120 · id") || !strings.Contains(v, `"plan": "free"`) {
+		t.Fatalf("record view:\n%s", v)
+	}
+	m = drive(t, m, keyMsg("y"), keyMsg("esc"))
+	if len(copied) != 1 || copied[0] != "2" {
+		t.Fatalf("copied %v", copied)
+	}
+	// i returns to the editor, which kept the statement.
+	m = drive(t, m, keyMsg("i"))
+	if !m.Workspace("orders-prod").Capturing() || !strings.Contains(view(m), "select * from users") {
+		t.Fatal("i did not return to the editor")
+	}
+	// The read-only prod connection runs writes without asking; the server
+	// refuses them.
+	m = drive(t, m, tea.KeyMsg{Type: tea.KeyCtrlU})
+	m = run(t, m, "delete from users")
+	if v := view(m); strings.Contains(v, "n/esc cancel") || !strings.Contains(v, "3 rows affected") {
+		t.Fatalf("read-only connection should not ask:\n%s", v)
+	}
+}
+
+func TestQueryRowLimitAndAffected(t *testing.T) {
+	cfg := loadFixture(t)
+	cfg.Defaults.QueryRowLimit = 50
+	m := queryModel(t, Options{Config: cfg}, "billing-dev")
+	m = run(t, m, "select * from orders")
+	if v := view(m); !strings.Contains(v, "showing first 50 rows") || !strings.Contains(v, "result · first 50 rows") {
+		t.Fatalf("limit:\n%s", v)
+	}
+	m = drive(t, m, tea.KeyMsg{Type: tea.KeyCtrlU})
+	m = run(t, m, "update orders set status = 'x'")
+	if v := view(m); !strings.Contains(v, "result · 3 rows affected") {
+		t.Fatalf("affected:\n%s", v)
+	}
+	m = drive(t, m, keyMsg("esc"), keyMsg("e"))
+	if !strings.Contains(view(m), "no rows to export") {
+		t.Fatalf("export without rows:\n%s", view(m))
+	}
+}
+
+func TestQueryProdConfirm(t *testing.T) {
+	f := newFakes(nil)
+	m := queryModel(t, Options{Config: prodRW(t), OpenSQL: f.open}, "billing-prod")
+	queries := func() []string { return f.all("billing-prod")[0].Queries() }
+	m = run(t, m, "select 1")
+	if len(queries()) != 1 || strings.Contains(view(m), "n/esc cancel") {
+		t.Fatal("a SELECT should run without asking")
+	}
+	m = drive(t, m, tea.KeyMsg{Type: tea.KeyCtrlU})
+	m = run(t, m, "delete from orders")
+	if v := view(m); !strings.Contains(v, "Run on billing-prod (PROD)?") || !strings.Contains(v, "delete from orders") {
+		t.Fatalf("no confirmation:\n%s", v)
+	}
+	// q and enter do nothing in the dialog; n cancels.
+	m = drive(t, m, keyMsg("q"), keyMsg("enter"), keyMsg("n"))
+	if len(queries()) != 1 || !strings.Contains(view(m), "not run") || m.ActiveWorkspace() == "" {
+		t.Fatalf("n should not run: %v", queries())
+	}
+	// ctrl+c closes the dialog without quitting.
+	m = drive(t, m, ctrlR)
+	next, cmd := m.Update(keyMsg("ctrl+c"))
+	m = next.(Model)
+	if cmd != nil || strings.Contains(view(m), "n/esc cancel") {
+		t.Fatal("ctrl+c should close the dialog")
+	}
+	m = drive(t, m, ctrlR, keyMsg("y"))
+	if q := queries(); len(q) != 2 || q[1] != "delete from orders" {
+		t.Fatalf("y should run: %v", q)
+	}
+	if !strings.Contains(view(m), "3 rows affected") {
+		t.Fatalf("result:\n%s", view(m))
+	}
+}
+
+func TestQueryReadOnlyError(t *testing.T) {
+	f := newFakes(func(fk *sqldbtest.Fake) {
+		fk.SetQuery(func(string, int) (*sqldb.QueryResult, error) {
+			return nil, errors.New("ERROR: cannot execute DELETE in a read-only transaction (SQLSTATE 25006)")
+		})
+	})
+	m := queryModel(t, Options{OpenSQL: f.open}, "orders-prod")
+	m = run(t, m, "delete from orders")
+	v := view(m)
+	for _, want := range []string{"result · error", "cannot execute DELETE in a read-only transaction", "the connection is read-only", "This connection is read-only (env: prod)"} {
+		if !strings.Contains(v, want) {
+			t.Fatalf("lacks %q:\n%s", want, v)
+		}
+	}
+}
+
+func TestQueryCancel(t *testing.T) {
+	f := newFakes(func(fk *sqldbtest.Fake) { fk.SetDelay(time.Hour) })
+	m := queryModel(t, Options{OpenSQL: f.open}, "billing-dev")
+	m = run(t, m, "select sleep(30)")
+	if v := view(m); !strings.Contains(v, "running") || !strings.Contains(v, "ctrl+c cancels") {
+		t.Fatalf("not running:\n%s", v)
+	}
+	next, cmd := m.Update(keyMsg("ctrl+c"))
+	if cmd != nil {
+		t.Fatal("ctrl+c should cancel the statement, not quit")
+	}
+	m = next.(Model)
+	if v := view(m); !strings.Contains(v, "result · cancelled") {
+		t.Fatalf("not cancelled:\n%s", v)
+	}
+	if _, cmd := m.Update(keyMsg("ctrl+c")); cmd == nil {
+		t.Fatal("ctrl+c with nothing running should quit")
+	}
+}
+
+func TestQueryHistoryPersists(t *testing.T) {
+	state := t.TempDir()
+	m := queryModel(t, Options{StateDir: state}, "billing-dev")
+	m = run(t, m, "select 1")
+	m = drive(t, m, tea.KeyMsg{Type: tea.KeyCtrlU})
+	m = run(t, m, "select *\nfrom users")
+	m = drive(t, m, tea.KeyMsg{Type: tea.KeyCtrlU})
+	m = run(t, m, "alter user app password 'hunter2'")
+	path := filepath.Join(state, "history", "billing-dev.sql")
+	fi, err := os.Stat(path)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("history file: %v %v", fi, err)
+	}
+	if di, _ := os.Stat(filepath.Dir(path)); di.Mode().Perm() != 0o700 {
+		t.Fatalf("history dir mode %v", di.Mode())
+	}
+	data, _ := os.ReadFile(path)
+	if strings.Contains(string(data), "hunter2") || !strings.Contains(string(data), "select *\nfrom users") {
+		t.Fatalf("history file:\n%s", data)
+	}
+	// ctrl+p walks back from the newest, ctrl+n forward to the draft.
+	m = drive(t, m, tea.KeyMsg{Type: tea.KeyCtrlU}, keyMsg("d"), tea.KeyMsg{Type: tea.KeyCtrlP})
+	if !strings.Contains(view(m), "hunter2") {
+		t.Fatal("the password statement stays in memory for this session")
+	}
+	m = drive(t, m, tea.KeyMsg{Type: tea.KeyCtrlP}, tea.KeyMsg{Type: tea.KeyCtrlP})
+	if !strings.Contains(view(m), "select 1") {
+		t.Fatalf("ctrl+p ctrl+p ctrl+p:\n%s", view(m))
+	}
+	m = drive(t, m, tea.KeyMsg{Type: tea.KeyCtrlN}, tea.KeyMsg{Type: tea.KeyCtrlN}, tea.KeyMsg{Type: tea.KeyCtrlN})
+	if v := view(m); strings.Contains(v, "hunter2") || strings.Contains(v, "select 1") {
+		t.Fatalf("ctrl+n back to the draft:\n%s", v)
+	}
+
+	// Next run of lode: the history is read from the file.
+	m2 := queryModel(t, Options{StateDir: state}, "billing-dev")
+	m2 = drive(t, m2, tea.KeyMsg{Type: tea.KeyCtrlP})
+	if !strings.Contains(view(m2), "from users") {
+		t.Fatalf("history not loaded:\n%s", view(m2))
+	}
+	entries, _ := history.NewStore(filepath.Join(state, "history"), "sql").Load("billing-dev")
+	if len(entries) != 2 {
+		t.Fatalf("entries = %q", entries)
+	}
+}
+
+func TestQueryExport(t *testing.T) {
+	home := t.TempDir()
+	m := queryModel(t, Options{HomeDir: home}, "billing-dev")
+	m = run(t, m, "select * from users")
+	m = drive(t, m, keyMsg("esc"), keyMsg("e"))
+	if !strings.Contains(view(m), "~/Downloads/billing-dev-20261130-182451.csv") {
+		t.Fatalf("default path:\n%s", view(m))
+	}
+	m = drive(t, m, keyMsg("enter"))
+	csv := filepath.Join(home, "Downloads", "billing-dev-20261130-182451.csv")
+	if !strings.Contains(view(m), "exported 120 rows to ~/Downloads/billing-dev-20261130-182451.csv") {
+		t.Fatalf("status:\n%s", view(m))
+	}
+	fi, err := os.Stat(csv)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("csv file: %v %v", fi, err)
+	}
+	data, _ := os.ReadFile(csv)
+	if lines := strings.Split(strings.TrimSpace(string(data)), "\n"); len(lines) != 121 || lines[0] != "id,email,name,profile,avatar" {
+		t.Fatalf("csv:\n%.300s", data)
+	}
+	// The same name again is refused, not overwritten.
+	m = drive(t, m, keyMsg("e"), keyMsg("enter"))
+	if !strings.Contains(view(m), "already exists: ~/Downloads/billing-dev-20261130-182451.csv") {
+		t.Fatalf("overwrite:\n%s", view(m))
+	}
+	// E: JSON lines to a typed path.
+	m = drive(t, m, keyMsg("E"), tea.KeyMsg{Type: tea.KeyCtrlU})
+	m = drive(t, m, paste("~/out/users.jsonl"))
+	m = drive(t, m, keyMsg("enter"))
+	data, err = os.ReadFile(filepath.Join(home, "out", "users.jsonl"))
+	if err != nil || !strings.HasPrefix(string(data), `{"id":1,"email":"user1@example.com","name":"User 1","profile":{"plan":"free"`) {
+		t.Fatalf("jsonl: %v\n%.300s", err, data)
+	}
+	// esc cancels the prompt.
+	m = drive(t, m, keyMsg("e"), keyMsg("esc"))
+	if !strings.Contains(view(m), "export cancelled") {
+		t.Fatalf("esc:\n%s", view(m))
+	}
+}
+
+// TestQueryViewFitsTerminal extends TestViewFitsTerminal to the Query tab:
+// every state renders exactly the terminal size, with colours on. States
+// are checked as they are reached because workspaces are shared between
+// copies of the model.
+func TestQueryViewFitsTerminal(t *testing.T) {
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() { lipgloss.SetColorProfile(termenv.Ascii) })
+	for _, sz := range [][2]int{{80, 24}, {99, 30}, {120, 30}, {200, 50}, {60, 10}} {
+		w, h := sz[0], sz[1]
+		check := func(name string, m Model) Model {
+			t.Helper()
+			lines := strings.Split(m.View(), "\n")
+			if len(lines) != h {
+				t.Errorf("%dx%d %s: %d lines, want %d", w, h, name, len(lines), h)
+			}
+			for i, l := range lines {
+				if got := ansi.StringWidth(l); got != w {
+					t.Errorf("%dx%d %s: line %d is %d wide: %q", w, h, name, i, got, ansi.Strip(l))
+				}
+			}
+			return m
+		}
+		opts := Options{HomeDir: t.TempDir(), Now: fixedNow}
+		m := openByFilter(t, newModel(t, opts, w, h), "orders-prod")
+		m = check("query", drive(t, m, keyMsg("2")))
+		m = check("query+text", drive(t, m, paste(strings.Repeat("select * from orders where status = 'paid'\n", 20))))
+		m = check("query+result", drive(t, m, ctrlR))
+		m = check("query+grid", drive(t, m, keyMsg("esc"), tea.KeyMsg{Type: tea.KeyRight}, tea.KeyMsg{Type: tea.KeyRight}))
+		m = check("query+help", drive(t, m, keyMsg("?")))
+		m = check("query+record", drive(t, m, keyMsg("esc"), keyMsg("enter")))
+		m = check("query+export", drive(t, m, keyMsg("esc"), keyMsg("E")))
+		m = check("query+affected", drive(t, m, keyMsg("esc"), keyMsg("i"), tea.KeyMsg{Type: tea.KeyCtrlU}, keyMsg("delete from t"), ctrlR))
+		check("query+editor again", drive(t, m, keyMsg("esc"), keyMsg("i")))
+
+		p := queryModel(t, Options{Config: prodRW(t), HomeDir: t.TempDir()}, "billing-prod")
+		p = drive(t, p, tea.WindowSizeMsg{Width: w, Height: h})
+		check("query+confirm", drive(t, p, paste("drop table orders"), ctrlR))
+
+		e := queryModel(t, Options{OpenSQL: newFakes(func(fk *sqldbtest.Fake) {
+			fk.SetQuery(func(string, int) (*sqldb.QueryResult, error) {
+				return nil, errors.New(strings.Repeat("ERROR: cannot execute DELETE in a read-only transaction (SQLSTATE 25006)\n", 3))
+			})
+		}).open}, "orders-prod")
+		e = drive(t, e, tea.WindowSizeMsg{Width: w, Height: h})
+		check("query+error", run(t, e, "delete from orders"))
+	}
+}
+
+func TestQueryOpenerFailure(t *testing.T) {
+	m := queryModel(t, Options{OpenSQL: func(context.Context, config.Connection, time.Duration) (sqldb.SQL, error) {
+		return nil, errors.New("password: env:LODE_ORDERS_PASSWORD is not set")
+	}}, "orders-prod")
+	m = run(t, m, "select 1")
+	if v := view(m); !strings.Contains(v, "env:LODE_ORDERS_PASSWORD is not set") {
+		t.Fatalf("view:\n%s", v)
+	}
+}

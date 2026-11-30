@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/aurelius15/lode/internal/config"
@@ -23,6 +25,10 @@ const pgVersionQuery = `SHOW server_version`
 // pgReadOnlyOption makes every transaction of the session read-only. It is
 // sent as a startup parameter through `options`. Checked against 13–17.
 const pgReadOnlyOption = "-c default_transaction_read_only=on"
+
+// pgCancelGrace is how long a cancelled statement may take to stop before
+// the connection is closed.
+const pgCancelGrace = 3 * time.Second
 
 func openPostgres(c *config.Connection, password secret.Value, timeout time.Duration) (*sql.DB, error) {
 	cfg, err := postgresConfig(c, password, timeout)
@@ -54,6 +60,14 @@ func postgresConfig(c *config.Connection, password secret.Value, timeout time.Du
 		cfg.Password = urlPassword
 	}
 	cfg.ConnectTimeout = timeout
+	// Cancelling a context sends a cancel request so the server stops the
+	// statement (pgx's default only closes the connection, leaving the
+	// statement running); the connection is closed if the server does not
+	// answer within pgCancelGrace.
+	cfg.BuildContextWatcherHandler = func(pc *pgconn.PgConn) ctxwatch.Handler {
+		return &pgconn.CancelRequestContextWatcherHandler{Conn: pc, DeadlineDelay: pgCancelGrace}
+	}
+	cfg.Tracer = pgTracer{}
 	if cfg.RuntimeParams == nil {
 		cfg.RuntimeParams = map[string]string{}
 	}
