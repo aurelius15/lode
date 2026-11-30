@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,11 @@ func apply(t *testing.T, m Model, msg tea.Msg, depth int) Model {
 	return m
 }
 
+// cmdTimeout is how long runCmd waits for a command. Commands that take
+// longer (spinner ticks, cursor blinks) are dropped; integration tests
+// raise it for real network round trips.
+var cmdTimeout = 30 * time.Millisecond
+
 func runCmd(cmd tea.Cmd) []tea.Msg {
 	if cmd == nil {
 		return nil
@@ -57,11 +63,13 @@ func runCmd(cmd tea.Cmd) []tea.Msg {
 			}
 			return out
 		}
-		if msg == nil {
+		// Cursor blinks (possibly wrapped for a workspace) re-arm forever
+		// while an input has focus.
+		if msg == nil || strings.Contains(fmt.Sprintf("%#v", msg), "cursor.") {
 			return nil
 		}
 		return []tea.Msg{msg}
-	case <-time.After(30 * time.Millisecond):
+	case <-time.After(cmdTimeout):
 		return nil
 	}
 }

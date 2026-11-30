@@ -23,7 +23,8 @@ How lode is built, tested and shipped. The product spec is
 | `make race` | Tests with the race detector (cgo on for tests only) |
 | `make cross` | Compile darwin/linux × amd64/arm64 |
 | `make vuln` | `govulncheck` against the module |
-| `make it` | Start `testdata/docker-compose.yml` and run `-tags integration` tests |
+| `make it` | Start `testdata/docker-compose.yml`, seed it and run `-tags integration` tests |
+| `make seed` | Start the services and (re)load the sample data in `testdata/seed` (idempotent) |
 | `make it-down` / `make it-logs` | Stop the services / show their logs |
 
 Refresh golden files after an intended UI change, then read the diff:

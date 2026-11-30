@@ -205,3 +205,152 @@ from it. Newest milestone last.
   dependency, and always uses the current vulnerability database.
 - **Milestones merge autonomously** once `ci-ok` is green, with a merge
   commit so each milestone's `M<n>:` commits stay visible on `main`.
+
+## M2 — SQL Tables tab, Data view and record view
+
+### Backend (`internal/backend/sqldb`)
+
+- **Interface shape.** M2's methods form `sqldb.Browser`; `sqldb.SQL` is
+  `Browser` + `Close`. M3 (`Query`) and M7 (`Info`, `Activity`, `Cancel`)
+  add further interfaces embedded in `SQL`, so nothing M2 defines changes.
+  The UI depends only on `sqldb.SQL`; UI tests use `sqldbtest.Fake`.
+  `DDL` returns a struct (`SQL`, `Reconstructed`) instead of the sketch's
+  string so the view can label it.
+- **Result values** are normalised once in the backend, shared with M3:
+  `nil`, `int64`, `uint64`, `float64`, `bool`, `string`, `time.Time`, or
+  `[]byte` for binary column types only (bytea, BLOB, BINARY, VARBINARY,
+  BIT, GEOMETRY); text the drivers hand over as bytes (MySQL strings, Postgres
+  json/jsonb/xml) becomes `string`. MySQL keeps `parseTime` off, so DATETIME
+  values are the server's own text.
+- **No identifier ever reaches SQL text unquoted.** Catalog queries take
+  names as parameters (Postgres resolves relations with
+  `to_regclass(format('%I.%I', $1, $2))`); `SELECT * FROM …` and
+  `SHOW CREATE TABLE` quote with `"…"` / `` `…` `` and double embedded quote
+  characters. The MySQL `IN (…)` list for `*` is built from placeholders only.
+- **Namespaces.** Postgres lists schemas the user has `USAGE` on;
+  temporary schemas (`pg_temp_N`, `pg_toast_temp_N`) are never listed.
+  System namespaces: `pg_catalog`, `information_schema`, `pg_toast`; MySQL /
+  MariaDB `information_schema`, `mysql`, `performance_schema`, `sys`.
+- **`*` always means every non-system namespace**, as the spec says, even
+  when `a` shows system namespaces; those are reached by cycling `s`.
+- **Default namespace:** `public` (Postgres) or the URL's database (MySQL /
+  MariaDB); `*` when that does not exist or the URL names no database. `s`
+  cycles the namespaces in name order, then `*`.
+- **Kinds:** table, partitioned, view, matview, foreign (Postgres), sequence
+  (MariaDB). Partitions are listed like tables.
+- **Row estimates** are `pg_class.reltuples` and
+  `information_schema.TABLES.TABLE_ROWS`, shown as `–` when unknown (views,
+  partitioned parents, never analysed tables on Postgres 14+; Postgres 13
+  reports 0). MySQL 8 caches `TABLE_ROWS` (`information_schema_stats_expiry`),
+  so it can lag until `ANALYZE TABLE`.
+- **Sizes:** `pg_total_relation_size` (tables, matviews; data + indexes +
+  TOAST) and `DATA_LENGTH + INDEX_LENGTH`, shown with 1024-based units like
+  `pg_size_pretty`.
+- **Key roles** (`PK`, `uq`, `fk`, `ix`) are derived from the indexes and the
+  outgoing foreign keys, the same way for every engine. Foreign keys out and
+  in come from one query; constraints cloned onto partitions are skipped.
+- **Defaults look the same on both MySQL flavours:** MySQL literals are
+  quoted, expression defaults (`DEFAULT_GENERATED`) are not; MariaDB already
+  quotes literals and its `NULL` (meaning "no default") is dropped.
+- **Postgres DDL is reconstructed** from the catalog: columns (identity,
+  generated and default expressions, NOT NULL), table constraints from
+  `pg_get_constraintdef`, the indexes that do not back a constraint from
+  `pg_get_indexdef`, `PARTITION BY`, and `pg_get_viewdef` for (materialised)
+  views. It starts with a comment saying so and the title says
+  "(reconstructed)". Not included: comments, grants, owners, triggers,
+  partition bounds, sequence ownership — use `pg_dump` for those.
+- **Paging.** With a primary key (composite too) pages are keyset-ordered by
+  it: Postgres compares row values `(a, b) > ($1, $2)`, which it turns into an
+  index range scan; MySQL / MariaDB get the expanded
+  `(a > ?) OR (a = ? AND b > ?)`, which their range optimiser handles better.
+  The key is looked up on the first page and carried in the cursor. Each
+  page reads `size + 1` rows to know whether a next page exists. `N` re-reads
+  the remembered start of the previous page rather than running a reverse
+  query. Tables and views without a primary key page with `LIMIT … OFFSET`
+  in the server's natural order (no `ORDER BY`), which the title says; such
+  pages can shift under concurrent writes.
+
+### Seed data
+
+- `make seed` runs `testdata/seed/postgres.sql` and `testdata/seed/mysql.sql`
+  (one script for MySQL and MariaDB) with the clients inside the containers;
+  the clients read the password from the container's environment, so it is
+  never in the host's argv. `make it` depends on it, so CI and a clean stack
+  are seeded before the integration tests.
+- Scripts are idempotent (they drop and recreate what they own) and
+  deterministic (no `random()` / `now()` values), so tests can assert values.
+  Rows are generated with `generate_series` / `WITH RECURSIVE`, which work on
+  every supported version. Besides the required shapes the seed has a table
+  whose identifiers need quoting (`Order Archive` with columns `Order ID` and
+  `select`) and log messages with newlines, tabs and ANSI escapes.
+
+### TUI
+
+- **Workspace shell.** Tabs implement `workspace.Tab`; the shell wraps every
+  tab command so its messages come back to the same workspace and tab, and
+  the app drops results of workspaces closed meanwhile. Tabs therefore must
+  not use `tea.Sequence`. Unbuilt tabs are placeholders naming their
+  milestone ("coming in M3" / "M4" / "M6" / "M7").
+- **Lazy backend.** A SQL workspace's `Session` opens the backend on the
+  first request (the Tables tab loads as soon as the workspace opens),
+  resolving the password through the same caching resolver as the home
+  checks. Concurrent requests share one open; a failed open is retried by the
+  next request. Waiting for the open (which may wait for a keychain prompt)
+  is not bounded by `defaults.timeout`; every query is ("timed out after 5s").
+- **Cancellation.** Each view (list, side panel, Data view, DDL view) has one
+  request slot: a new request cancels the previous one and stale results are
+  dropped. Switching tabs or going home cancels in-flight requests and
+  showing the view again resumes them; `esc` out of a view cancels its
+  request for good. `ctrl+c` cancels the visible view's running load and
+  quits only when nothing is running; side-panel loads are background work
+  and do not count. MySQL's driver cancels by closing the connection; a
+  server-side `KILL QUERY` arrives with M3's cancel.
+- **Closing backends:** on quit (in parallel, waiting at most 2 s), and on a
+  config reload: a removed, invalid or re-typed connection closes its
+  workspace; any other change (URL, password source, env, read-only, …)
+  closes the backend and gives the workspace fresh tabs that reconnect lazily
+  (view state is lost). A changed `defaults.timeout` applies to workspaces
+  opened or reset afterwards.
+- **Side panel** requests are debounced (120 ms) while the selection moves
+  and cached per table until `r`; errors show in the panel and the status
+  bar and are retried when the row is selected again. Layout: a summary
+  line, then columns (long Postgres type names abbreviated as psql users
+  write them: `timestamptz`, `varchar`, …; flags in the order PK, not null,
+  roles, extra, default so a narrow panel only cuts the default), indexes,
+  foreign keys out and in. The panel does not scroll in M2; overflow ends
+  with "… N more lines · d shows the DDL".
+- **List:** sorted by name initially; `<` `>` cycle the sort column
+  (wrapping), `S` flips the direction, clicking a header sorts by it (again
+  reverses); unknown values (`–`) sort last in both directions; names sort
+  case-insensitively. The filter matches any column's text. In `*` mode names
+  are shown schema-qualified.
+- **`y` copies** the qualified name (`public.orders`, unquoted) in the list,
+  the value's full text in the Data and record views (binary as `0x…`; NULL
+  is refused with a note), and the whole DDL in the DDL view. The
+  confirmation summarises long text ("copied 812 characters").
+- **Data view:** the grid has a row and a column cursor; `←` `→` move between
+  columns (`h` stays "home", SPEC §6.2) and scroll horizontally so the cursor
+  column is visible; the column is kept when paging. Columns auto-fit up to
+  40 cells; numbers (and their headers) align right. The title shows the row
+  range, the `≈` total, the page, the visible columns of wide tables and the
+  OFFSET note. Wheel scrolls 3 rows; shift-wheel / horizontal wheel moves
+  columns.
+- **Record view:** `↑` `↓` select fields, `←` `→` move to the previous / next
+  row of the loaded page (the grid follows). JSON is detected by column type
+  (json, jsonb) or content (MariaDB's JSON is LONGTEXT) and pretty-printed;
+  non-text bytes show as a hex dump; tabs are expanded.
+- **Values:** NULL is a dim `NULL`; `timestamptz` shows its offset,
+  `timestamp` / `DATETIME` none, `date` only the date, all in the zone the
+  driver returns (pgx: the local zone); floats avoid exponents between 1e-4
+  and 1e15.
+- **Terminal safety:** every server-provided string (names, values, errors)
+  passes through `decode.SingleLine` / `decode.Lines` before rendering:
+  control characters become `�`, newlines `↵` in single-line cells, invalid
+  UTF-8 `�`. A stored `ESC[2J` cannot clear the screen.
+- **Help overlay** shows the keys of the current view (list, Data, record or
+  DDL view) plus tabs and general keys, so it fits 80×24.
+- `internal/decode` (SPEC §8) is created now for the byte decoding; Kafka and
+  Redis will reuse it. The home list keeps its own renderer (its group
+  headers do not fit `splitlist`), but its filter moved onto `filterbar`;
+  the home goldens are unchanged.
+- No new dependencies.

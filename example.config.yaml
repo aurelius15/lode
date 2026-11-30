@@ -1,10 +1,12 @@
 # Example lode config for the local test services in testdata/docker-compose.yml.
 #
-#   make it-up                         # start the services
+#   make seed                          # start the services and load sample data
 #   export LODE_TEST_PASSWORD=lode-test
 #   go run ./cmd/lode --config example.config.yaml
 #
-# Every host is localhost; passwords come from env: or cmd: sources.
+# The SQL connections open on the seeded sample data (testdata/seed): schemas
+# public + analytics on Postgres, databases lode + lode_analytics on MySQL and
+# MariaDB. Every host is localhost; passwords come from env: or cmd: sources.
 
 defaults:
   query_row_limit: 1000

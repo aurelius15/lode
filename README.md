@@ -13,7 +13,7 @@ In development. Milestones (SPEC §10):
 | # | Scope | Status |
 |---|---|---|
 | M1 | Config, secrets, `lode ls` / `lode check`, connection picker | done |
-| M2 | SQL Tables tab, Data view, record view | planned |
+| M2 | SQL Tables tab, Data view, record view | done |
 | M3 | SQL Query tab: editor, grid, cancel, history, export | planned |
 | M4 | Kafka Topics, Messages, produce | planned |
 | M5 | Kafka Groups with lag, offset reset wizard | planned |
@@ -33,13 +33,13 @@ make build
 ./lode <name> --tab query          # open a connection directly
 ```
 
-With the local test services (needs Docker):
+With the local test services and their sample data (needs Docker):
 
 ```sh
-make it-up
+make seed                          # start the services, load sample schemas
 export LODE_TEST_PASSWORD=lode-test
 ./lode --config example.config.yaml check
-./lode --config example.config.yaml
+./lode --config example.config.yaml pg-local     # Tables: s schema, enter preview, d DDL
 ```
 
 Passwords are never stored in the config: use `keychain:<service>/<account>`, `env:<VAR>` or `cmd:<shell command>`.
@@ -48,7 +48,7 @@ Passwords are never stored in the config: use `keychain:<service>/<account>`, `e
 
 ```sh
 make ci      # tidy, vet, lint, test, race, build, cross-compile, govulncheck
-make it      # integration tests against testdata/docker-compose.yml
+make it      # seed testdata/docker-compose.yml and run the integration tests
 go test ./internal/tui/... -run Golden -update   # refresh golden files
 ```
 
