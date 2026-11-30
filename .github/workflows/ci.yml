@@ -49,12 +49,23 @@ jobs:
           go-version-file: go.mod
       - run: make vet
       - run: make test
-      - name: race detector
-        run: make race
       - name: build (CGO_ENABLED=0)
         run: make build
       - name: cross-compile release platforms
         run: make cross
+
+  # Separate job so the slow race run does not hold up the test feedback.
+  race:
+    name: race
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: race detector
+        run: make race
 
   integration:
     name: integration
@@ -91,7 +102,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [lint, test, integration, macos]
+    needs: [lint, test, race, integration, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
