@@ -12,7 +12,7 @@ COMPOSE  := $(shell docker compose version >/dev/null 2>&1 && echo "docker compo
 export CGO_ENABLED := 0
 export LODE_TEST_PASSWORD ?= lode-test
 
-.PHONY: build test lint it it-up it-down it-logs clean ci tidy vet race cross vuln
+.PHONY: build test lint it it-up it-down it-logs seed clean ci tidy vet race cross vuln
 
 build:
 	go build -trimpath -ldflags '$(LDFLAGS)' -o $(BINARY) $(PKG)
@@ -47,12 +47,20 @@ cross:
 vuln:
 	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
-# Integration tests against the services in testdata/docker-compose.yml.
-it: it-up
+# Integration tests against the seeded services in testdata/docker-compose.yml.
+it: seed
 	go test -tags integration -count=1 ./...
 
 it-up:
 	$(COMPOSE) up -d --wait
+
+# Sample schemas and data for the SQL services (SPEC §9). Idempotent: the
+# scripts drop and recreate what they own. The clients run inside the
+# containers and read the password from the container's own environment.
+seed: it-up
+	$(COMPOSE) exec -T postgres psql -q -v ON_ERROR_STOP=1 -U lode -d lode < testdata/seed/postgres.sql
+	$(COMPOSE) exec -T mysql sh -c 'MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --silent' < testdata/seed/mysql.sql > /dev/null
+	$(COMPOSE) exec -T mariadb sh -c 'MYSQL_PWD="$$MARIADB_ROOT_PASSWORD" exec mariadb -uroot --batch --silent' < testdata/seed/mysql.sql > /dev/null
 
 it-down:
 	$(COMPOSE) down -v

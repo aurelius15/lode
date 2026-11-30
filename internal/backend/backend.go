@@ -92,6 +92,27 @@ func Open(c *config.Connection, o OpenOptions) (Conn, error) {
 	}
 }
 
+// OpenSQL resolves c's password with res and prepares a SQL backend. It
+// does not connect: the first request does, bounded by its own context.
+// Secret resolution has the resolver's own timeout (it may wait for a
+// keychain or password-manager prompt) and stops early when ctx ends.
+func OpenSQL(ctx context.Context, res *secret.Resolver, c *config.Connection, timeout time.Duration) (sqldb.SQL, error) {
+	if !c.Valid {
+		return nil, ErrInvalidConfig
+	}
+	if !c.Type.IsSQL() {
+		return nil, fmt.Errorf("%s is not a SQL connection", c.Name)
+	}
+	if timeout <= 0 {
+		timeout = config.DefaultTimeout
+	}
+	pw, err := res.Resolve(ctx, c.PasswordSource())
+	if err != nil {
+		return nil, fmt.Errorf("password: %w", err)
+	}
+	return sqldb.Open(c, pw, timeout)
+}
+
 // Result is the outcome of a connection check.
 type Result struct {
 	OK      bool

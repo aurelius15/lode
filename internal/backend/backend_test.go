@@ -191,3 +191,37 @@ func TestFormatLatency(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenSQL(t *testing.T) {
+	ctx := context.Background()
+	res := resolver(map[string]string{"PW": "pw"})
+	pg := conn(t, "  - {name: pg, type: postgres, url: 'postgres://app@192.0.2.1/x', password: 'env:PW'}\n")
+	db, err := OpenSQL(ctx, res, pg, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if db.DefaultNamespace() != "public" {
+		t.Errorf("default namespace = %q", db.DefaultNamespace())
+	}
+	_ = db.Close()
+
+	my := conn(t, "  - {name: my, type: mysql, url: 'mysql://root@192.0.2.1/app', password: 'env:PW'}\n")
+	db, err = OpenSQL(ctx, res, my, time.Second)
+	if err != nil || db.DefaultNamespace() != "app" {
+		t.Fatalf("mysql: %v", err)
+	}
+	_ = db.Close()
+
+	missing := conn(t, "  - {name: my, type: mysql, url: 'mysql://root@localhost/app', password: 'env:MISSING'}\n")
+	if _, err := OpenSQL(ctx, res, missing, time.Second); err == nil || !strings.Contains(err.Error(), "password: env:MISSING") {
+		t.Errorf("secret error = %v", err)
+	}
+	redis := conn(t, "  - {name: r, type: redis, url: 'redis://localhost'}\n")
+	if _, err := OpenSQL(ctx, res, redis, time.Second); err == nil {
+		t.Error("redis connection opened as SQL")
+	}
+	invalid := conn(t, "  - {name: bad, type: postgres}\n")
+	if _, err := OpenSQL(ctx, res, invalid, time.Second); !errors.Is(err, ErrInvalidConfig) {
+		t.Errorf("invalid config: %v", err)
+	}
+}

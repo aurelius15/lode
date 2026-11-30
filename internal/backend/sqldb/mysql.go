@@ -1,10 +1,13 @@
 package sqldb
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -98,4 +101,283 @@ func mysqlConfig(c *config.Connection, flavor Flavor, password secret.Value, tim
 		cfg.Params[name] = "1"
 	}
 	return cfg, nil
+}
+
+// mysqlSystemDatabases are hidden unless the user asks for system
+// databases. Checked against MySQL 8.0, 8.4 and MariaDB 10.6, 11.4.
+var mysqlSystemDatabases = []string{"information_schema", "mysql", "performance_schema", "sys"}
+
+func isMySQLSystemDatabase(s string) bool { return slices.Contains(mysqlSystemDatabases, s) }
+
+// mysqlNamespacesQuery lists the databases visible to the user. Checked
+// against MySQL 8.0, 8.4 and MariaDB 10.6, 11.4.
+const mysqlNamespacesQuery = `SELECT SCHEMA_NAME FROM information_schema.SCHEMATA ORDER BY SCHEMA_NAME`
+
+// mysqlTablesQuery lists tables and views of the databases given as
+// parameters; %s is replaced by one placeholder per database. TABLE_ROWS is
+// an estimate for InnoDB (and may lag behind until ANALYZE TABLE). Checked
+// against MySQL 8.0, 8.4 and MariaDB 10.6, 11.4.
+const mysqlTablesQuery = `
+SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, TABLE_ROWS, DATA_LENGTH + INDEX_LENGTH
+FROM information_schema.TABLES
+WHERE TABLE_SCHEMA IN (%s)
+ORDER BY TABLE_SCHEMA, TABLE_NAME`
+
+// mysqlRelationQuery returns kind, row estimate and size of one table.
+// Checked against MySQL 8.0, 8.4 and MariaDB 10.6, 11.4.
+const mysqlRelationQuery = `
+SELECT TABLE_TYPE, TABLE_ROWS, DATA_LENGTH + INDEX_LENGTH
+FROM information_schema.TABLES
+WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`
+
+// mysqlColumnsQuery lists a table's columns. MariaDB quotes literal
+// defaults and reports "NULL" for no default; MySQL returns literals
+// unquoted and flags expression defaults with DEFAULT_GENERATED in EXTRA.
+// Checked against MySQL 8.0, 8.4 and MariaDB 10.6, 11.4.
+const mysqlColumnsQuery = `
+SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, EXTRA, GENERATION_EXPRESSION
+FROM information_schema.COLUMNS
+WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+ORDER BY ORDINAL_POSITION`
+
+// mysqlIndexesQuery lists a table's indexes, one row per column, primary
+// key first; functional key parts come back as their expression. Checked
+// against MySQL 8.0 (8.0.13+ for EXPRESSION) and 8.4.
+const mysqlIndexesQuery = `
+SELECT INDEX_NAME, NON_UNIQUE, COALESCE(COLUMN_NAME, EXPRESSION, ''), INDEX_TYPE
+FROM information_schema.STATISTICS
+WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+ORDER BY INDEX_NAME <> 'PRIMARY', INDEX_NAME, SEQ_IN_INDEX`
+
+// mariadbIndexesQuery is mysqlIndexesQuery for MariaDB, which has no
+// EXPRESSION column. Checked against MariaDB 10.6 and 11.4.
+const mariadbIndexesQuery = `
+SELECT INDEX_NAME, NON_UNIQUE, COALESCE(COLUMN_NAME, ''), INDEX_TYPE
+FROM information_schema.STATISTICS
+WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+ORDER BY INDEX_NAME <> 'PRIMARY', INDEX_NAME, SEQ_IN_INDEX`
+
+// mysqlForeignKeysQuery lists foreign keys from ($1, $2) and to ($3, $4) a
+// table, one row per column pair. Checked against MySQL 8.0, 8.4 and
+// MariaDB 10.6, 11.4.
+const mysqlForeignKeysQuery = `
+SELECT CONSTRAINT_NAME, TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME,
+       REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME
+FROM information_schema.KEY_COLUMN_USAGE
+WHERE REFERENCED_TABLE_NAME IS NOT NULL
+  AND ((TABLE_SCHEMA = ? AND TABLE_NAME = ?) OR (REFERENCED_TABLE_SCHEMA = ? AND REFERENCED_TABLE_NAME = ?))
+ORDER BY TABLE_SCHEMA, TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION`
+
+// mysqlPrimaryKeyQuery returns the primary-key columns in key order.
+// Checked against MySQL 8.0, 8.4 and MariaDB 10.6, 11.4.
+const mysqlPrimaryKeyQuery = `
+SELECT COLUMN_NAME
+FROM information_schema.STATISTICS
+WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND INDEX_NAME = 'PRIMARY'
+ORDER BY SEQ_IN_INDEX`
+
+// mysqlShowCreateQuery is SHOW CREATE TABLE for a quoted database and
+// table name (it also works for views and MariaDB sequences). Checked
+// against MySQL 8.0, 8.4 and MariaDB 10.6, 11.4.
+const mysqlShowCreateQuery = `SHOW CREATE TABLE %s.%s`
+
+// mysqlErrNoSuchTable is ER_NO_SUCH_TABLE.
+const mysqlErrNoSuchTable = 1146
+
+func mysqlKind(tableType string) string {
+	switch tableType {
+	case "VIEW", "SYSTEM VIEW":
+		return KindView
+	case "SEQUENCE":
+		return KindSequence
+	default: // BASE TABLE, SYSTEM VERSIONED (MariaDB)
+		return KindTable
+	}
+}
+
+func (d *DB) mysqlTables(ctx context.Context, dbs []string) ([]Table, error) {
+	args := make([]any, len(dbs))
+	for i, s := range dbs {
+		args[i] = s
+	}
+	rows, err := d.db.QueryContext(ctx, fmt.Sprintf(mysqlTablesQuery, placeholders(d.flavor, len(dbs))), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Table
+	for rows.Next() {
+		var (
+			t          Table
+			typ        string
+			nrows, siz sql.NullInt64
+		)
+		if err := rows.Scan(&t.Namespace, &t.Name, &typ, &nrows, &siz); err != nil {
+			return nil, err
+		}
+		t.Kind = mysqlKind(typ)
+		t.Rows, t.Size = nullInt(nrows), nullInt(siz)
+		if t.Kind != KindTable {
+			t.Rows = -1
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (d *DB) mysqlDescribe(ctx context.Context, ns, table string) (*TableDetail, error) {
+	det := &TableDetail{Table: Table{Namespace: ns, Name: table}}
+	var (
+		typ        string
+		nrows, siz sql.NullInt64
+	)
+	err := d.db.QueryRowContext(ctx, mysqlRelationQuery, ns, table).Scan(&typ, &nrows, &siz)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	det.Kind = mysqlKind(typ)
+	det.Rows, det.Size = nullInt(nrows), nullInt(siz)
+	if det.Kind != KindTable {
+		det.Rows = -1
+	}
+
+	if det.Columns, err = d.mysqlColumns(ctx, ns, table); err != nil {
+		return nil, err
+	}
+	if det.Indexes, err = d.mysqlIndexes(ctx, ns, table); err != nil {
+		return nil, err
+	}
+	fks, err := d.mysqlForeignKeys(ctx, ns, table)
+	if err != nil {
+		return nil, err
+	}
+	det.ForeignKeys, det.ReferencedBy = groupForeignKeys(fks, ns, table)
+	return det, nil
+}
+
+func (d *DB) mysqlColumns(ctx context.Context, ns, table string) ([]Column, error) {
+	rows, err := d.db.QueryContext(ctx, mysqlColumnsQuery, ns, table)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Column
+	for rows.Next() {
+		var (
+			c            Column
+			nullable     string
+			def, genExpr sql.NullString
+			extra        string
+		)
+		if err := rows.Scan(&c.Name, &c.Type, &nullable, &def, &extra, &genExpr); err != nil {
+			return nil, err
+		}
+		c.Nullable = nullable == "YES"
+		c.Default = mysqlDefault(d.flavor, def, extra)
+		c.Extra = mysqlExtra(extra, genExpr.String)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// mysqlDefault renders COLUMN_DEFAULT the same way for both flavours:
+// literals quoted, expressions as is, no default as "".
+func mysqlDefault(f Flavor, def sql.NullString, extra string) string {
+	if !def.Valid {
+		return ""
+	}
+	if f == MariaDB {
+		// MariaDB 10.2.7+ already quotes literals and reports a missing
+		// default as the word NULL.
+		if def.String == "NULL" {
+			return ""
+		}
+		return def.String
+	}
+	if strings.Contains(strings.ToUpper(extra), "DEFAULT_GENERATED") {
+		return def.String
+	}
+	return "'" + strings.ReplaceAll(def.String, "'", "''") + "'"
+}
+
+// mysqlExtra turns EXTRA into the side panel's extra info.
+func mysqlExtra(extra, genExpr string) string {
+	e := strings.ToLower(strings.TrimSpace(extra))
+	e = strings.TrimSpace(strings.ReplaceAll(e, "default_generated", ""))
+	switch {
+	case strings.Contains(e, "virtual generated"):
+		return "generated as (" + genExpr + ") virtual"
+	case strings.Contains(e, "stored generated"):
+		return "generated as (" + genExpr + ") stored"
+	}
+	return e
+}
+
+func (d *DB) mysqlIndexes(ctx context.Context, ns, table string) ([]Index, error) {
+	q := mysqlIndexesQuery
+	if d.flavor == MariaDB {
+		q = mariadbIndexesQuery
+	}
+	rows, err := d.db.QueryContext(ctx, q, ns, table)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ixs []indexRow
+	for rows.Next() {
+		var (
+			r         indexRow
+			nonUnique int64
+		)
+		if err := rows.Scan(&r.name, &nonUnique, &r.col, &r.method); err != nil {
+			return nil, err
+		}
+		r.primary = r.name == "PRIMARY"
+		r.unique = nonUnique == 0
+		r.method = strings.ToLower(r.method)
+		ixs = append(ixs, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return groupIndexes(ixs), nil
+}
+
+func (d *DB) mysqlForeignKeys(ctx context.Context, ns, table string) ([]fkRow, error) {
+	rows, err := d.db.QueryContext(ctx, mysqlForeignKeysQuery, ns, table, ns, table)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []fkRow
+	for rows.Next() {
+		var r fkRow
+		if err := rows.Scan(&r.name, &r.ns, &r.table, &r.col, &r.refNS, &r.refTable, &r.refCol); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (d *DB) mysqlDDL(ctx context.Context, ns, table string) (DDL, error) {
+	q := fmt.Sprintf(mysqlShowCreateQuery, quoteIdent(d.flavor, ns), quoteIdent(d.flavor, table))
+	rs, err := d.query(ctx, q)
+	if err != nil {
+		var me *mysql.MySQLError
+		if errors.As(err, &me) && me.Number == mysqlErrNoSuchTable {
+			return DDL{}, ErrNotFound
+		}
+		return DDL{}, err
+	}
+	// Tables return (Table, Create Table); views return (View, Create
+	// View, character_set_client, collation_connection).
+	if len(rs.Rows) == 0 || len(rs.Rows[0]) < 2 {
+		return DDL{}, ErrNotFound
+	}
+	s, _ := rs.Rows[0][1].(string)
+	return DDL{SQL: strings.TrimRight(s, "\n") + ";\n"}, nil
 }

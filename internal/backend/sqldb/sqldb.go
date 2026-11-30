@@ -2,6 +2,8 @@
 //
 // Engine-specific SQL lives in the dialect files (postgres.go, mysql.go),
 // each query in a named constant noting the versions it was checked against.
+// Identifiers are always quoted by the dialect (quoteIdent); values always
+// travel as query parameters.
 package sqldb
 
 import (
@@ -50,11 +52,45 @@ func FlavorOf(t config.Type) (Flavor, error) {
 	}
 }
 
-// DB is an open SQL connection pool.
+// Browser reads schemas and table data (M2). Methods are safe for
+// concurrent use; every call honours ctx.
+type Browser interface {
+	// Flavor returns the engine.
+	Flavor() Flavor
+	// DefaultNamespace is the namespace to show first: "public" on Postgres,
+	// the URL's database on MySQL / MariaDB ("" when the URL has none).
+	DefaultNamespace() string
+	// Namespaces lists Postgres schemas or MySQL / MariaDB databases, sorted.
+	// System namespaces are included only when includeSystem is set.
+	Namespaces(ctx context.Context, includeSystem bool) ([]string, error)
+	// Tables lists the tables and views of ns, or of every non-system
+	// namespace when ns is AllNamespaces.
+	Tables(ctx context.Context, ns string) ([]Table, error)
+	// Describe returns columns, indexes, foreign keys and size of a table.
+	Describe(ctx context.Context, ns, table string) (*TableDetail, error)
+	// DDL returns the table's definition.
+	DDL(ctx context.Context, ns, table string) (DDL, error)
+	// Page reads up to size rows starting at after (the zero cursor is the
+	// first page) and returns the cursor of the following page.
+	Page(ctx context.Context, ns, table string, after PageCursor, size int) (*ResultSet, PageCursor, error)
+}
+
+// SQL is a SQL backend. Later milestones extend it with further interfaces
+// (M3: Query; M7: Info, Activity, Cancel) without changing Browser.
+type SQL interface {
+	Browser
+	Close() error
+}
+
+// DB is an open SQL connection pool. It implements SQL.
 type DB struct {
 	db     *sql.DB
 	flavor Flavor
+	// defaultNS is the namespace from the URL (MySQL / MariaDB).
+	defaultNS string
 }
+
+var _ SQL = (*DB)(nil)
 
 // Open prepares a connection pool for c. It does not connect; the first
 // Ping does. password overrides any password in the URL.
@@ -76,7 +112,11 @@ func Open(c *config.Connection, password secret.Value, timeout time.Duration) (*
 	db.SetMaxOpenConns(4)
 	db.SetMaxIdleConns(2)
 	db.SetConnMaxIdleTime(5 * time.Minute)
-	return &DB{db: db, flavor: flavor}, nil
+	d := &DB{db: db, flavor: flavor}
+	if flavor != Postgres {
+		d.defaultNS = c.Database()
+	}
+	return d, nil
 }
 
 // Flavor returns the engine.
