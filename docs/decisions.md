@@ -186,3 +186,22 @@ from it. Newest milestone last.
   that need sample data (M2 SQL, M4 Kafka, M6 Redis).
 - SQL integration tests also verify that `env: prod` connections cannot write
   (server-side read-only), since M1 already applies the session settings.
+
+## Process and CI (between M1 and M2)
+
+- **CI is GitHub Actions** (`.github/workflows/ci.yml`) and every job calls a
+  Makefile target, so `make ci` and `make it` reproduce CI locally.
+- **`ci-ok` is the single merge gate.** It aggregates the other jobs. The
+  repository's plan has no branch protection or native auto-merge, so the
+  gate is a rule, not a setting: PRs are merged only when `ci-ok` is green.
+- **Integration tests run on every PR** against the full compose stack; it
+  fits a standard runner and catches dialect bugs the unit tests cannot.
+- **The macOS job runs only on `main` and manual runs**: macOS minutes cost
+  ten times Linux minutes on private repositories. Linux CI cross-compiles the
+  darwin targets on every PR.
+- **The race detector runs in CI** (`make race`, cgo enabled for the tests
+  only); the shipped binary stays `CGO_ENABLED=0`.
+- **`govulncheck` runs via `go run …@latest`**, so it is a tool, not a module
+  dependency, and always uses the current vulnerability database.
+- **Milestones merge autonomously** once `ci-ok` is green, with a merge
+  commit so each milestone's `M<n>:` commits stay visible on `main`.
