@@ -36,8 +36,10 @@ const (
 	FileMode fs.FileMode = 0o600
 )
 
-// secretPattern matches statements that may carry a password.
-var secretPattern = regexp.MustCompile(`(?i)\b(password|identified\s+(by|with))\b`)
+// secretPattern matches statements that may carry a password: PASSWORD
+// anywhere in a word (MASTER_PASSWORD, SOURCE_PASSWORD, ENCRYPTED
+// PASSWORD), IDENTIFIED BY / WITH.
+var secretPattern = regexp.MustCompile(`(?i)(password|identified\s+(by|with)\b)`)
 
 // Sensitive reports whether an entry looks like it carries a password and
 // must not be written to disk.

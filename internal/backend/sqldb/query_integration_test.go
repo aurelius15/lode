@@ -112,6 +112,19 @@ func TestIntegrationQueryRowsAffected(t *testing.T) {
 		if res.RowsAffected != 3 {
 			t.Errorf("delete: affected %d", res.RowsAffected)
 		}
+		// Review finding: a write returning more rows than the limit must
+		// not be cancelled (that would roll it back behind a good-looking
+		// result).
+		if e.typ != config.TypeMySQL { // MySQL has no RETURNING
+			run("INSERT INTO lode_it_query SELECT n, 'a' FROM (" + seriesSQL(e.typ, 50000) + ") s")
+			res, err := db.Query(ctx, "DELETE FROM lode_it_query RETURNING id", 10)
+			if err != nil || len(res.Rows) != 10 || !res.Truncated {
+				t.Fatalf("delete returning: %v %+v", err, res)
+			}
+			if res := run("SELECT COUNT(*) FROM lode_it_query"); toInt(res.Rows[0][0]) != 0 {
+				t.Fatalf("the capped DELETE … RETURNING was undone: %v rows left", res.Rows[0][0])
+			}
+		}
 		if res := run("BEGIN"); !res.SessionReset {
 			t.Error("BEGIN should reset the session")
 		}
@@ -158,6 +171,16 @@ func TestIntegrationQueryCancel(t *testing.T) {
 			t.Fatalf("pool after cancel: %v", err)
 		}
 	})
+}
+
+// seriesSQL returns a query of rows n = 1..count (a multiple of 1000 on
+// MySQL / MariaDB, whose recursion depth is capped at 1000).
+func seriesSQL(typ config.Type, count int) string {
+	if typ == config.TypePostgres {
+		return fmt.Sprintf("SELECT generate_series(1, %d) AS n", count)
+	}
+	return fmt.Sprintf("WITH RECURSIVE a (n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM a WHERE n < 999) "+
+		"SELECT x.n * 1000 + y.n + 1 AS n FROM a x CROSS JOIN a y WHERE x.n < %d", count/1000)
 }
 
 // waitCount polls a COUNT query until it returns want.

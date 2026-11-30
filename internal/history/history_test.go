@@ -58,7 +58,11 @@ func TestRingSensitive(t *testing.T) {
 	if r.Add("select 1") {
 		t.Fatal("plain statement reported as memory-only")
 	}
-	for _, s := range []string{"ALTER USER app PASSWORD 'x'", "create user u identified by 'pw'", "SET PASSWORD = 'x'"} {
+	for _, s := range []string{
+		"ALTER USER app PASSWORD 'x'", "create user u identified by 'pw'", "SET PASSWORD = 'x'",
+		// Review finding: _ is a word character, so \bpassword missed these.
+		"CHANGE MASTER TO MASTER_PASSWORD='s3cret'", "CHANGE REPLICATION SOURCE TO SOURCE_PASSWORD='s3cret'",
+	} {
 		if !r.Add(s) {
 			t.Errorf("%q should be memory-only", s)
 		}
@@ -66,7 +70,7 @@ func TestRingSensitive(t *testing.T) {
 	if got := r.Persisted(); !slices.Equal(got, []string{"select 1"}) {
 		t.Fatalf("persisted = %v", got)
 	}
-	if r.Len() != 4 {
+	if r.Len() != 6 {
 		t.Fatalf("memory-only entries are still walkable: %d", r.Len())
 	}
 }

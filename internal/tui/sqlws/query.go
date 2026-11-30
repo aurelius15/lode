@@ -266,7 +266,7 @@ func (q *Query) Key(msg tea.KeyMsg) (tea.Cmd, bool) {
 	case key.Matches(msg, keyEdit):
 		return q.focusEditor(), true
 	case key.Matches(msg, keys.Enter):
-		if q.hasRows() && len(q.res.Fields) > 0 {
+		if q.hasRows() && len(q.res.Fields) > 0 && len(q.res.Rows) > 0 {
 			row, col := q.grid.Cursor()
 			q.openRecord(row, col)
 		}
@@ -479,7 +479,9 @@ func (q *Query) run() tea.Cmd {
 // start runs stmt and records it in the history.
 func (q *Query) start(stmt string) tea.Cmd {
 	ctx, gen := q.req.start()
-	q.cancelled, q.err = false, nil
+	// The previous result goes: keys must not act on it while this
+	// statement runs or after it is cancelled.
+	q.cancelled, q.err, q.res = false, nil, nil
 	if q.hist.Add(stmt) {
 		q.setNote("not saved to history: the statement contains a password", false)
 	}
@@ -664,11 +666,14 @@ func (q *Query) walkHistory(prev bool) tea.Cmd {
 }
 
 func (q *Query) onHistoryLoaded(msg historyLoadedMsg) tea.Cmd {
-	q.histLoading, q.histLoaded = false, true
+	q.histLoading = false
 	if msg.err != nil {
-		q.setNote("history: "+errText(msg.err), true)
+		// Not loaded: nothing is saved (it would replace the file with
+		// this session's statements); the next visit of the tab retries.
+		q.setNote("history not loaded, not saving it: "+errText(msg.err), true)
 		return nil
 	}
+	q.histLoaded = true
 	added := q.hist.Len() > 0
 	q.hist.Load(msg.entries)
 	if added {

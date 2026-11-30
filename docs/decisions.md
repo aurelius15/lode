@@ -426,9 +426,12 @@ from it. Newest milestone last.
   ends early. Integration tests check `pg_stat_activity` / `PROCESSLIST`
   within 2 s of the cancel (without `KILL QUERY` MySQL notices the closed
   connection only after ~5 s).
-- **The row limit stops the statement**: `Query` reads `limit + 1` rows; when
-  there are more it cancels the statement (as above) instead of streaming
-  the rest to the client.
+- **The row limit stops a reading statement**: `Query` reads `limit + 1`
+  rows; when there are more it cancels the statement (as above) instead of
+  streaming the rest to the client. A statement that may write (`UPDATE …
+  RETURNING`, `DELETE … RETURNING`, a data-modifying CTE) is never stopped
+  that way — cancelling would roll its change back behind a complete-looking
+  result — so its remaining rows are read and dropped.
 - **Rows affected:** Postgres from the command tag, which `database/sql`
   hides, captured with a pgx query tracer; MySQL / MariaDB from
   `ROW_COUNT()` on the same connection — changed rows, so an `UPDATE` that
@@ -437,9 +440,11 @@ from it. Newest milestone last.
   connection (M3 keeps no dedicated session). Statements that change the
   session (`BEGIN`, `START`, `SET`, `RESET`, `USE`, `LOCK`, `XA`,
   `SAVEPOINT`, `LISTEN`, `PREPARE`, `DECLARE`, `DISCARD`, `LOAD`,
-  `HANDLER`) close their connection afterwards so nothing leaks into later
-  requests, and the result says so. Multi-run transactions are not
-  supported.
+  `HANDLER`), and statements that create temporary tables or call
+  `pg_advisory_lock` / `pg_try_advisory_lock` (and `_shared`), `GET_LOCK`
+  or `set_config`, close their connection afterwards so nothing leaks into
+  later requests (a lock is released with it), and the result says so.
+  Multi-run transactions and locks are not supported.
 - **Read-only is re-applied before every statement** (`SET
   default_transaction_read_only = on`, `SET SESSION transaction_read_only =
   1`, `tx_read_only` on MariaDB) on read-only connections, so an earlier
@@ -455,10 +460,13 @@ from it. Newest milestone last.
   pool) before closing the pool.
 - **Statement classification** (`MayWrite`, for SPEC §7.2) looks at bare
   words only: comments, string literals, quoted identifiers and dollar
-  quotes are skipped; MySQL's `/*! … */` bodies count as code. Reads:
-  `SELECT`, `WITH`, `VALUES`, `TABLE`, `EXPLAIN` without data-modifying
-  words (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `INTO`, `TRUNCATE`, DDL,
-  `GRANT`, `COPY`, `CALL`, `LOCK`), and `SHOW` / `DESCRIBE` / `HELP`.
+  quotes are skipped; MySQL's `/*! … */` and MariaDB's `/*M! … */` bodies
+  count as code, and on MySQL / MariaDB `--` starts a comment only when
+  white space follows (`1--1` is arithmetic). Reads: `SELECT`, `WITH`,
+  `VALUES`, `TABLE`, `EXPLAIN`, `DESCRIBE` / `DESC` (EXPLAIN synonyms on
+  MySQL) without data-modifying words (`INSERT`, `UPDATE`, `DELETE`,
+  `MERGE`, `INTO`, `TRUNCATE`, DDL, `GRANT`, `COPY`, `CALL`, `LOCK`), and
+  `SHOW` / `HELP`.
   `SELECT … FOR UPDATE`, `SELECT … INTO` and `EXPLAIN ANALYZE DELETE …`
   count as writes; everything else (`SET`, `BEGIN`, `VACUUM`, …) too.
   Functions with side effects called from a `SELECT` are not detected — the
@@ -494,8 +502,13 @@ from it. Newest milestone last.
   repeats of the newest entry are skipped. The file is read on the first
   visit of the tab and rewritten through a temporary file + rename (0600,
   directory chmod 0700); saves carry a version so a slow older save cannot
-  overwrite a newer one. Statements matching `PASSWORD` or `IDENTIFIED
-  BY|WITH` stay in memory for the session but are never written.
+  overwrite a newer one. If the file cannot be read, nothing is saved for
+  the session (writing would replace it) and the next visit retries.
+  Statements containing `password` anywhere (also `MASTER_PASSWORD`,
+  `SOURCE_PASSWORD`) or `IDENTIFIED BY|WITH` stay in memory for the session
+  but are never written.
+- Starting a statement drops the previous result, so `y`, `enter` and
+  `e` / `E` never act on old rows while it runs or after it is cancelled.
 - **Export:** `e` CSV, `E` JSON lines, through a path prompt (the `confirm`
   component's input kind) defaulting to
   `~/Downloads/<conn>-<YYYYMMDD-HHMMSS>.csv|.jsonl`; `~` is expanded,

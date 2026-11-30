@@ -387,6 +387,66 @@ func TestQueryViewFitsTerminal(t *testing.T) {
 	}
 }
 
+// Review finding: enter on a result with columns but no rows crashed.
+func TestQueryEmptyResultRecord(t *testing.T) {
+	f := newFakes(func(fk *sqldbtest.Fake) {
+		fk.SetQuery(func(string, int) (*sqldb.QueryResult, error) {
+			return &sqldb.QueryResult{ResultSet: sqldb.ResultSet{Fields: []sqldb.Field{{Name: "id", Type: "INT8"}}}, RowsAffected: -1}, nil
+		})
+	})
+	m := queryModel(t, Options{OpenSQL: f.open}, "orders-prod")
+	m = run(t, m, "select id from orders where false")
+	m = drive(t, m, keyMsg("esc"), keyMsg("enter"), keyMsg("y"))
+	if v := view(m); !strings.Contains(v, "result · 0 rows") || !strings.Contains(v, "(no rows)") {
+		t.Fatalf("view:\n%s", v)
+	}
+}
+
+// Review finding: after ctrl+c the previous run's rows stayed usable
+// (export wrote them as if they were the cancelled query's).
+func TestQueryCancelDropsPreviousResult(t *testing.T) {
+	f := newFakes(nil)
+	m := queryModel(t, Options{OpenSQL: f.open}, "billing-dev")
+	m = run(t, m, "select * from users")
+	f.all("billing-dev")[0].SetDelay(time.Hour)
+	m = drive(t, m, tea.KeyMsg{Type: tea.KeyCtrlU})
+	m = run(t, m, "select * from orders")
+	next, _ := m.Update(keyMsg("ctrl+c"))
+	m = drive(t, next.(Model), keyMsg("esc"), keyMsg("e"))
+	if v := view(m); !strings.Contains(v, "no rows to export") || strings.Contains(v, "Export as CSV") {
+		t.Fatalf("export after cancel:\n%s", v)
+	}
+}
+
+// Review finding: a history file that could not be read was overwritten
+// with this session's statements.
+func TestQueryHistoryUnreadableNotOverwritten(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads files regardless of mode")
+	}
+	state := t.TempDir()
+	dir := filepath.Join(state, "history")
+	path := filepath.Join(dir, "billing-dev.sql")
+	if err := history.NewStore(dir, "sql").Save("billing-dev", 1, []string{"select 'kept'"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	m := queryModel(t, Options{StateDir: state}, "billing-dev")
+	if !strings.Contains(view(m), "history not loaded") {
+		t.Fatalf("no note:\n%s", view(m))
+	}
+	_ = run(t, m, "select 1")
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := history.NewStore(dir, "sql").Load("billing-dev")
+	if err != nil || len(entries) != 1 || entries[0] != "select 'kept'" {
+		t.Fatalf("history file changed: %q %v", entries, err)
+	}
+}
+
 func TestQueryOpenerFailure(t *testing.T) {
 	m := queryModel(t, Options{OpenSQL: func(context.Context, config.Connection, time.Duration) (sqldb.SQL, error) {
 		return nil, errors.New("password: env:LODE_ORDERS_PASSWORD is not set")

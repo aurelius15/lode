@@ -34,9 +34,10 @@ func Blank(f Flavor, stmt string) bool {
 	return !code
 }
 
-// readStatements start statements that only read. SHOW, DESCRIBE and HELP
-// never write, whatever follows; the others are checked for
-// data-modifying keywords.
+// readStatements start statements that only read. SHOW and HELP never
+// write, whatever follows; the others are checked for data-modifying
+// keywords (on MySQL DESCRIBE / DESC are synonyms of EXPLAIN, and DESC
+// ANALYZE runs the statement).
 var readStatements = []string{"SELECT", "WITH", "VALUES", "TABLE", "EXPLAIN", "SHOW", "DESCRIBE", "DESC", "HELP"}
 
 // writeWords make a read statement a write: data-modifying CTEs (WITH …
@@ -61,7 +62,7 @@ func MayWrite(f Flavor, stmt string) bool {
 	switch {
 	case !slices.Contains(readStatements, first):
 		return true
-	case first == "SHOW" || first == "DESCRIBE" || first == "DESC" || first == "HELP":
+	case first == "SHOW" || first == "HELP":
 		return false
 	}
 	for _, w := range words[1:] {
@@ -80,13 +81,36 @@ var sessionStatements = []string{
 	"LISTEN", "PREPARE", "DECLARE", "DISCARD", "LOAD", "HANDLER",
 }
 
+// sessionFunctions hold session-level state when called: advisory locks,
+// named locks and settings.
+var sessionFunctions = []string{
+	"PG_ADVISORY_LOCK", "PG_ADVISORY_LOCK_SHARED", "PG_TRY_ADVISORY_LOCK", "PG_TRY_ADVISORY_LOCK_SHARED",
+	"SET_CONFIG", "GET_LOCK",
+}
+
 // ChangesSession reports whether a statement changes the state of its
-// connection. The Query tab runs each statement on a pooled connection
-// and closes the connection after such statements, so the state cannot
-// leak into later requests.
+// connection: session statements (BEGIN, SET, USE, LOCK, …), temporary
+// tables, advisory / named locks and set_config. The Query tab runs each
+// statement on a pooled connection and closes the connection after such
+// statements, so the state cannot leak into later requests (a lock is
+// released with it).
 func ChangesSession(f Flavor, stmt string) bool {
 	words, _ := scan(f, stmt)
-	return len(words) > 0 && slices.Contains(sessionStatements, words[0].text)
+	if len(words) == 0 {
+		return false
+	}
+	if slices.Contains(sessionStatements, words[0].text) {
+		return true
+	}
+	for _, w := range words {
+		switch {
+		case w.call && slices.Contains(sessionFunctions, w.text):
+			return true
+		case !w.call && (w.text == "TEMP" || w.text == "TEMPORARY"):
+			return true
+		}
+	}
+	return false
 }
 
 // scan returns the bare words of stmt and whether it has any code outside
@@ -102,13 +126,17 @@ func scan(f Flavor, s string) ([]word, bool) {
 		switch {
 		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == ';':
 			i++
-		case c == '-' && strings.HasPrefix(s[i:], "--"), c == '#' && !pg:
+		case c == '-' && strings.HasPrefix(s[i:], "--") && (pg || i+2 >= len(s) || s[i+2] <= ' '),
+			c == '#' && !pg:
+			// MySQL needs white space (or a control character) after
+			// "--" for a comment: 1--1 is arithmetic.
 			i = skipLine(s, i)
 		case c == '/' && strings.HasPrefix(s[i:], "/*"):
-			if !pg && (strings.HasPrefix(s[i:], "/*!") || strings.HasPrefix(s[i:], "/*+")) {
-				// MySQL runs the body of /*! … */ comments: read it as
-				// code (the closing */ is skipped below).
-				i += 3
+			if n := executableComment(s[i:], pg); n > 0 {
+				// MySQL runs the body of /*! … */ (MariaDB also
+				// /*M! … */): read it as code; the closing */ is skipped
+				// below.
+				i += n
 				for i < len(s) && s[i] >= '0' && s[i] <= '9' {
 					i++
 				}
@@ -153,6 +181,20 @@ func scan(f Flavor, s string) ([]word, bool) {
 		}
 	}
 	return words, code
+}
+
+// executableComment returns the length of a MySQL / MariaDB executable
+// comment opener at the start of s (/*!, /*+, /*M!), or 0.
+func executableComment(s string, pg bool) int {
+	switch {
+	case pg:
+		return 0
+	case strings.HasPrefix(s, "/*!"), strings.HasPrefix(s, "/*+"):
+		return 3
+	case strings.HasPrefix(s, "/*M!"):
+		return 4
+	}
+	return 0
 }
 
 func isWordByte(b byte) bool {

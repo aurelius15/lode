@@ -149,7 +149,11 @@ func (d *DB) Query(ctx context.Context, stmt string, limit int) (*QueryResult, e
 }
 
 // runStatement runs stmt on conn and reads up to limit rows into res.
-// When the limit is reached it calls stop to abandon the rest.
+// When a read reaches the limit it calls stop to abandon the rest on the
+// server. A statement that may write (UPDATE … RETURNING, a data-modifying
+// CTE) is never stopped that way — cancelling would roll its change back
+// while the result looks complete — so its remaining rows are read and
+// dropped instead.
 func (d *DB) runStatement(ctx context.Context, conn *sql.Conn, stmt string, limit int, stop func(), res *QueryResult) error {
 	var args []any
 	if d.flavor == Postgres {
@@ -162,12 +166,22 @@ func (d *DB) runStatement(ctx context.Context, conn *sql.Conn, stmt string, limi
 		return err
 	}
 	rs, truncated, err := readRowsLimit(d.flavor, rows, limit)
-	if truncated {
+	switch {
+	case truncated && !MayWrite(d.flavor, stmt):
 		stop()
 		_ = rows.Close()
 		err = nil
-	} else if cerr := rows.Close(); err == nil {
-		err = cerr
+	case truncated:
+		for rows.Next() {
+		}
+		err = rows.Err()
+		if cerr := rows.Close(); err == nil {
+			err = cerr
+		}
+	default:
+		if cerr := rows.Close(); err == nil {
+			err = cerr
+		}
 	}
 	if err != nil {
 		return err

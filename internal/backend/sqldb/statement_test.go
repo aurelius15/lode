@@ -59,6 +59,18 @@ func TestMayWrite(t *testing.T) {
 		{Postgres, "copy t to stdout", true},
 		{Postgres, "grant select on t to u", true},
 		{Postgres, "refresh materialized view mv", true},
+
+		// Review findings: DESC ANALYZE runs the statement; MySQL needs
+		// white space after -- for a comment; MariaDB runs /*M! … */.
+		{MySQL, "DESC ANALYZE DELETE o FROM orders o JOIN users u ON u.id = o.user_id", true},
+		{MySQL, "describe analyze update t set a = 1", true},
+		{MySQL, "WITH t AS (SELECT 1--1) UPDATE orders SET status = 'x'", true},
+		{MySQL, "SELECT 1--1 INTO OUTFILE '/tmp/x'", true},
+		{MySQL, "select 1 -- into outfile", false},
+		{MySQL, "select 1 --\tinto outfile", false},
+		{MariaDB, "SELECT 1 /*M! INTO OUTFILE '/tmp/dump' */", true},
+		{MariaDB, "SELECT 1 /*M!100100 INTO OUTFILE '/tmp/dump' */", true},
+		{Postgres, "select 1--1 into x", false}, // -- always starts a comment on Postgres
 	}
 	for _, c := range cases {
 		if got := MayWrite(c.f, c.stmt); got != c.write {
@@ -73,7 +85,18 @@ func TestChangesSession(t *testing.T) {
 			t.Errorf("%q should change the session", s)
 		}
 	}
-	for _, s := range []string{"select 1", "update t set a = 1", "commit", "create table t (id int)"} {
+	// Review finding: locks, settings and temporary tables taken by other
+	// statements also stay with the connection.
+	for _, s := range []string{
+		"select pg_advisory_lock(42)", "SELECT pg_try_advisory_lock(1, 2)", "SELECT GET_LOCK('x', 1)",
+		"create temp table t (id int)", "CREATE TEMPORARY TABLE t (id int)", "select * into temp t from u",
+		"select set_config('search_path', 'x', false)",
+	} {
+		if !ChangesSession(Postgres, s) {
+			t.Errorf("%q should change the session", s)
+		}
+	}
+	for _, s := range []string{"select 1", "update t set a = 1", "commit", "create table t (id int)", "select 'pg_advisory_lock(1)'"} {
 		if ChangesSession(Postgres, s) {
 			t.Errorf("%q should not change the session", s)
 		}
