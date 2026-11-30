@@ -74,8 +74,9 @@ without waiting for human approval, as long as every gate passes.
 5. **Commit** `M<n>: <summary>` (later commits on the branch `M<n>: <what>`),
    push, open a PR into `main` with the template.
 6. **CI**: fix until `ci-ok` is green.
-7. **Merge** with a merge commit (`gh pr merge <n> --merge --delete-branch`)
-   once `ci-ok` is green — no human approval needed. Then stop; the next
+7. **Merge** by squash (`gh pr merge <n> --squash --delete-branch`) once
+   `ci-ok` is green — no human approval needed. The PR title
+   `M<n>: <summary>` becomes the commit on `main`. Then stop; the next
    milestone starts from the new `main`.
 
 If a milestone needs something only a human can provide (a token, a new

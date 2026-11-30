@@ -5,7 +5,7 @@
 - Build one milestone at a time (§10), in order, on a branch `m<n>` cut from the latest `origin/main`. The brief is `docs/tasks/M<n>.md`; write it first if it is missing.
 - Loop until clean: implement → test (`make ci`, plus `make it` when Docker runs) → review the whole branch diff and fix real findings → test again.
 - Commit with a message `M<n>: <summary>`; push; open a PR into `main` with the template (`.github/pull_request_template.md`).
-- Autonomous mode: once the PR's `ci-ok` check is green, merge it with a merge commit (`gh pr merge <n> --merge --delete-branch`) without waiting for human approval, unless your brief says another session merges. Never merge with `ci-ok` red or pending. Then stop; do not start the next milestone unless told to.
+- Autonomous mode: once the PR's `ci-ok` check is green, squash-merge it (`gh pr merge <n> --squash --delete-branch`; the PR title `M<n>: <summary>` becomes the commit on `main`) without waiting for human approval, unless your brief says another session merges. Never merge with `ci-ok` red or pending. Then stop; do not start the next milestone unless told to.
 - Go module path: `github.com/aurelius15/lode`. Binary: `lode`. `CGO_ENABLED=0`.
 - Keep dependencies to the ones in SPEC.md §3 unless there is a clear reason; note any addition in `docs/decisions.md`.
 - Never put real hosts, credentials or secrets in code, tests, fixtures or commits. Test configs use `localhost` and `env:` / `cmd:` password sources only.

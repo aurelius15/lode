@@ -14,7 +14,7 @@ In development. Milestones (SPEC §10):
 |---|---|---|
 | M1 | Config, secrets, `lode ls` / `lode check`, connection picker | done |
 | M2 | SQL Tables tab, Data view, record view | done |
-| M3 | SQL Query tab: editor, grid, cancel, history, export | planned |
+| M3 | SQL Query tab: editor, grid, cancel, history, export | done |
 | M4 | Kafka Topics, Messages, produce | planned |
 | M5 | Kafka Groups with lag, offset reset wizard | planned |
 | M6 | Redis Keys tab and Console | planned |
@@ -40,7 +40,10 @@ make seed                          # start the services, load sample schemas
 export LODE_TEST_PASSWORD=lode-test
 ./lode --config example.config.yaml check
 ./lode --config example.config.yaml pg-local     # Tables: s schema, enter preview, d DDL
+./lode --config example.config.yaml pg-local --tab query   # ctrl+r run, ctrl+c cancel, e/E export
 ```
+
+Query history is kept per connection in `~/.local/state/lode/history/<conn>.sql` (mode 0600). On `env: prod` connections that are not read-only, statements other than `SELECT` ask for confirmation first; read-only connections are enforced by the server.
 
 Passwords are never stored in the config: use `keychain:<service>/<account>`, `env:<VAR>` or `cmd:<shell command>`.
 

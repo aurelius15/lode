@@ -203,8 +203,10 @@ from it. Newest milestone last.
   only); the shipped binary stays `CGO_ENABLED=0`.
 - **`govulncheck` runs via `go run …@latest`**, so it is a tool, not a module
   dependency, and always uses the current vulnerability database.
-- **Milestones merge autonomously** once `ci-ok` is green, with a merge
-  commit so each milestone's `M<n>:` commits stay visible on `main`.
+- **Milestones merge autonomously** once `ci-ok` is green, by squash
+  (`gh pr merge <n> --squash --delete-branch`): the PR title
+  `M<n>: <summary>` becomes the one commit on `main`; the branch's
+  individual commits stay visible in the PR.
 
 ## M2 — SQL Tables tab, Data view and record view
 
@@ -240,8 +242,9 @@ from it. Newest milestone last.
   (MariaDB). Partitions are listed like tables.
 - **Row estimates** are `pg_class.reltuples` and
   `information_schema.TABLES.TABLE_ROWS`, shown as `–` when unknown (views,
-  partitioned parents, never analysed tables on Postgres 14+; Postgres 13
-  reports 0). MySQL 8 caches `TABLE_ROWS` (`information_schema_stats_expiry`),
+  partitioned parents, never analysed tables; Postgres 13 reports those
+  with 0 rows and 0 pages, shown as `–` too — see M3). MySQL 8 caches
+  `TABLE_ROWS` (`information_schema_stats_expiry`),
   so it can lag until `ANALYZE TABLE`.
 - **Sizes:** `pg_total_relation_size` (tables, matviews; data + indexes +
   TOAST) and `DATA_LENGTH + INDEX_LENGTH`, shown with 1024-based units like
@@ -260,7 +263,8 @@ from it. Newest milestone last.
   `INCLUDE` columns page by their key columns only. It starts with a comment
   saying so and the title says
   "(reconstructed)". Not included: comments, grants, owners, triggers,
-  partition bounds, sequence ownership — use `pg_dump` for those.
+  sequence ownership — use `pg_dump` for those. (`PARTITION OF` with bounds,
+  `INHERITS`, `UNLOGGED` and `COLLATE` were added in M3.)
 - **Paging.** With a primary key (composite too) pages are keyset-ordered by
   it: Postgres compares row values `(a, b) > ($1, $2)`, which it turns into an
   index range scan; MySQL / MariaDB get the expanded
@@ -309,8 +313,8 @@ from it. Newest milestone last.
   request for good. `ctrl+c` cancels the visible view's running loads (the
   list and its side panel, or the Data / DDL view) and quits only when
   nothing is running; a cancelled view says "cancelled — r retries". MySQL's
-  driver cancels by closing the connection; a server-side `KILL QUERY`
-  arrives with M3's cancel.
+  driver cancels by closing the connection; the Query tab adds a server-side
+  `KILL QUERY` (M3).
 - **Closing backends:** on quit (in parallel, waiting at most 2 s), and on a
   config reload: a removed, invalid or re-typed connection closes its
   workspace; any other change (URL, password source, env, read-only, …)
@@ -361,3 +365,155 @@ from it. Newest milestone last.
   headers do not fit `splitlist`), but its filter moved onto `filterbar`;
   the home goldens are unchanged.
 - No new dependencies.
+
+## M3 — SQL Query tab
+
+### M2 follow-ups
+
+- **Keyset paging only for keys that compare like they sort.** MySQL /
+  MariaDB compare a DECIMAL key with the string parameter as doubles (lossy
+  beyond 15 digits), and sort ENUM / SET by index while comparing them as
+  strings, so keyset pages skipped or repeated rows. Keyset paging is now
+  used only when every key column is an integer, string, binary or
+  temporal type (an allowlist); other keys (DECIMAL, FLOAT, ENUM, SET, BIT,
+  JSON, spatial, MariaDB UUID / INET) page with `ORDER BY key LIMIT …
+  OFFSET`, stable but slower for deep pages; the title says "OFFSET paging
+  in key order". Postgres infers each parameter's type from its key column,
+  so it keeps keyset paging for every key. Casting parameters to the
+  column's exact type was the alternative; OFFSET is simpler and cannot be
+  wrong.
+- **`n` / `N` move from the page the user is heading to**, not the one on
+  screen: `n` then `N` before the page loads ends where it started (the
+  pending load is dropped); `N N` goes back two pages. A second `n` while
+  the next page loads waits (its cursor arrives with that page).
+- `ctrl+c` on the side panel marks the table whose describe was running.
+- **Postgres 13** reports never analysed tables with `reltuples` 0 and
+  `relpages` 0; they show as `–`. An analysed empty table looks the same
+  there and shows `–` too.
+- The `*` namespace reads `all schemas · N tables` / `all databases · …`.
+- **Reconstructed Postgres DDL** adds `CREATE UNLOGGED TABLE`, column
+  `COLLATE` (when it differs from the type's default), partitions as
+  `CREATE TABLE … PARTITION OF parent [(own constraints)] FOR VALUES … |
+  DEFAULT` without the inherited columns, and `INHERITS (…)` with only the
+  child's local columns and constraints, as pg_dump writes them. Indexes
+  that are partitions of a parent's index are left out (the parent's
+  `CREATE INDEX` creates them).
+- Reloading the config and creating it before `e` edits it run in
+  `tea.Cmd`s; `Update` no longer touches the file system.
+- Tests use `localhost` only: a closed port (`localhost:1`) for unreachable
+  hosts, and a local listener that accepts and never answers where a
+  connection has to hang until the timeout.
+
+### Backend (`internal/backend/sqldb`)
+
+- **`Querier`** (`Query(ctx, sql, limit)`) is embedded in `sqldb.SQL` next
+  to `Browser`. The result carries the rows (as in M2), whether the limit
+  cut them, rows affected for statements without a result set, the Postgres
+  command tag (`UPDATE 3`, `CREATE TABLE`) and the statement's run time.
+- **One statement per run.** Postgres runs it with pgx's
+  `QueryExecModeDescribeExec` (extended protocol, unnamed statement): no
+  statement cache fills up with one-off text, and several statements are
+  rejected by the server. MySQL / MariaDB keep `multiStatements` off.
+  Trailing semicolons are trimmed; a buffer of only comments is "nothing to
+  run".
+- **Server-side cancel.** Postgres connections use pgx's
+  `CancelRequestContextWatcherHandler`: cancelling a context sends a cancel
+  request (pgx's default only closes the socket and leaves the statement
+  running); the connection is closed if the server has not stopped within
+  3 s. This applies to every request, M2's loads included. MySQL's driver
+  only closes the connection, so `Query` reads `CONNECTION_ID()` first and
+  sends `KILL QUERY <id>` from another pooled connection when its context
+  ends early. Integration tests check `pg_stat_activity` / `PROCESSLIST`
+  within 2 s of the cancel (without `KILL QUERY` MySQL notices the closed
+  connection only after ~5 s).
+- **The row limit stops the statement**: `Query` reads `limit + 1` rows; when
+  there are more it cancels the statement (as above) instead of streaming
+  the rest to the client.
+- **Rows affected:** Postgres from the command tag, which `database/sql`
+  hides, captured with a pgx query tracer; MySQL / MariaDB from
+  `ROW_COUNT()` on the same connection — changed rows, so an `UPDATE` that
+  writes equal values reports 0, as the `mysql` client does.
+- **No session state between runs.** Each statement runs on a pooled
+  connection (M3 keeps no dedicated session). Statements that change the
+  session (`BEGIN`, `START`, `SET`, `RESET`, `USE`, `LOCK`, `XA`,
+  `SAVEPOINT`, `LISTEN`, `PREPARE`, `DECLARE`, `DISCARD`, `LOAD`,
+  `HANDLER`) close their connection afterwards so nothing leaks into later
+  requests, and the result says so. Multi-run transactions are not
+  supported.
+- **Read-only is re-applied before every statement** (`SET
+  default_transaction_read_only = on`, `SET SESSION transaction_read_only =
+  1`, `tx_read_only` on MariaDB) on read-only connections, so an earlier
+  `SELECT set_config('default_transaction_read_only', 'off', false)` or
+  `SET SESSION …` cannot open the door to writes. Integration tests try
+  both and a `CREATE TABLE` afterwards.
+- **No request timeout for the Query tab's statements**; `defaults.timeout`
+  bounds connecting only. Long queries are the point of the tab; `ctrl+c`
+  stops them.
+- **Closing cancels.** Closing a workspace (quit, config reload) cancels
+  every running request of its session; `DB.Close` waits up to 2 s for
+  cancelled statements to finish their cancellation (`KILL QUERY` needs the
+  pool) before closing the pool.
+- **Statement classification** (`MayWrite`, for SPEC §7.2) looks at bare
+  words only: comments, string literals, quoted identifiers and dollar
+  quotes are skipped; MySQL's `/*! … */` bodies count as code. Reads:
+  `SELECT`, `WITH`, `VALUES`, `TABLE`, `EXPLAIN` without data-modifying
+  words (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `INTO`, `TRUNCATE`, DDL,
+  `GRANT`, `COPY`, `CALL`, `LOCK`), and `SHOW` / `DESCRIBE` / `HELP`.
+  `SELECT … FOR UPDATE`, `SELECT … INTO` and `EXPLAIN ANALYZE DELETE …`
+  count as writes; everything else (`SET`, `BEGIN`, `VACUUM`, …) too.
+  Functions with side effects called from a `SELECT` are not detected — the
+  spec asks about non-`SELECT` statements, and the read-only session is the
+  real protection.
+
+### Query tab
+
+- **Layout:** one frame, the editor on top (a third of the height, 3–10
+  lines), the result below, titled `result · 4 rows · 38 ms`,
+  `result · first 1000 rows · …` when capped, `result · 3 rows affected ·
+  …`, `· error`, `· cancelled`, `· running…`. Postgres shows the command tag
+  for statements without rows.
+- **Focus:** entering the tab focuses the editor; every plain key is text
+  there (`q`, `?`, `h`, digits, `tab` inserts two spaces); `esc` moves to
+  the result, `i` back; `ctrl+r` runs from both; `ctrl+p` / `ctrl+n` from
+  the result jump into the editor. `esc` in the result goes home, like the
+  Tables list. The status bar hides the `? help` hint while a text input
+  has focus (workspace-wide).
+- **A running statement survives leaving the tab** (switching tabs, going
+  home): re-running it on return, as M2's views resume loads, could repeat
+  a write. `ctrl+c` in the tab cancels it; a second `ctrl+c` quits.
+- **Prod confirmation (§7.2)** is a yes / no dialog in the error colour with
+  the statement's first lines. Only `y` confirms — `enter` and other keys do
+  nothing — `n` / `esc` / `ctrl+c` cancel. Read-only prod connections run
+  without asking; a refused write (SQLSTATE 25006) says "refused: the
+  connection is read-only" in the status bar and explains it in the result.
+- **History:** `~/.local/state/lode/history/<conn>.sql` (the state
+  directory is an app option, so tests use a temporary one); each entry
+  starts with a `-- lode:entry` line so multi-line statements survive (a
+  statement containing that exact line would split). The newest 500 are
+  kept; a statement is added when it starts running (after confirmation),
+  repeats of the newest entry are skipped. The file is read on the first
+  visit of the tab and rewritten through a temporary file + rename (0600,
+  directory chmod 0700); saves carry a version so a slow older save cannot
+  overwrite a newer one. Statements matching `PASSWORD` or `IDENTIFIED
+  BY|WITH` stay in memory for the session but are never written.
+- **Export:** `e` CSV, `E` JSON lines, through a path prompt (the `confirm`
+  component's input kind) defaulting to
+  `~/Downloads/<conn>-<YYYYMMDD-HHMMSS>.csv|.jsonl`; `~` is expanded,
+  missing directories are created (0700), files are created 0600 and
+  **never overwritten** (an existing file is an error). The exported rows
+  are the ones shown, so at most `query_row_limit`; the prompt says when
+  the result was capped. CSV: RFC 4180 quoting, `\n` line ends, NULL is an
+  empty field and an empty string is `""`; values as `y` copies them
+  (binary as `0x…`, times with their offset). JSON lines: columns in result
+  order, repeated names get `_2`, `_3`; NULL is `null`; numbers and
+  booleans are JSON numbers and booleans, NUMERIC / DECIMAL text is written
+  as a JSON number unchanged; json / jsonb values are embedded; NaN / Inf
+  become strings.
+- **`confirm` component** (`internal/tui/components/confirm`): yes / no,
+  typed-name (M5's offset reset, M7's terminate) and input kinds, drawn
+  over the view; it takes every key while open.
+- The record view is shared with the Data view (`result · row 2 of 120 ·
+  email`).
+- A changed `query_row_limit` resets open workspaces on config reload, like
+  a changed `defaults.timeout`.
+- No new dependencies (`bubbles/textarea` is part of bubbles).
