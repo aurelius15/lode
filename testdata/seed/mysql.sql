@@ -266,5 +266,31 @@ SELECT UNHEX(MD5(CONCAT('session', n))),
        JSON_OBJECT('pages', n % 9, 'ua', 'test-agent')
 FROM seq;
 
+-- Primary keys whose text does not compare the way ORDER BY sorts:
+-- DECIMAL values beyond double precision, ENUM (sorted by index) and SET.
+-- The Data view pages them with ORDER BY key and OFFSET.
+CREATE TABLE lode_analytics.keyset_decimal (
+    amount DECIMAL(30, 10) PRIMARY KEY,
+    label  VARCHAR(20) NOT NULL
+);
+
+INSERT INTO lode_analytics.keyset_decimal
+WITH RECURSIVE seq (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 120)
+SELECT CAST('1000000000000000000' AS DECIMAL(30, 10)) + n * 0.0000000001, CONCAT('row ', n)
+FROM seq;
+
+CREATE TABLE lode_analytics.keyset_enum (
+    kind  ENUM('zeta', 'alpha', 'mid') NOT NULL,
+    flags SET('x', 'y') NOT NULL,
+    n     INT NOT NULL,
+    PRIMARY KEY (kind, flags, n)
+);
+
+INSERT INTO lode_analytics.keyset_enum
+WITH RECURSIVE seq (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 150)
+SELECT ELT(1 + n % 3, 'zeta', 'alpha', 'mid'), ELT(1 + n % 3, 'x', 'y', 'x,y'), n
+FROM seq;
+
 ANALYZE TABLE users, orders, order_items, events_log, wide_table, `Order Archive`,
-    lode_analytics.daily_stats, lode_analytics.sessions;
+    lode_analytics.daily_stats, lode_analytics.sessions,
+    lode_analytics.keyset_decimal, lode_analytics.keyset_enum;

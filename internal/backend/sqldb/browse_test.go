@@ -28,20 +28,20 @@ func TestQuoteIdent(t *testing.T) {
 }
 
 func TestPageQueryPostgres(t *testing.T) {
-	q, args := pageQuery(Postgres, "public", "orders", nil, PageCursor{}, 101)
+	q, args := pageQuery(Postgres, "public", "orders", PageCursor{}, 101)
 	if q != `SELECT * FROM "public"."orders" LIMIT 101` || args != nil {
 		t.Errorf("first OFFSET page: %s %v", q, args)
 	}
-	q, _ = pageQuery(Postgres, "public", "events", nil, PageCursor{Offset: 200}, 101)
+	q, _ = pageQuery(Postgres, "public", "events", PageCursor{Offset: 200}, 101)
 	if q != `SELECT * FROM "public"."events" LIMIT 101 OFFSET 200` {
 		t.Errorf("OFFSET page: %s", q)
 	}
-	q, args = pageQuery(Postgres, "public", "orders", []string{"id"}, PageCursor{}, 101)
+	q, args = pageQuery(Postgres, "public", "orders", PageCursor{KeyColumns: []string{"id"}}, 101)
 	if q != `SELECT * FROM "public"."orders" ORDER BY "id" LIMIT 101` || args != nil {
 		t.Errorf("first keyset page: %s %v", q, args)
 	}
 	cur := PageCursor{KeyColumns: []string{"order_id", "line no"}, After: []any{int64(7), int64(2)}, Offset: 100}
-	q, args = pageQuery(Postgres, "public", "order_items", cur.KeyColumns, cur, 101)
+	q, args = pageQuery(Postgres, "public", "order_items", cur, 101)
 	want := `SELECT * FROM "public"."order_items" WHERE ("order_id", "line no") > ($1, $2) ORDER BY "order_id", "line no" LIMIT 101`
 	if q != want || fmt.Sprint(args) != "[7 2]" {
 		t.Errorf("keyset page:\n got %s %v\nwant %s", q, args, want)
@@ -50,7 +50,7 @@ func TestPageQueryPostgres(t *testing.T) {
 
 func TestPageQueryMySQL(t *testing.T) {
 	cur := PageCursor{KeyColumns: []string{"a", "b", "c"}, After: []any{1, "x", 3}}
-	q, args := pageQuery(MySQL, "lode", "t", cur.KeyColumns, cur, 51)
+	q, args := pageQuery(MySQL, "lode", "t", cur, 51)
 	want := "SELECT * FROM `lode`.`t` WHERE ((`a` > ?) OR (`a` = ? AND `b` > ?) OR (`a` = ? AND `b` = ? AND `c` > ?)) ORDER BY `a`, `b`, `c` LIMIT 51"
 	if q != want {
 		t.Errorf("got  %s\nwant %s", q, want)
@@ -61,7 +61,7 @@ func TestPageQueryMySQL(t *testing.T) {
 	if got := strings.Count(q, "?"); got != len(args) {
 		t.Errorf("%d placeholders for %d args", got, len(args))
 	}
-	q, args = pageQuery(MariaDB, "lode", "events_log", nil, PageCursor{Offset: 100}, 101)
+	q, args = pageQuery(MariaDB, "lode", "events_log", PageCursor{Offset: 100}, 101)
 	if q != "SELECT * FROM `lode`.`events_log` LIMIT 101 OFFSET 100" || args != nil {
 		t.Errorf("OFFSET page: %s %v", q, args)
 	}
@@ -98,6 +98,37 @@ func TestPageCursor(t *testing.T) {
 	}
 	if !(PageCursor{KeyColumns: []string{"id"}}).Keyset() {
 		t.Fatal("cursor with key columns is keyset")
+	}
+	if (PageCursor{KeyColumns: []string{"id"}, OffsetOnly: true}).Keyset() {
+		t.Fatal("OffsetOnly cursor is not keyset")
+	}
+}
+
+// Regression (M2 follow-up): MySQL compares DECIMAL keys as doubles and
+// ENUM / SET keys as strings while ORDER BY sorts them exactly / by index,
+// so keyset pages could skip or repeat rows. Such keys order OFFSET pages.
+func TestPageQueryOffsetOnlyKey(t *testing.T) {
+	cur := PageCursor{KeyColumns: []string{"amount", "kind"}, OffsetOnly: true, After: []any{"1.5", "b"}, Offset: 100}
+	q, args := pageQuery(MySQL, "lode", "t", cur, 101)
+	if q != "SELECT * FROM `lode`.`t` ORDER BY `amount`, `kind` LIMIT 101 OFFSET 100" || args != nil {
+		t.Errorf("got %s %v", q, args)
+	}
+	q, _ = pageQuery(MySQL, "lode", "t", PageCursor{KeyColumns: []string{"amount"}, OffsetOnly: true}, 101)
+	if q != "SELECT * FROM `lode`.`t` ORDER BY `amount` LIMIT 101" {
+		t.Errorf("first page: %s", q)
+	}
+}
+
+func TestMySQLKeysetType(t *testing.T) {
+	for _, typ := range []string{"int", "BIGINT", "varchar", "char", "binary", "varbinary", "date", "datetime", "timestamp", "text"} {
+		if !mysqlKeysetType(typ) {
+			t.Errorf("%s should allow keyset paging", typ)
+		}
+	}
+	for _, typ := range []string{"decimal", "float", "double", "enum", "set", "bit", "json", "uuid", "inet6", "geometry"} {
+		if mysqlKeysetType(typ) {
+			t.Errorf("%s must not use keyset paging", typ)
+		}
 	}
 }
 
@@ -239,23 +270,36 @@ func TestPostgresKindAndRows(t *testing.T) {
 			t.Errorf("pgKind(%q) = %q", relkind, got)
 		}
 	}
-	if pgRows(KindView, 0) != -1 || pgRows(KindPartitioned, 10) != -1 || pgRows(KindTable, 42) != 42 || pgRows(KindTable, -1) != -1 {
+	const pg13, pg17 = 130016, 170002
+	if pgRows(KindView, 0, 0, pg17) != -1 || pgRows(KindPartitioned, 10, 1, pg17) != -1 ||
+		pgRows(KindTable, 42, 1, pg17) != 42 || pgRows(KindTable, -1, 0, pg17) != -1 {
 		t.Error("pgRows")
+	}
+	// Regression (M2 follow-up): Postgres 13 reports never analysed tables
+	// with reltuples 0 and relpages 0; they are unknown, not empty.
+	if got := pgRows(KindTable, 0, 0, pg13); got != -1 {
+		t.Errorf("pg13 never analysed = %d, want -1", got)
+	}
+	if got := pgRows(KindTable, 0, 3, pg13); got != 0 {
+		t.Errorf("pg13 analysed empty-ish table = %d, want 0", got)
+	}
+	if got := pgRows(KindTable, 0, 0, pg17); got != 0 {
+		t.Errorf("pg17 analysed empty table = %d, want 0", got)
 	}
 }
 
 func TestPostgresCreateTable(t *testing.T) {
 	cols := []pgColumn{
-		{name: "id", quoted: "id", typ: "bigint", identity: "a", notNull: true},
-		{name: "Name", quoted: `"Name"`, typ: "text", def: "'x'::text"},
-		{name: "n", quoted: "n", typ: "integer", def: "(id * 2)", generated: "s"},
-		{name: "s", quoted: "s", typ: "bigint", identity: "d", notNull: true},
+		{name: "id", quoted: "id", typ: "bigint", identity: "a", notNull: true, local: true},
+		{name: "Name", quoted: `"Name"`, typ: "text", def: "'x'::text", local: true, collation: `pg_catalog."C"`},
+		{name: "n", quoted: "n", typ: "integer", def: "(id * 2)", generated: "s", local: true},
+		{name: "s", quoted: "s", typ: "bigint", identity: "d", notNull: true, local: true},
 	}
 	cons := [][2]string{{"t_pkey", "PRIMARY KEY (id)"}}
-	got := pgCreateTable("p", "public.t", " PARTITION BY RANGE (id)", cols, cons)
+	got := pgCreateTable(pgTableDef{relkind: "p", name: "public.t", partKey: "RANGE (id)", cols: cols, cons: cons})
 	want := `CREATE TABLE public.t (
     id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
-    "Name" text DEFAULT 'x'::text,
+    "Name" text COLLATE pg_catalog."C" DEFAULT 'x'::text,
     n integer GENERATED ALWAYS AS ((id * 2)) STORED,
     s bigint GENERATED BY DEFAULT AS IDENTITY NOT NULL,
     CONSTRAINT t_pkey PRIMARY KEY (id)
@@ -264,8 +308,48 @@ func TestPostgresCreateTable(t *testing.T) {
 	if got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
-	if got := pgCreateTable("f", "public.ft", " SERVER s", cols[:1], nil); !strings.HasPrefix(got, "CREATE FOREIGN TABLE public.ft (") || !strings.HasSuffix(got, ") SERVER s;\n") {
+	if got := pgCreateTable(pgTableDef{relkind: "f", name: "public.ft", server: "SERVER s", cols: cols[:1]}); !strings.HasPrefix(got, "CREATE FOREIGN TABLE public.ft (") || !strings.HasSuffix(got, ") SERVER s;\n") {
 		t.Errorf("foreign table: %s", got)
+	}
+}
+
+// Regression (M2 follow-up): the reconstructed DDL lacked PARTITION OF,
+// INHERITS, UNLOGGED and COLLATE.
+func TestPostgresCreateTableInheritance(t *testing.T) {
+	inherited := []pgColumn{
+		{name: "id", quoted: "id", typ: "bigint", notNull: true},
+		{name: "day", quoted: "day", typ: "date", notNull: true},
+	}
+	part := pgTableDef{
+		relkind: "r", name: "public.ev_2026", partition: true, parents: "public.ev",
+		bound: "FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')", cols: inherited,
+	}
+	if got, want := pgCreateTable(part), "CREATE TABLE public.ev_2026 PARTITION OF public.ev FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');\n"; got != want {
+		t.Errorf("partition:\n got %s\nwant %s", got, want)
+	}
+	part.cons = [][2]string{{"ev_2026_day_check", "CHECK (day > '2026-01-01'::date)"}}
+	part.partKey = "LIST (id)"
+	want := "CREATE TABLE public.ev_2026 PARTITION OF public.ev (\n    CONSTRAINT ev_2026_day_check CHECK (day > '2026-01-01'::date)\n) FOR VALUES FROM ('2026-01-01') TO ('2027-01-01') PARTITION BY LIST (id);\n"
+	if got := pgCreateTable(part); got != want {
+		t.Errorf("sub-partitioned partition:\n got %s\nwant %s", got, want)
+	}
+
+	child := pgTableDef{
+		relkind: "r", name: "public.special", parents: "public.base, public.other",
+		cols: append(inherited, pgColumn{name: "extra", quoted: "extra", typ: "text", local: true}),
+	}
+	want = "CREATE TABLE public.special (\n    extra text\n) INHERITS (public.base, public.other);\n"
+	if got := pgCreateTable(child); got != want {
+		t.Errorf("inherits:\n got %s\nwant %s", got, want)
+	}
+	child.cols = inherited
+	if got := pgCreateTable(child); got != "CREATE TABLE public.special () INHERITS (public.base, public.other);\n" {
+		t.Errorf("inherits without own columns: %s", got)
+	}
+
+	unlogged := pgTableDef{relkind: "r", name: "public.cache", persistence: "u", cols: []pgColumn{{quoted: "k", typ: "text", local: true}}}
+	if got := pgCreateTable(unlogged); got != "CREATE UNLOGGED TABLE public.cache (\n    k text\n);\n" {
+		t.Errorf("unlogged: %s", got)
 	}
 }
 

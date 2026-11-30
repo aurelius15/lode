@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -103,7 +104,7 @@ func TestCheckRedisURLPassword(t *testing.T) {
 }
 
 func TestCheckUnreachable(t *testing.T) {
-	c := conn(t, "  - {name: r, type: redis, url: 'redis://127.0.0.1:1'}\n")
+	c := conn(t, "  - {name: r, type: redis, url: 'redis://localhost:1'}\n")
 	start := time.Now()
 	r := check(t, c, nil)
 	if r.OK || r.Err == nil {
@@ -115,9 +116,29 @@ func TestCheckUnreachable(t *testing.T) {
 }
 
 func TestCheckTimeout(t *testing.T) {
-	// 192.0.2.0/24 (TEST-NET-1) is not routable; dialing hangs until the
-	// timeout.
-	c := conn(t, "  - {name: r, type: redis, url: 'redis://192.0.2.1:6379'}\n")
+	// A local listener that accepts connections and never answers: the
+	// handshake hangs until the timeout.
+	ln, err := net.Listen("tcp", "localhost:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		var held []net.Conn
+		defer func() {
+			for _, c := range held {
+				_ = c.Close()
+			}
+		}()
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			held = append(held, c)
+		}
+	}()
+	c := conn(t, "  - {name: r, type: redis, url: 'redis://"+ln.Addr().String()+"'}\n")
 	ch := NewChecker(resolver(nil), 200*time.Millisecond)
 	start := time.Now()
 	r := ch.Check(context.Background(), c)
@@ -195,7 +216,7 @@ func TestFormatLatency(t *testing.T) {
 func TestOpenSQL(t *testing.T) {
 	ctx := context.Background()
 	res := resolver(map[string]string{"PW": "pw"})
-	pg := conn(t, "  - {name: pg, type: postgres, url: 'postgres://app@192.0.2.1/x', password: 'env:PW'}\n")
+	pg := conn(t, "  - {name: pg, type: postgres, url: 'postgres://app@localhost:1/x', password: 'env:PW'}\n")
 	db, err := OpenSQL(ctx, res, pg, time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -205,7 +226,7 @@ func TestOpenSQL(t *testing.T) {
 	}
 	_ = db.Close()
 
-	my := conn(t, "  - {name: my, type: mysql, url: 'mysql://root@192.0.2.1/app', password: 'env:PW'}\n")
+	my := conn(t, "  - {name: my, type: mysql, url: 'mysql://root@localhost:1/app', password: 'env:PW'}\n")
 	db, err = OpenSQL(ctx, res, my, time.Second)
 	if err != nil || db.DefaultNamespace() != "app" {
 		t.Fatalf("mysql: %v", err)

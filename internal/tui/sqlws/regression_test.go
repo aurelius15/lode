@@ -37,7 +37,7 @@ func TestRecordViewSnapshot(t *testing.T) {
 	data := h.tab.stack[0].(*dataView)
 	rec := h.tab.stack[1].(*recordView)
 	_, gen := data.req.start()
-	data.onPage(pageMsg{v: data, gen: gen, dir: pageNext, rs: &sqldb.ResultSet{Fields: data.rs.Fields, Rows: data.rs.Rows[:5]}})
+	data.onPage(pageMsg{v: data, gen: gen, depth: len(data.pages) + 1, rs: &sqldb.ResultSet{Fields: data.rs.Fields, Rows: data.rs.Rows[:5]}})
 	h.keys("left", "y")
 	if rec.row != 98 || len(h.copied) != 1 || h.copied[0] != "99" {
 		t.Fatalf("row %d copied %v", rec.row, h.copied)

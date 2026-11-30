@@ -37,6 +37,11 @@ type PageCursor struct {
 	// paging). Empty for tables without a primary key, which page with
 	// OFFSET in the server's natural order.
 	KeyColumns []string
+	// OffsetOnly is set when the key orders the pages but cannot be used
+	// for keyset paging because the server compares the text of its values
+	// differently from how it sorts them (MySQL / MariaDB DECIMAL, FLOAT,
+	// ENUM, SET, BIT, … keys): pages are ORDER BY key LIMIT … OFFSET.
+	OffsetOnly bool
 	// After holds the key values of the previous page's last row.
 	After []any
 	// Offset is the number of rows before the page. OFFSET paging uses it
@@ -48,7 +53,7 @@ type PageCursor struct {
 }
 
 // Keyset reports whether pages are read with keyset paging.
-func (c PageCursor) Keyset() bool { return len(c.KeyColumns) > 0 }
+func (c PageCursor) Keyset() bool { return len(c.KeyColumns) > 0 && !c.OffsetOnly }
 
 func (c PageCursor) first() bool { return c.After == nil && c.Offset == 0 }
 
@@ -58,25 +63,26 @@ func (d *DB) Page(ctx context.Context, ns, table string, after PageCursor, size 
 	if size <= 0 {
 		size = DefaultPageSize
 	}
-	keys := after.KeyColumns
+	keys, offsetOnly := after.KeyColumns, after.OffsetOnly
 	if after.first() {
 		var err error
-		if keys, err = d.primaryKey(ctx, ns, table); err != nil {
+		if keys, offsetOnly, err = d.primaryKey(ctx, ns, table); err != nil {
 			return nil, PageCursor{}, err
 		}
 	}
-	q, args := pageQuery(d.flavor, ns, table, keys, after, size+1)
+	after.KeyColumns, after.OffsetOnly = keys, offsetOnly
+	q, args := pageQuery(d.flavor, ns, table, after, size+1)
 	rs, err := d.query(ctx, q, args...)
 	if err != nil {
 		return nil, PageCursor{}, err
 	}
-	next := PageCursor{KeyColumns: keys, Offset: after.Offset + min(len(rs.Rows), size)}
+	next := PageCursor{KeyColumns: keys, OffsetOnly: offsetOnly, Offset: after.Offset + min(len(rs.Rows), size)}
 	if len(rs.Rows) <= size {
 		next.Done = true
 		return rs, next, nil
 	}
 	rs.Rows = rs.Rows[:size]
-	if len(keys) > 0 {
+	if next.Keyset() {
 		vals, ok := keyValues(rs.Fields, rs.Rows[size-1], keys)
 		if !ok {
 			// The key columns are not in the result (should not happen with
@@ -88,18 +94,36 @@ func (d *DB) Page(ctx context.Context, ns, table string, after PageCursor, size 
 	return rs, next, nil
 }
 
-func (d *DB) primaryKey(ctx context.Context, ns, table string) ([]string, error) {
-	q := mysqlPrimaryKeyQuery
+// primaryKey returns the primary-key columns in key order and whether the
+// key can only order OFFSET pages (see PageCursor.OffsetOnly).
+func (d *DB) primaryKey(ctx context.Context, ns, table string) ([]string, bool, error) {
 	if d.flavor == Postgres {
-		q = pgPrimaryKeyQuery
+		// Postgres infers each parameter's type from its key column, so
+		// comparisons always match the sort order.
+		keys, err := d.strings(ctx, pgPrimaryKeyQuery, ns, table)
+		return keys, false, err
 	}
-	return d.strings(ctx, q, ns, table)
+	pairs, err := d.pairs(ctx, mysqlPrimaryKeyQuery, ns, table)
+	if err != nil {
+		return nil, false, err
+	}
+	keys := make([]string, len(pairs))
+	offsetOnly := false
+	for i, p := range pairs {
+		keys[i] = p[0]
+		if !mysqlKeysetType(p[1]) {
+			offsetOnly = true
+		}
+	}
+	return keys, offsetOnly, nil
 }
 
-// pageQuery builds the Data view query: keyset paging ordered by keys when
-// the table has a primary key, else LIMIT / OFFSET. Identifiers are
-// quoted; key values are parameters.
-func pageQuery(f Flavor, ns, table string, keys []string, after PageCursor, limit int) (string, []any) {
+// pageQuery builds the Data view query: keyset paging ordered by the
+// cursor's key when the table has a primary key (ORDER BY key with OFFSET
+// when the key is OffsetOnly), else LIMIT / OFFSET in natural order.
+// Identifiers are quoted; key values are parameters.
+func pageQuery(f Flavor, ns, table string, after PageCursor, limit int) (string, []any) {
+	keys := after.KeyColumns
 	var b strings.Builder
 	b.WriteString("SELECT * FROM ")
 	b.WriteString(quoteIdent(f, ns))
@@ -107,7 +131,7 @@ func pageQuery(f Flavor, ns, table string, keys []string, after PageCursor, limi
 	b.WriteString(quoteIdent(f, table))
 	var args []any
 	if len(keys) > 0 {
-		if len(after.After) == len(keys) {
+		if !after.OffsetOnly && len(after.After) == len(keys) {
 			var pred string
 			pred, args = keysetPredicate(f, keys, after.After)
 			b.WriteString(" WHERE ")
@@ -120,7 +144,11 @@ func pageQuery(f Flavor, ns, table string, keys []string, after PageCursor, limi
 			}
 			b.WriteString(quoteIdent(f, k))
 		}
-		b.WriteString(limitClause(limit, 0))
+		offset := 0
+		if after.OffsetOnly {
+			offset = after.Offset
+		}
+		b.WriteString(limitClause(limit, offset))
 		return b.String(), args
 	}
 	b.WriteString(limitClause(limit, after.Offset))

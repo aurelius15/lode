@@ -168,13 +168,33 @@ WHERE REFERENCED_TABLE_NAME IS NOT NULL
   AND ((TABLE_SCHEMA = ? AND TABLE_NAME = ?) OR (REFERENCED_TABLE_SCHEMA = ? AND REFERENCED_TABLE_NAME = ?))
 ORDER BY TABLE_SCHEMA, TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION`
 
-// mysqlPrimaryKeyQuery returns the primary-key columns in key order.
-// Checked against MySQL 8.0, 8.4 and MariaDB 10.6, 11.4.
+// mysqlPrimaryKeyQuery returns the primary-key columns in key order with
+// their DATA_TYPE. Checked against MySQL 8.0, 8.4 and MariaDB 10.6, 11.4.
 const mysqlPrimaryKeyQuery = `
-SELECT COLUMN_NAME
-FROM information_schema.STATISTICS
-WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND INDEX_NAME = 'PRIMARY'
-ORDER BY SEQ_IN_INDEX`
+SELECT s.COLUMN_NAME, LOWER(c.DATA_TYPE)
+FROM information_schema.STATISTICS s
+JOIN information_schema.COLUMNS c
+  ON c.TABLE_SCHEMA = s.TABLE_SCHEMA AND c.TABLE_NAME = s.TABLE_NAME AND c.COLUMN_NAME = s.COLUMN_NAME
+WHERE s.TABLE_SCHEMA = ? AND s.TABLE_NAME = ? AND s.INDEX_NAME = 'PRIMARY'
+ORDER BY s.SEQ_IN_INDEX`
+
+// mysqlKeysetTypes are the column types whose values, read as text and sent
+// back as string parameters, compare the way ORDER BY sorts them: integers,
+// strings (compared in the column's collation), binary strings and
+// temporal types. Everything else — DECIMAL and FLOAT (compared as
+// doubles), ENUM and SET (sorted by index, compared as strings), BIT, JSON,
+// spatial and MariaDB's UUID / INET types — pages with ORDER BY key and
+// OFFSET instead. Checked against MySQL 8.0, 8.4 and MariaDB 10.6, 11.4.
+var mysqlKeysetTypes = []string{
+	"tinyint", "smallint", "mediumint", "int", "integer", "bigint",
+	"char", "varchar", "tinytext", "text", "mediumtext", "longtext",
+	"binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob",
+	"date", "datetime", "timestamp", "time", "year",
+}
+
+func mysqlKeysetType(dataType string) bool {
+	return slices.Contains(mysqlKeysetTypes, strings.ToLower(dataType))
+}
 
 // mysqlShowCreateQuery is SHOW CREATE TABLE for a quoted database and
 // table name (it also works for views and MariaDB sequences). Checked

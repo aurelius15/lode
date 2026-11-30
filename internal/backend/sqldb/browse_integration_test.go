@@ -304,6 +304,40 @@ func TestIntegrationDDL(t *testing.T) {
 			if err != nil || !strings.Contains(mv.SQL, "CREATE MATERIALIZED VIEW analytics.mv_status_counts AS") {
 				t.Errorf("matview DDL: %v\n%s", err, mv.SQL)
 			}
+			// Regression (M2 follow-up): PARTITION OF, INHERITS, UNLOGGED,
+			// COLLATE.
+			for table, wants := range map[string][]string{
+				"events_parted": {
+					`note text COLLATE pg_catalog."C"`, ") PARTITION BY RANGE (day);",
+					"CREATE INDEX events_parted_day_idx ON ONLY analytics.events_parted",
+				},
+				"events_parted_2026_01": {
+					"CREATE TABLE analytics.events_parted_2026_01 PARTITION OF analytics.events_parted FOR VALUES FROM ('2026-01-01') TO ('2026-02-01');",
+				},
+				"events_parted_rest": {
+					"CREATE TABLE analytics.events_parted_rest PARTITION OF analytics.events_parted DEFAULT;",
+				},
+				"cache_entries": {
+					"CREATE UNLOGGED TABLE analytics.cache_entries (", `key text COLLATE pg_catalog."C" NOT NULL`,
+				},
+				"special_items": {
+					"CREATE TABLE analytics.special_items (\n    discount numeric(5,2)\n) INHERITS (analytics.base_items);",
+				},
+			} {
+				ddl, err := db.DDL(ctx, e.ns2, table)
+				if err != nil {
+					t.Errorf("%s: %v", table, err)
+					continue
+				}
+				for _, want := range wants {
+					if !strings.Contains(ddl.SQL, want) {
+						t.Errorf("%s DDL lacks %q:\n%s", table, want, ddl.SQL)
+					}
+				}
+				if strings.Contains(ddl.SQL, "CREATE INDEX events_parted_2026_01") {
+					t.Errorf("%s DDL repeats the parent's index:\n%s", table, ddl.SQL)
+				}
+			}
 		}
 	})
 }
@@ -386,6 +420,25 @@ func TestIntegrationPage(t *testing.T) {
 				t.Errorf("rows %d cursor %+v", len(rows), last)
 			}
 		})
+		if e.typ != config.TypePostgres {
+			// Regression (M2 follow-up): keyset pages over DECIMAL / ENUM /
+			// SET keys skipped or repeated rows.
+			for table, total := range map[string]int{"keyset_decimal": 120, "keyset_enum": 150} {
+				t.Run(table, func(t *testing.T) {
+					rows, _, fields, last := pageAll(t, ctx, db, e.ns2, table, 25)
+					if !last.OffsetOnly || last.Keyset() || len(last.KeyColumns) == 0 {
+						t.Errorf("cursor = %+v", last)
+					}
+					seen := map[string]bool{}
+					for _, r := range rows {
+						seen[fmt.Sprint(r[:len(last.KeyColumns)])] = true
+					}
+					if len(rows) != total || len(seen) != total {
+						t.Errorf("rows %d distinct %d, want %d (fields %v)", len(rows), len(seen), total, fields)
+					}
+				})
+			}
+		}
 		t.Run("offset without primary key", func(t *testing.T) {
 			rows, sizes, _, last := pageAll(t, ctx, db, e.ns, "events_log", 100)
 			if fmt.Sprint(sizes) != "[100 100 30]" || last.Keyset() || len(rows) != 230 {

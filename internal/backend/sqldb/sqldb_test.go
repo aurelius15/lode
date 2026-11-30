@@ -120,9 +120,9 @@ func TestShortVersion(t *testing.T) {
 
 func TestOpenDoesNotConnect(t *testing.T) {
 	for _, c := range []*config.Connection{
-		pgConn("postgres://app@192.0.2.1/x", config.EnvDev),
-		myConn(config.TypeMySQL, "mysql://root@192.0.2.1/x", config.EnvDev),
-		myConn(config.TypeMariaDB, "mariadb://root@192.0.2.1/x", config.EnvDev),
+		pgConn("postgres://app@localhost:1/x", config.EnvDev),
+		myConn(config.TypeMySQL, "mysql://root@localhost:1/x", config.EnvDev),
+		myConn(config.TypeMariaDB, "mariadb://root@localhost:1/x", config.EnvDev),
 	} {
 		start := time.Now()
 		db, err := Open(c, secret.Value{}, time.Second)

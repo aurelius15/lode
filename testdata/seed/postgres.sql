@@ -189,4 +189,28 @@ CREATE SERVER lode_loopback FOREIGN DATA WRAPPER postgres_fdw OPTIONS (dbname 'l
 CREATE FOREIGN TABLE analytics.remote_orders (id bigint NOT NULL, status text)
     SERVER lode_loopback OPTIONS (schema_name 'public', table_name 'orders');
 
+-- Partitions, inheritance, UNLOGGED and COLLATE, for the reconstructed DDL.
+CREATE TABLE analytics.events_parted (
+    id   bigint NOT NULL,
+    day  date NOT NULL,
+    note text COLLATE "C"
+) PARTITION BY RANGE (day);
+CREATE TABLE analytics.events_parted_2026_01 PARTITION OF analytics.events_parted
+    FOR VALUES FROM ('2026-01-01') TO ('2026-02-01');
+CREATE TABLE analytics.events_parted_rest PARTITION OF analytics.events_parted DEFAULT;
+CREATE INDEX events_parted_day_idx ON analytics.events_parted (day);
+INSERT INTO analytics.events_parted
+SELECT g, date '2026-01-01' + g, 'note ' || g FROM generate_series(1, 40) AS g;
+
+CREATE UNLOGGED TABLE analytics.cache_entries (
+    key   text COLLATE "C" PRIMARY KEY,
+    value jsonb
+);
+
+CREATE TABLE analytics.base_items (
+    id   bigint PRIMARY KEY,
+    name text NOT NULL CHECK (name <> '')
+);
+CREATE TABLE analytics.special_items (discount numeric(5, 2)) INHERITS (analytics.base_items);
+
 ANALYZE;

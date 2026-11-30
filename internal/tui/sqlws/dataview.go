@@ -15,21 +15,17 @@ import (
 	"github.com/aurelius15/lode/internal/tui/keys"
 )
 
-// Page directions of a Data view request.
-const (
-	pagePrev   = -1
-	pageReload = 0
-	pageNext   = 1
-)
-
 type pageMsg struct {
-	v    *dataView
-	gen  int
-	dir  int
-	cur  sqldb.PageCursor
-	rs   *sqldb.ResultSet
-	next sqldb.PageCursor
-	err  error
+	v   *dataView
+	gen int
+	// depth is the page number the request loads: the length of the page
+	// stack once it lands (one more than now for n, one less for N, the
+	// same for a reload).
+	depth int
+	cur   sqldb.PageCursor
+	rs    *sqldb.ResultSet
+	next  sqldb.PageCursor
+	err   error
 }
 
 // dataView is the full-screen preview of a table (SPEC §6.4): SELECT * …
@@ -44,9 +40,9 @@ type dataView struct {
 	next  sqldb.PageCursor
 	err   error
 
-	req     slot
-	wantCur sqldb.PageCursor
-	wantDir int
+	req       slot
+	wantCur   sqldb.PageCursor
+	wantDepth int
 }
 
 func newDataView(t *Tables, tb sqldb.Table) *dataView {
@@ -55,14 +51,15 @@ func newDataView(t *Tables, tb sqldb.Table) *dataView {
 
 func (v *dataView) slot() *slot { return &v.req }
 
-func (v *dataView) resume() tea.Cmd { return v.load(v.wantCur, v.wantDir) }
+func (v *dataView) resume() tea.Cmd { return v.load(v.wantCur, v.wantDepth) }
 
-func (v *dataView) load(cur sqldb.PageCursor, dir int) tea.Cmd {
+// load requests the page starting at cur, which becomes page number depth.
+func (v *dataView) load(cur sqldb.PageCursor, depth int) tea.Cmd {
 	ctx, gen := v.req.start()
-	v.wantCur, v.wantDir = cur, dir
+	v.wantCur, v.wantDepth = cur, depth
 	sess, ns, name := v.t.sess, v.table.Namespace, v.table.Name
 	return func() tea.Msg {
-		msg := pageMsg{v: v, gen: gen, dir: dir, cur: cur}
+		msg := pageMsg{v: v, gen: gen, depth: depth, cur: cur}
 		msg.err = sess.Do(ctx, func(ctx context.Context, db sqldb.SQL) error {
 			var err error
 			msg.rs, msg.next, err = db.Page(ctx, ns, name, cur, sqldb.DefaultPageSize)
@@ -82,16 +79,13 @@ func (v *dataView) onPage(msg pageMsg) {
 		return
 	}
 	v.err = nil
-	switch {
-	case msg.dir == pageNext:
+	reload := msg.depth == len(v.pages)
+	if msg.depth > len(v.pages) {
 		v.pages = append(v.pages, msg.cur)
-	case msg.dir == pagePrev && len(v.pages) > 1:
-		v.pages = v.pages[:len(v.pages)-1]
-	case len(v.pages) == 0:
-		v.pages = []sqldb.PageCursor{msg.cur}
+	} else {
+		v.pages = v.pages[:max(msg.depth, 1)]
 	}
-	_, col := v.grid.Cursor()
-	row, _ := v.grid.Cursor()
+	row, col := v.grid.Cursor()
 	v.rs, v.next = msg.rs, msg.next
 	cols := make([]string, len(msg.rs.Fields))
 	for i, f := range msg.rs.Fields {
@@ -106,7 +100,7 @@ func (v *dataView) onPage(msg pageMsg) {
 		rows[i] = cells
 	}
 	v.grid.SetData(cols, rows)
-	if msg.dir == pageReload {
+	if reload {
 		v.grid.SetCursor(row, col)
 	} else {
 		// Keep the column when paging through a wide table.
@@ -125,22 +119,11 @@ func (v *dataView) current() sqldb.PageCursor {
 func (v *dataView) key(msg tea.KeyMsg) (tea.Cmd, bool) {
 	switch {
 	case key.Matches(msg, keyNextPage):
-		switch {
-		case v.rs == nil:
-		case v.next.Done:
-			v.t.setNote("last page", false)
-		default:
-			return v.load(v.next, pageNext), true
-		}
-		return nil, true
+		return v.step(1), true
 	case key.Matches(msg, keyPrevPage):
-		if len(v.pages) <= 1 {
-			v.t.setNote("first page", false)
-			return nil, true
-		}
-		return v.load(v.pages[len(v.pages)-2], pagePrev), true
+		return v.step(-1), true
 	case key.Matches(msg, keys.Refresh):
-		return v.load(v.current(), pageReload), true
+		return v.load(v.current(), max(len(v.pages), 1)), true
 	case key.Matches(msg, keys.Enter):
 		switch {
 		case v.req.busy:
@@ -159,6 +142,39 @@ func (v *dataView) key(msg tea.KeyMsg) (tea.Cmd, bool) {
 		return nil, true
 	}
 	return nil, v.grid.Update(msg)
+}
+
+// step moves d pages (n: +1, N: -1) from the page the user is heading to:
+// the requested one while a page load runs, else the one on screen. So
+// n then N, pressed faster than the page loads, ends where it started.
+func (v *dataView) step(d int) tea.Cmd {
+	if v.rs == nil {
+		return nil // the first page is still loading
+	}
+	base := len(v.pages)
+	if v.req.busy {
+		base = v.wantDepth
+	}
+	target := base + d
+	switch {
+	case target < 1:
+		v.t.setNote("first page", false)
+		return nil
+	case target == len(v.pages):
+		// Back to the page on screen: drop the pending load.
+		v.req.stop()
+		return nil
+	case target <= len(v.pages):
+		return v.load(v.pages[target-1], target)
+	case target == len(v.pages)+1 && base == len(v.pages):
+		if v.next.Done {
+			v.t.setNote("last page", false)
+			return nil
+		}
+		return v.load(v.next, target)
+	}
+	// The next page's cursor arrives with the page being loaded.
+	return nil
 }
 
 // copyValue copies one value of rs, refusing NULL.
@@ -227,8 +243,11 @@ func (v *dataView) title() string {
 	if first, last := v.grid.VisibleColumns(); v.grid.Columns() > 0 && (first > 0 || last < v.grid.Columns()-1) {
 		s += fmt.Sprintf(" · columns %d–%d of %d", first+1, last+1, v.grid.Columns())
 	}
-	if !v.next.Keyset() {
+	switch {
+	case len(v.next.KeyColumns) == 0:
 		s += " · no primary key: OFFSET paging"
+	case v.next.OffsetOnly:
+		s += " · OFFSET paging in key order"
 	}
 	return decode.SingleLine(s)
 }
@@ -243,15 +262,7 @@ func (v *dataView) status() (string, bool) {
 	return "", false
 }
 
-func (v *dataView) wantPage() int {
-	switch v.wantDir {
-	case pageNext:
-		return len(v.pages) + 1
-	case pagePrev:
-		return max(len(v.pages)-1, 1)
-	}
-	return max(len(v.pages), 1)
-}
+func (v *dataView) wantPage() int { return max(v.wantDepth, 1) }
 
 func (v *dataView) hints() []components.Hint {
 	return []components.Hint{

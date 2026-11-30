@@ -93,32 +93,43 @@ ORDER BY n.nspname`
 
 // pgTablesQuery lists tables, partitioned tables, views, materialised views
 // and foreign tables of the schemas in $1 (text[]) with the planner's row
-// estimate (-1, or 0 before Postgres 14, when never analysed) and total
-// size. Checked against Postgres 13–17.
+// estimate (-1, or 0 before Postgres 14, when never analysed), relpages,
+// the server version number (see pgRows) and total size. Checked against
+// Postgres 13–17.
 const pgTablesQuery = `
-SELECT n.nspname, c.relname, c.relkind::text, c.reltuples::bigint,
+SELECT n.nspname, c.relname, c.relkind::text, c.reltuples::bigint, c.relpages::bigint,
+       current_setting('server_version_num')::int,
        CASE WHEN c.relkind IN ('r', 'm') THEN pg_total_relation_size(c.oid) END
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = ANY($1) AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
 ORDER BY n.nspname, c.relname`
 
-// pgRelationQuery returns kind, row estimate and total size of one
-// relation. Checked against Postgres 13–17.
+// pgRelationQuery returns kind, row estimate, relpages, server version
+// number and total size of one relation. Checked against Postgres 13–17.
 const pgRelationQuery = `
-SELECT c.relkind::text, c.reltuples::bigint,
+SELECT c.relkind::text, c.reltuples::bigint, c.relpages::bigint,
+       current_setting('server_version_num')::int,
        CASE WHEN c.relkind IN ('r', 'm') THEN pg_total_relation_size(c.oid) END
 FROM pg_class c
 WHERE c.oid = ` + pgRelation
 
 // pgColumnsQuery lists a relation's columns: name, quoted name, type, NOT
-// NULL, default (or generation) expression, identity (empty, 'a' or 'd')
-// and generated (empty or 's'). Checked against Postgres 13–17.
+// NULL, default (or generation) expression, identity (empty, 'a' or 'd'),
+// generated (empty or 's'), whether the column is defined locally (not
+// only inherited) and its collation when it differs from the type's
+// default. Checked against Postgres 13–17.
 const pgColumnsQuery = `
 SELECT a.attname, quote_ident(a.attname), format_type(a.atttypid, a.atttypmod), a.attnotnull,
-       COALESCE(pg_get_expr(d.adbin, d.adrelid), ''), a.attidentity::text, a.attgenerated::text
+       COALESCE(pg_get_expr(d.adbin, d.adrelid), ''), a.attidentity::text, a.attgenerated::text,
+       a.attislocal,
+       CASE WHEN a.attcollation <> 0 AND a.attcollation <> t.typcollation
+            THEN quote_ident(cn.nspname) || '.' || quote_ident(co.collname) ELSE '' END
 FROM pg_attribute a
+JOIN pg_type t ON t.oid = a.atttypid
 LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+LEFT JOIN pg_collation co ON co.oid = a.attcollation
+LEFT JOIN pg_namespace cn ON cn.oid = co.collnamespace
 WHERE a.attrelid = ` + pgRelation + ` AND a.attnum > 0 AND NOT a.attisdropped
 ORDER BY a.attnum`
 
@@ -165,27 +176,39 @@ WHERE ix.indrelid = ` + pgRelation + ` AND ix.indisprimary AND k.ord <= ix.indnk
 ORDER BY k.ord`
 
 // pgDDLRelationQuery returns what the reconstructed DDL needs about the
-// relation itself: kind, quoted qualified name, partition key and view
-// definition. Checked against Postgres 13–17.
+// relation itself: kind, quoted qualified name, partition key, view
+// definition, persistence ('u' = unlogged), whether it is a partition, its
+// partition bound, and its parents (quoted, comma-separated, in INHERITS
+// order). Checked against Postgres 13–17.
 const pgDDLRelationQuery = `
 SELECT c.relkind::text, quote_ident(n.nspname) || '.' || quote_ident(c.relname),
        COALESCE(pg_get_partkeydef(c.oid), ''),
-       CASE WHEN c.relkind IN ('v', 'm') THEN pg_get_viewdef(c.oid, true) ELSE '' END
+       CASE WHEN c.relkind IN ('v', 'm') THEN pg_get_viewdef(c.oid, true) ELSE '' END,
+       c.relpersistence::text, c.relispartition,
+       COALESCE(pg_get_expr(c.relpartbound, c.oid), ''),
+       COALESCE((SELECT string_agg(quote_ident(pn.nspname) || '.' || quote_ident(p.relname), ', ' ORDER BY i.inhseqno)
+                 FROM pg_inherits i
+                 JOIN pg_class p ON p.oid = i.inhparent
+                 JOIN pg_namespace pn ON pn.oid = p.relnamespace
+                 WHERE i.inhrelid = c.oid), '')
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE c.oid = ` + pgRelation
 
-// pgConstraintsQuery returns the table constraints for the reconstructed
-// DDL (primary key, unique, foreign key, check, exclusion). Checked against
-// Postgres 13–17.
+// pgConstraintsQuery returns the table's own constraints for the
+// reconstructed DDL (primary key, unique, foreign key, check, exclusion);
+// constraints inherited from a parent or cloned onto a partition come with
+// INHERITS / PARTITION OF. Checked against Postgres 13–17.
 const pgConstraintsQuery = `
 SELECT quote_ident(con.conname), pg_get_constraintdef(con.oid, true)
 FROM pg_constraint con
 WHERE con.conrelid = ` + pgRelation + ` AND con.contype IN ('p', 'u', 'f', 'c', 'x')
+  AND con.conislocal AND con.conparentid = 0
 ORDER BY CASE con.contype WHEN 'p' THEN 0 WHEN 'u' THEN 1 WHEN 'f' THEN 2 WHEN 'c' THEN 3 ELSE 4 END, con.conname`
 
 // pgIndexDefsQuery returns CREATE INDEX statements for the indexes that do
-// not back a constraint (those are part of the constraint definitions).
+// not back a constraint (those are part of the constraint definitions) and
+// are not partitions of a parent's index (PARTITION OF creates those).
 // Checked against Postgres 13–17.
 const pgIndexDefsQuery = `
 SELECT pg_get_indexdef(ix.indexrelid)
@@ -195,6 +218,7 @@ WHERE ix.indrelid = ` + pgRelation + `
   AND NOT EXISTS (
     SELECT 1 FROM pg_constraint con
     WHERE con.conindid = ix.indexrelid AND con.conrelid = ix.indrelid AND con.contype IN ('p', 'u', 'x'))
+  AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = ix.indexrelid)
 ORDER BY ic.relname`
 
 // pgForeignTableQuery returns the server and the OPTIONS list of a foreign
@@ -227,10 +251,16 @@ func pgKind(relkind string) string {
 }
 
 // pgRows maps reltuples to a row estimate: -1 (unknown) for relations
-// without own rows or never analysed.
-func pgRows(kind string, reltuples int64) int64 {
+// without own rows or never analysed. Postgres 14+ reports -1 for a never
+// analysed table; Postgres 13 reports 0 with relpages 0, which is
+// indistinguishable from an analysed empty table, so both show as unknown
+// there.
+func pgRows(kind string, reltuples, relpages int64, serverVersion int) int64 {
 	switch kind {
 	case KindView, KindForeign, KindPartitioned:
+		return -1
+	}
+	if reltuples < 0 || serverVersion < 140000 && reltuples == 0 && relpages == 0 {
 		return -1
 	}
 	return reltuples
@@ -245,15 +275,17 @@ func (d *DB) pgTables(ctx context.Context, schemas []string) ([]Table, error) {
 	var out []Table
 	for rows.Next() {
 		var (
-			t       Table
-			relkind string
-			size    sql.NullInt64
+			t        Table
+			relkind  string
+			relpages int64
+			version  int
+			size     sql.NullInt64
 		)
-		if err := rows.Scan(&t.Namespace, &t.Name, &relkind, &t.Rows, &size); err != nil {
+		if err := rows.Scan(&t.Namespace, &t.Name, &relkind, &t.Rows, &relpages, &version, &size); err != nil {
 			return nil, err
 		}
 		t.Kind = pgKind(relkind)
-		t.Rows = pgRows(t.Kind, t.Rows)
+		t.Rows = pgRows(t.Kind, t.Rows, relpages, version)
 		t.Size = nullInt(size)
 		out = append(out, t)
 	}
@@ -264,6 +296,10 @@ func (d *DB) pgTables(ctx context.Context, schemas []string) ([]Table, error) {
 type pgColumn struct {
 	name, quoted, typ, def, identity, generated string
 	notNull                                     bool
+	// local is false for columns only inherited from a parent.
+	local bool
+	// collation is the quoted collation when it is not the type's default.
+	collation string
 }
 
 func (d *DB) pgColumns(ctx context.Context, ns, table string) ([]pgColumn, error) {
@@ -275,7 +311,7 @@ func (d *DB) pgColumns(ctx context.Context, ns, table string) ([]pgColumn, error
 	var out []pgColumn
 	for rows.Next() {
 		var c pgColumn
-		if err := rows.Scan(&c.name, &c.quoted, &c.typ, &c.notNull, &c.def, &c.identity, &c.generated); err != nil {
+		if err := rows.Scan(&c.name, &c.quoted, &c.typ, &c.notNull, &c.def, &c.identity, &c.generated, &c.local, &c.collation); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -286,10 +322,12 @@ func (d *DB) pgColumns(ctx context.Context, ns, table string) ([]pgColumn, error
 func (d *DB) pgDescribe(ctx context.Context, ns, table string) (*TableDetail, error) {
 	det := &TableDetail{Table: Table{Namespace: ns, Name: table}}
 	var (
-		relkind string
-		size    sql.NullInt64
+		relkind  string
+		relpages int64
+		version  int
+		size     sql.NullInt64
 	)
-	err := d.db.QueryRowContext(ctx, pgRelationQuery, ns, table).Scan(&relkind, &det.Rows, &size)
+	err := d.db.QueryRowContext(ctx, pgRelationQuery, ns, table).Scan(&relkind, &det.Rows, &relpages, &version, &size)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -297,7 +335,7 @@ func (d *DB) pgDescribe(ctx context.Context, ns, table string) (*TableDetail, er
 		return nil, err
 	}
 	det.Kind = pgKind(relkind)
-	det.Rows = pgRows(det.Kind, det.Rows)
+	det.Rows = pgRows(det.Kind, det.Rows, relpages, version)
 	det.Size = nullInt(size)
 
 	cols, err := d.pgColumns(ctx, ns, table)
@@ -369,8 +407,12 @@ func (d *DB) pgForeignKeys(ctx context.Context, ns, table string) ([]fkRow, erro
 // pgDDL rebuilds a CREATE statement from the catalog: Postgres has no
 // SHOW CREATE TABLE.
 func (d *DB) pgDDL(ctx context.Context, ns, table string) (DDL, error) {
-	var relkind, name, partKey, viewDef string
-	err := d.db.QueryRowContext(ctx, pgDDLRelationQuery, ns, table).Scan(&relkind, &name, &partKey, &viewDef)
+	var (
+		def     pgTableDef
+		viewDef string
+	)
+	err := d.db.QueryRowContext(ctx, pgDDLRelationQuery, ns, table).Scan(&def.relkind, &def.name, &def.partKey, &viewDef,
+		&def.persistence, &def.partition, &def.bound, &def.parents)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DDL{}, ErrNotFound
 	}
@@ -379,38 +421,32 @@ func (d *DB) pgDDL(ctx context.Context, ns, table string) (DDL, error) {
 	}
 	var b strings.Builder
 	b.WriteString(pgReconstructedHeader)
-	switch relkind {
+	switch def.relkind {
 	case "v":
-		fmt.Fprintf(&b, "CREATE VIEW %s AS\n%s\n", name, strings.TrimRight(viewDef, "\n"))
+		fmt.Fprintf(&b, "CREATE VIEW %s AS\n%s\n", def.name, strings.TrimRight(viewDef, "\n"))
 		return DDL{SQL: b.String(), Reconstructed: true}, nil
 	case "m":
-		fmt.Fprintf(&b, "CREATE MATERIALIZED VIEW %s AS\n%s\n", name, strings.TrimRight(viewDef, "\n"))
+		fmt.Fprintf(&b, "CREATE MATERIALIZED VIEW %s AS\n%s\n", def.name, strings.TrimRight(viewDef, "\n"))
 	default:
-		cols, err := d.pgColumns(ctx, ns, table)
-		if err != nil {
+		if def.cols, err = d.pgColumns(ctx, ns, table); err != nil {
 			return DDL{}, err
 		}
-		cons, err := d.pairs(ctx, pgConstraintsQuery, ns, table)
-		if err != nil {
+		if def.cons, err = d.pairs(ctx, pgConstraintsQuery, ns, table); err != nil {
 			return DDL{}, err
 		}
-		suffix := ""
-		switch {
-		case partKey != "":
-			suffix = " PARTITION BY " + partKey
-		case relkind == "f":
+		if def.relkind == "f" {
 			fs, err := d.pairs(ctx, pgForeignTableQuery, ns, table)
 			if err != nil {
 				return DDL{}, err
 			}
 			if len(fs) == 1 {
-				suffix = " SERVER " + fs[0][0]
+				def.server = "SERVER " + fs[0][0]
 				if fs[0][1] != "" {
-					suffix += " OPTIONS (" + fs[0][1] + ")"
+					def.server += " OPTIONS (" + fs[0][1] + ")"
 				}
 			}
 		}
-		b.WriteString(pgCreateTable(relkind, name, suffix, cols, cons))
+		b.WriteString(pgCreateTable(def))
 	}
 	idx, err := d.strings(ctx, pgIndexDefsQuery, ns, table)
 	if err != nil {
@@ -425,26 +461,80 @@ func (d *DB) pgDDL(ctx context.Context, ns, table string) (DDL, error) {
 	return DDL{SQL: b.String(), Reconstructed: true}, nil
 }
 
-// pgCreateTable renders CREATE [FOREIGN] TABLE from catalog rows. cons are
-// (quoted name, definition) pairs; suffix follows the column list
-// (PARTITION BY …, SERVER … OPTIONS (…)).
-func pgCreateTable(relkind, name, suffix string, cols []pgColumn, cons [][2]string) string {
+// pgTableDef is what the reconstructed CREATE TABLE is built from.
+type pgTableDef struct {
+	relkind string
+	name    string // quoted, schema-qualified
+	// persistence is pg_class.relpersistence: 'u' for UNLOGGED.
+	persistence string
+	// partition is set for partitions; bound is their FOR VALUES … / DEFAULT.
+	partition bool
+	bound     string
+	// parents are the quoted parents (PARTITION OF / INHERITS), comma
+	// separated.
+	parents string
+	partKey string // PARTITION BY key
+	server  string // SERVER … OPTIONS (…) of foreign tables
+	cols    []pgColumn
+	// cons are (quoted name, definition) pairs.
+	cons [][2]string
+}
+
+// pgCreateTable renders CREATE [UNLOGGED | FOREIGN] TABLE from catalog
+// rows. Partitions are CREATE TABLE … PARTITION OF parent with their own
+// constraints only; children of INHERITS list only their local columns, as
+// pg_dump does.
+func pgCreateTable(t pgTableDef) string {
 	create := "CREATE TABLE"
-	if relkind == "f" {
+	switch {
+	case t.relkind == "f":
 		create = "CREATE FOREIGN TABLE"
+	case t.persistence == "u":
+		create = "CREATE UNLOGGED TABLE"
 	}
-	defs := make([]string, 0, len(cols)+len(cons))
-	for _, c := range cols {
+	defs := make([]string, 0, len(t.cols)+len(t.cons))
+	for _, c := range t.cols {
+		if t.partition || t.parents != "" && !c.local {
+			continue
+		}
 		defs = append(defs, pgColumnDef(c))
 	}
-	for _, c := range cons {
+	for _, c := range t.cons {
 		defs = append(defs, "CONSTRAINT "+c[0]+" "+c[1])
 	}
-	return create + " " + name + " (\n    " + strings.Join(defs, ",\n    ") + "\n)" + suffix + ";\n"
+	body := " ()"
+	if len(defs) > 0 {
+		body = " (\n    " + strings.Join(defs, ",\n    ") + "\n)"
+	}
+	var b strings.Builder
+	b.WriteString(create + " " + t.name)
+	if t.partition && t.parents != "" {
+		b.WriteString(" PARTITION OF " + t.parents)
+		if len(defs) > 0 {
+			b.WriteString(body)
+		}
+		b.WriteString(" " + t.bound)
+	} else {
+		b.WriteString(body)
+		if t.parents != "" {
+			b.WriteString(" INHERITS (" + t.parents + ")")
+		}
+	}
+	if t.partKey != "" {
+		b.WriteString(" PARTITION BY " + t.partKey)
+	}
+	if t.server != "" {
+		b.WriteString(" " + t.server)
+	}
+	b.WriteString(";\n")
+	return b.String()
 }
 
 func pgColumnDef(c pgColumn) string {
 	s := c.quoted + " " + c.typ
+	if c.collation != "" {
+		s += " COLLATE " + c.collation
+	}
 	switch {
 	case c.generated == "s":
 		s += " GENERATED ALWAYS AS (" + c.def + ") STORED"

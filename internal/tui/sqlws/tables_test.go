@@ -172,7 +172,7 @@ func TestNamespaceCycleAndSystem(t *testing.T) {
 	h := newHarness(t, config.TypePostgres)
 	h.keys("s")
 	v := h.view()
-	mustContain(t, v, "* · 6 tables", "public.orders", "analytics.daily_stats")
+	mustContain(t, v, "all schemas · 6 tables", "public.orders", "analytics.daily_stats")
 	if strings.Contains(v, "information_schema") {
 		t.Fatal("* includes system schemas")
 	}

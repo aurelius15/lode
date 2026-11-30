@@ -117,6 +117,7 @@ type Tables struct {
 	details  map[string]detail
 	descSlot slot
 	descSeq  int
+	descKey  string // table the running describe is for
 
 	stack []subview
 
@@ -236,10 +237,12 @@ func (t *Tables) Cancel() bool {
 			t.list.SetEmpty("cancelled")
 		}
 	}
-	if k := t.list.SelectedKey(); t.descSlot.stop() && k != "" {
+	if t.descSlot.stop() && t.descKey != "" {
+		// Marks the table the request was for, which is not necessarily
+		// the selected one: the selection may have moved meanwhile.
 		// Shown in the side panel; selecting the row again retries.
 		cancelled = true
-		t.details[k] = detail{err: errCancelled}
+		t.details[t.descKey] = detail{err: errCancelled}
 	}
 	if cancelled {
 		t.setNote("cancelled — r retries", false)
@@ -551,7 +554,7 @@ func (t *Tables) listTitle() string {
 	if t.list.Len() != n {
 		count = fmt.Sprintf("%d of %s", t.list.Len(), count)
 	}
-	title := t.ns + " · " + count
+	title := t.nsLabel() + " · " + count
 	if t.showSystem {
 		title += " · system shown"
 	}
@@ -588,6 +591,7 @@ func (t *Tables) describeSelected() tea.Cmd {
 		return nil
 	}
 	ctx, gen := t.descSlot.start()
+	t.descKey = k
 	sess := t.sess
 	return func() tea.Msg {
 		msg := describeMsg{gen: gen, key: k}
@@ -760,7 +764,7 @@ func (t *Tables) openData() tea.Cmd {
 	}
 	v := newDataView(t, tb)
 	t.push(v)
-	return v.load(sqldb.PageCursor{}, pageReload)
+	return v.load(sqldb.PageCursor{}, 1)
 }
 
 func (t *Tables) openDDL() tea.Cmd {
