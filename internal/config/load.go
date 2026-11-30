@@ -1,0 +1,490 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/goccy/go-yaml"
+	"github.com/goccy/go-yaml/ast"
+	"github.com/goccy/go-yaml/parser"
+
+	"github.com/aurelius15/lode/internal/secret"
+)
+
+// EnvVar is the environment variable that overrides the config path.
+const EnvVar = "LODE_CONFIG"
+
+// Path returns the config path: flag (if non-empty), then $LODE_CONFIG, then
+// ~/.config/lode/config.yaml.
+func Path(flag string) (string, error) {
+	if flag != "" {
+		return flag, nil
+	}
+	if p := os.Getenv(EnvVar); p != "" {
+		return p, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("cannot find home directory: %w", err)
+	}
+	return filepath.Join(home, ".config", "lode", "config.yaml"), nil
+}
+
+// Load reads and validates the config at path. It always returns a Config;
+// read, parse and validation problems are recorded in Config.Problems.
+func Load(path string) *Config {
+	cfg := &Config{Path: path, Defaults: defaultDefaults()}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			cfg.addFile(SeverityError, "config file not found: %s (create it with `lode config edit`)", path)
+		} else {
+			cfg.addFile(SeverityError, "cannot read config: %v", err)
+		}
+		return cfg
+	}
+	cfg.parse(data)
+	return cfg
+}
+
+// Parse validates config data; path is used only for messages.
+func Parse(path string, data []byte) *Config {
+	cfg := &Config{Path: path, Defaults: defaultDefaults()}
+	cfg.parse(data)
+	return cfg
+}
+
+func defaultDefaults() Defaults {
+	return Defaults{
+		QueryRowLimit: DefaultQueryRowLimit,
+		Timeout:       DefaultTimeout,
+		Refresh:       DefaultRefresh,
+	}
+}
+
+func (c *Config) addFile(sev Severity, format string, args ...any) {
+	c.Problems = append(c.Problems, Problem{Severity: sev, Msg: fmt.Sprintf(format, args...)})
+}
+
+var knownTopLevel = []string{"defaults", "connections"}
+
+var knownDefaults = []string{"query_row_limit", "timeout", "refresh"}
+
+var knownConnection = []string{"name", "type", "url", "password", "env", "readonly", "mode", "brokers", "tls", "sasl"}
+
+var knownSASL = []string{"mechanism", "username", "password", "region", "profile"}
+
+func (c *Config) parse(data []byte) {
+	if strings.TrimSpace(string(data)) == "" {
+		c.addFile(SeverityWarning, "config file is empty")
+		return
+	}
+	var top map[string]any
+	if err := yaml.Unmarshal(data, &top); err != nil {
+		c.addFile(SeverityError, "invalid YAML %s", yamlError(err, true))
+		return
+	}
+	if top == nil {
+		c.addFile(SeverityWarning, "config file is empty")
+		return
+	}
+	for _, k := range unknownKeys(top, knownTopLevel) {
+		c.addFile(SeverityWarning, "unknown key %q", k)
+	}
+	c.parseDefaults(top["defaults"])
+
+	raw, ok := top["connections"]
+	if !ok || raw == nil {
+		c.addFile(SeverityWarning, "no connections defined")
+		return
+	}
+	items, ok := raw.([]any)
+	if !ok {
+		c.addFile(SeverityError, "connections must be a list")
+		return
+	}
+	lines := connectionLines(data)
+	seen := map[string]bool{}
+	for i, item := range items {
+		line := 0
+		if i < len(lines) {
+			line = lines[i]
+		}
+		conn := c.parseConnection(i, line, item)
+		if conn.Valid && seen[conn.Name] {
+			c.Problems = append(c.Problems, Problem{Severity: SeverityError, Conn: conn.Name, Line: line,
+				Msg: "duplicate connection name"})
+			conn.Valid = false
+			// Keep both entries listed but distinguishable.
+			conn.Name = fmt.Sprintf("%s#%d", conn.Name, i+1)
+		}
+		seen[conn.Name] = true
+		c.Connections = append(c.Connections, conn)
+	}
+}
+
+func (c *Config) parseDefaults(raw any) {
+	if raw == nil {
+		return
+	}
+	m, ok := raw.(map[string]any)
+	if !ok {
+		c.addFile(SeverityError, "defaults must be a mapping")
+		return
+	}
+	for _, k := range unknownKeys(m, knownDefaults) {
+		c.addFile(SeverityWarning, "defaults: unknown key %q", k)
+	}
+	var d Defaults
+	if err := remarshal(m, &d); err != nil {
+		c.addFile(SeverityError, "defaults: %s", yamlError(err, false))
+		return
+	}
+	if _, set := m["query_row_limit"]; set {
+		if d.QueryRowLimit <= 0 {
+			c.addFile(SeverityError, "defaults: query_row_limit must be positive")
+		} else {
+			c.Defaults.QueryRowLimit = d.QueryRowLimit
+		}
+	}
+	setDuration := func(key string, v time.Duration, dst *time.Duration) {
+		if _, set := m[key]; !set {
+			return
+		}
+		if v <= 0 {
+			c.addFile(SeverityError, "defaults: %s must be a positive duration such as 5s", key)
+			return
+		}
+		*dst = v
+	}
+	setDuration("timeout", d.Timeout, &c.Defaults.Timeout)
+	setDuration("refresh", d.Refresh, &c.Defaults.Refresh)
+}
+
+var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+func (c *Config) parseConnection(idx, line int, raw any) Connection {
+	conn := Connection{Index: idx, Line: line, Valid: true}
+	label := fmt.Sprintf("connections[%d]", idx)
+	add := func(sev Severity, format string, args ...any) {
+		name := conn.Name
+		if name == "" {
+			name = label
+		}
+		c.Problems = append(c.Problems, Problem{Severity: sev, Conn: name, Line: line, Msg: fmt.Sprintf(format, args...)})
+		if sev == SeverityError {
+			conn.Valid = false
+		}
+	}
+
+	m, ok := raw.(map[string]any)
+	if !ok {
+		conn.Name = label
+		add(SeverityError, "must be a mapping with name, type, …")
+		return conn
+	}
+	// Pick up the name first so later messages can use it.
+	if n, ok := m["name"].(string); ok {
+		conn.Name = strings.TrimSpace(n)
+	}
+	if err := remarshal(m, &conn); err != nil {
+		if conn.Name == "" {
+			conn.Name = label
+		}
+		add(SeverityError, "%s", yamlError(err, false))
+		return conn
+	}
+	conn.Name = strings.TrimSpace(conn.Name)
+
+	switch {
+	case conn.Name == "":
+		conn.Name = label
+		add(SeverityError, "name is required")
+	case !nameRE.MatchString(conn.Name):
+		add(SeverityError, "name may only contain letters, digits, '.', '_' and '-'")
+	}
+	for _, k := range unknownKeys(m, knownConnection) {
+		add(SeverityWarning, "unknown key %q", k)
+	}
+	if s, ok := m["sasl"].(map[string]any); ok {
+		for _, k := range unknownKeys(s, knownSASL) {
+			add(SeverityWarning, "sasl: unknown key %q", k)
+		}
+	}
+
+	if conn.Env != EnvNone && !slices.Contains(Envs, conn.Env) {
+		add(SeverityError, "env %q is not one of local, dev, stage, prod", string(conn.Env))
+	}
+
+	switch {
+	case conn.Type == "":
+		add(SeverityError, "type is required (postgres, mysql, mariadb, redis or kafka)")
+	case conn.Type.IsSQL():
+		validateSQL(&conn, m, add)
+	case conn.Type == TypeRedis:
+		validateRedis(&conn, m, add)
+	case conn.Type == TypeKafka:
+		validateKafka(&conn, m, add)
+	default:
+		add(SeverityError, "unknown type %q (postgres, mysql, mariadb, redis or kafka)", string(conn.Type))
+	}
+	return conn
+}
+
+type addFunc func(Severity, string, ...any)
+
+// sqlSchemes maps accepted URL schemes to the types they may be used with.
+var sqlSchemes = map[string][]Type{
+	"postgres":   {TypePostgres},
+	"postgresql": {TypePostgres},
+	"pg":         {TypePostgres},
+	"mysql":      {TypeMySQL, TypeMariaDB},
+	"mariadb":    {TypeMySQL, TypeMariaDB},
+	"maria":      {TypeMySQL, TypeMariaDB},
+}
+
+func validateSQL(conn *Connection, m map[string]any, add addFunc) {
+	notFor(conn, m, add, "mode", "brokers", "tls", "sasl")
+	u := requireURL(conn, add)
+	if u == nil {
+		return
+	}
+	types, ok := sqlSchemes[strings.ToLower(u.Scheme)]
+	if !ok || !slices.Contains(types, conn.Type) {
+		add(SeverityError, "url scheme %q does not match type %s", u.Scheme, conn.Type)
+	}
+	if u.Hostname() == "" {
+		add(SeverityError, "url has no host")
+	}
+	if p := u.Port(); p != "" {
+		if _, err := strconv.Atoi(p); err != nil {
+			add(SeverityError, "url port %q is not a number", p)
+		}
+	}
+	validatePassword(conn, conn.Password, "password", add)
+}
+
+func validateRedis(conn *Connection, m map[string]any, add addFunc) {
+	notFor(conn, m, add, "brokers", "tls", "sasl")
+	switch conn.Mode {
+	case "":
+		conn.Mode = ModeStandalone
+	case ModeStandalone, ModeCluster:
+	default:
+		add(SeverityError, "mode %q is not standalone or cluster", conn.Mode)
+	}
+	u := requireURL(conn, add)
+	if u == nil {
+		return
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "redis", "rediss":
+	default:
+		add(SeverityError, "url scheme %q must be redis:// or rediss://", u.Scheme)
+	}
+	if u.Hostname() == "" {
+		add(SeverityError, "url has no host")
+	}
+	if db := strings.Trim(u.Path, "/"); db != "" {
+		n, err := strconv.Atoi(db)
+		switch {
+		case err != nil || n < 0:
+			add(SeverityError, "url path %q must be a DB number", db)
+		case n != 0 && conn.Mode == ModeCluster:
+			add(SeverityWarning, "cluster mode always uses DB 0; DB %d in the url is ignored", n)
+		}
+	}
+	validatePassword(conn, conn.Password, "password", add)
+}
+
+func validateKafka(conn *Connection, m map[string]any, add addFunc) {
+	notFor(conn, m, add, "url", "password", "mode")
+	if len(conn.Brokers) == 0 {
+		add(SeverityError, "brokers is required (list of host:port)")
+	}
+	for _, b := range conn.Brokers {
+		host, port, ok := strings.Cut(b, ":")
+		if !ok || host == "" || port == "" {
+			add(SeverityError, "broker %q must be host:port", b)
+			continue
+		}
+		if _, err := strconv.Atoi(port); err != nil {
+			add(SeverityError, "broker %q has a non-numeric port", b)
+		}
+	}
+	if conn.SASL == nil {
+		return
+	}
+	s := conn.SASL
+	if s.Mechanism == "" {
+		s.Mechanism = SASLNone
+	}
+	s.Mechanism = strings.ToLower(s.Mechanism)
+	switch s.Mechanism {
+	case SASLNone:
+	case SASLPlain, SASLScramSHA256, SASLScramSHA512:
+		if s.Username == "" {
+			add(SeverityError, "sasl: %s needs a username", s.Mechanism)
+		}
+		if s.Password == "" {
+			add(SeverityError, "sasl: %s needs a password", s.Mechanism)
+		}
+		validatePassword(conn, s.Password, "sasl.password", add)
+		if s.Mechanism == SASLPlain && !conn.TLS {
+			add(SeverityWarning, "sasl plain without tls sends the password unencrypted")
+		}
+	case SASLAWSMSKIAM:
+		if !conn.TLS {
+			add(SeverityWarning, "aws-msk-iam requires tls: true on MSK")
+		}
+		if s.Username != "" || s.Password != "" {
+			add(SeverityWarning, "sasl: aws-msk-iam ignores username and password")
+		}
+	default:
+		add(SeverityError, "sasl: mechanism %q is not one of %s", s.Mechanism, strings.Join(SASLMechanisms, ", "))
+	}
+}
+
+func requireURL(conn *Connection, add addFunc) *url.URL {
+	if conn.URL == "" {
+		add(SeverityError, "url is required")
+		return nil
+	}
+	u, err := url.Parse(conn.URL)
+	if err != nil {
+		// url.Parse errors quote the input, which may hold a password.
+		add(SeverityError, "url does not parse")
+		return nil
+	}
+	if conn.URLHasPassword() {
+		if conn.Password != "" {
+			add(SeverityError, "password is set both in the url and in password:")
+		} else {
+			add(SeverityWarning, "plain-text password in url; use password: with keychain:, env: or cmd:")
+		}
+	}
+	return u
+}
+
+func validatePassword(_ *Connection, src, key string, add addFunc) {
+	if err := secret.Validate(src); err != nil {
+		add(SeverityError, "%s: %v", key, err)
+		return
+	}
+	if secret.IsPlain(src) {
+		add(SeverityWarning, "plain-text %s; use keychain:, env: or cmd:", key)
+	}
+}
+
+// notFor warns about keys that have no effect for the connection's type.
+func notFor(conn *Connection, m map[string]any, add addFunc, keys ...string) {
+	for _, k := range keys {
+		if _, ok := m[k]; ok {
+			add(SeverityWarning, "%s is not used by type %s", k, conn.Type)
+		}
+	}
+}
+
+func unknownKeys(m map[string]any, known []string) []string {
+	var out []string
+	for k := range m {
+		if !slices.Contains(known, k) {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// remarshal decodes a generic YAML value into a typed struct.
+func remarshal(in any, out any) error {
+	b, err := yaml.Marshal(in)
+	if err != nil {
+		return err
+	}
+	return yaml.Unmarshal(b, out)
+}
+
+var posPrefix = regexp.MustCompile(`^\[\d+:\d+\]\s*`)
+
+// yamlError returns a one-line message for a goccy/go-yaml error. The
+// [line:col] prefix is kept only when it refers to the original file
+// (withPos); errors from re-decoding a fragment have meaningless positions.
+func yamlError(err error, withPos bool) string {
+	msg := strings.TrimSpace(yaml.FormatError(err, false, false))
+	if i := strings.IndexByte(msg, '\n'); i >= 0 {
+		msg = msg[:i]
+	}
+	if m := posPrefix.FindString(msg); m != "" {
+		rest := msg[len(m):]
+		if !withPos {
+			return rest
+		}
+		return "at " + strings.Trim(strings.TrimSpace(m), "[]") + ": " + rest
+	}
+	return msg
+}
+
+// connectionLines returns the line of each item of the top-level
+// `connections` sequence, best effort.
+func connectionLines(data []byte) []int {
+	f, err := parser.ParseBytes(data, 0)
+	if err != nil || len(f.Docs) == 0 || f.Docs[0] == nil {
+		return nil
+	}
+	var seq *ast.SequenceNode
+	visitMapping(f.Docs[0].Body, func(mv *ast.MappingValueNode) {
+		if mv.Key != nil && mv.Key.String() == "connections" {
+			if s, ok := unwrap(mv.Value).(*ast.SequenceNode); ok {
+				seq = s
+			}
+		}
+	})
+	if seq == nil {
+		return nil
+	}
+	lines := make([]int, len(seq.Values))
+	for i, v := range seq.Values {
+		if v == nil {
+			continue
+		}
+		if tk := v.GetToken(); tk != nil && tk.Position != nil {
+			lines[i] = tk.Position.Line
+		}
+	}
+	return lines
+}
+
+func visitMapping(n ast.Node, fn func(*ast.MappingValueNode)) {
+	switch v := unwrap(n).(type) {
+	case *ast.MappingNode:
+		for _, mv := range v.Values {
+			fn(mv)
+		}
+	case *ast.MappingValueNode:
+		fn(v)
+	}
+}
+
+func unwrap(n ast.Node) ast.Node {
+	for {
+		switch v := n.(type) {
+		case *ast.AnchorNode:
+			n = v.Value
+		case *ast.TagNode:
+			n = v.Value
+		default:
+			return n
+		}
+	}
+}

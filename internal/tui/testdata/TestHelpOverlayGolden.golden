@@ -1,0 +1,30 @@
+ lode                                                                                  8 connections · 1 config warning 
+┌ Connections ────────────────────────────────────────────────────────┬ orders-prod ───────────────────────────────────┐
+│ / filter                                                            │ type      postgres                             │
+│ SQL                              ╭───────────────────────────────────────────────╮calhost:5432                       │
+│ ▸ ● orders-prod   postgres  PROD │  lode · connections                           │ders                               │
+│   ● billing-dev   mariadb   DEV  │                                               │p                                  │
+│   ✕ local-mysql   mysql     LOCAL│  NAVIGATION                                   │od (read-only)                     │
+│   ● legacy-db     postgres  DEV  │  ↑↓ / j k       move                          │ok  16.4  23 ms                    │
+│ REDIS                            │  pgup / pgdn    page                          │v:LODE_ORDERS_PASSWORD             │
+│   ● cache-prod    redis ⎈   PROD │  g / G          top / bottom                  │                                   │
+│   ● redis-local   redis     LOCAL│  click / wheel  select / scroll               │                                   │
+│ KAFKA                            │                                               │                                   │
+│   ● events-stage  kafka     STAGE│  CONNECTIONS                                  │                                   │
+│   ✕ kafka-local   kafka     LOCAL│  enter          open workspace                │                                   │
+│                                  │  /              filter (esc clears)           │                                   │
+│                                  │  c              check highlighted connection  │                                   │
+│                                  │  r              reload config and check all   │                                   │
+│                                  │  e              edit config in $EDITOR        │                                   │
+│                                  │  y              copy name                     │                                   │
+│                                  │  v              toggle side panel             │                                   │
+│                                  │                                               │                                   │
+│                                  │  GENERAL                                      │                                   │
+│                                  │  ?              toggle help                   │                                   │
+│                                  │  q / ctrl+c     quit                          │                                   │
+│                                  │                                               │                                   │
+│                                  │  esc or ? to close                            │                                   │
+│                                  ╰───────────────────────────────────────────────╯                                   │
+│                                                                     │ enter open · c check · e edit config           │
+└─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────┘
+ checked 8 · 6 ok · 2 failed                                            / filter · c check · r reload · ? help · q quit 

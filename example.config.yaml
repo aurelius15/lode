@@ -1,0 +1,60 @@
+# Example lode config for the local test services in testdata/docker-compose.yml.
+#
+#   make it-up                         # start the services
+#   export LODE_TEST_PASSWORD=lode-test
+#   go run ./cmd/lode --config example.config.yaml
+#
+# Every host is localhost; passwords come from env: or cmd: sources.
+
+defaults:
+  query_row_limit: 1000
+  timeout: 5s
+  refresh: 3s
+
+connections:
+  - name: pg-local
+    type: postgres
+    url: postgres://lode@localhost:15432/lode?sslmode=disable
+    password: env:LODE_TEST_PASSWORD
+    env: local
+
+  # Same database as pg-local, labelled prod: red header and read-only.
+  - name: pg-prod-sim
+    type: postgres
+    url: postgres://lode@localhost:15432/lode?sslmode=disable
+    password: cmd:printenv LODE_TEST_PASSWORD
+    env: prod
+
+  - name: mysql-local
+    type: mysql
+    url: mysql://root@localhost:13306/lode
+    password: env:LODE_TEST_PASSWORD
+    env: dev
+
+  - name: mariadb-local
+    type: mariadb
+    url: mariadb://root@localhost:13307/lode
+    password: env:LODE_TEST_PASSWORD
+    env: stage
+
+  - name: redis-local
+    type: redis
+    url: redis://localhost:16379/0
+    env: local
+
+  - name: valkey-local
+    type: redis
+    url: redis://default@localhost:16380/0
+    password: env:LODE_TEST_PASSWORD
+    env: dev
+
+  - name: redis-cluster
+    type: redis
+    url: redis://localhost:17000
+    mode: cluster
+    env: local
+
+  - name: kafka-local
+    type: kafka
+    brokers: [localhost:19092]
+    env: local

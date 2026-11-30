@@ -1,0 +1,193 @@
+package backend
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/twmb/franz-go/pkg/kfake"
+
+	"github.com/aurelius15/lode/internal/config"
+	"github.com/aurelius15/lode/internal/secret"
+)
+
+func resolver(env map[string]string) *secret.Resolver {
+	r := secret.NewResolver(false)
+	r.LookupEnv = func(k string) (string, bool) {
+		v, ok := env[k]
+		return v, ok
+	}
+	return r
+}
+
+func conn(t *testing.T, yml string) *config.Connection {
+	t.Helper()
+	cfg := config.Parse("test.yaml", []byte("connections:\n"+yml))
+	if len(cfg.Connections) != 1 {
+		t.Fatalf("want one connection, got %d (%v)", len(cfg.Connections), cfg.Problems)
+	}
+	return &cfg.Connections[0]
+}
+
+func check(t *testing.T, c *config.Connection, env map[string]string) Result {
+	t.Helper()
+	ch := NewChecker(resolver(env), 2*time.Second)
+	return ch.Check(context.Background(), c)
+}
+
+func requireOK(t *testing.T, r Result) {
+	t.Helper()
+	if !r.OK {
+		t.Fatalf("check failed: %v", r.Err)
+	}
+	if r.Elapsed <= 0 || r.At.IsZero() {
+		t.Fatalf("elapsed/at not set: %+v", r)
+	}
+}
+
+func TestKindOfAndTabs(t *testing.T) {
+	cases := map[config.Type]string{
+		config.TypePostgres: "Tables Query Activity Info",
+		config.TypeMySQL:    "Tables Query Activity Info",
+		config.TypeMariaDB:  "Tables Query Activity Info",
+		config.TypeRedis:    "Keys Console Activity Info",
+		config.TypeKafka:    "Topics Messages Groups Brokers",
+	}
+	for typ, want := range cases {
+		if got := strings.Join(KindOf(typ).Tabs(), " "); got != want {
+			t.Errorf("%s tabs = %q, want %q", typ, got, want)
+		}
+	}
+}
+
+func TestCheckRedisStandalone(t *testing.T) {
+	s := miniredis.RunT(t)
+	r := check(t, conn(t, "  - {name: r, type: redis, url: 'redis://"+s.Addr()+"/0'}\n"), nil)
+	requireOK(t, r)
+	if r.Latency <= 0 {
+		t.Errorf("latency = %v", r.Latency)
+	}
+}
+
+func TestCheckRedisPassword(t *testing.T) {
+	s := miniredis.RunT(t)
+	s.RequireAuth("pw")
+	c := conn(t, "  - {name: r, type: redis, url: 'redis://"+s.Addr()+"', password: 'env:REDIS_PW'}\n")
+
+	requireOK(t, check(t, c, map[string]string{"REDIS_PW": "pw"}))
+
+	r := check(t, c, map[string]string{"REDIS_PW": "wrong"})
+	if r.OK || r.Err == nil {
+		t.Fatal("wrong password should fail")
+	}
+	if strings.Contains(r.Err.Error(), "wrong") {
+		t.Fatalf("error leaks the password: %v", r.Err)
+	}
+}
+
+func TestCheckRedisACLUser(t *testing.T) {
+	s := miniredis.RunT(t)
+	s.RequireUserAuth("reader", "pw")
+	c := conn(t, "  - {name: r, type: redis, url: 'redis://reader@"+s.Addr()+"', password: 'env:PW'}\n")
+	requireOK(t, check(t, c, map[string]string{"PW": "pw"}))
+}
+
+func TestCheckRedisURLPassword(t *testing.T) {
+	s := miniredis.RunT(t)
+	s.RequireAuth("pw")
+	c := conn(t, "  - {name: r, type: redis, url: 'redis://:pw@"+s.Addr()+"'}\n")
+	requireOK(t, check(t, c, nil))
+}
+
+func TestCheckUnreachable(t *testing.T) {
+	c := conn(t, "  - {name: r, type: redis, url: 'redis://127.0.0.1:1'}\n")
+	start := time.Now()
+	r := check(t, c, nil)
+	if r.OK || r.Err == nil {
+		t.Fatal("unreachable host should fail")
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Fatalf("check took %v", time.Since(start))
+	}
+}
+
+func TestCheckTimeout(t *testing.T) {
+	// 192.0.2.0/24 (TEST-NET-1) is not routable; dialing hangs until the
+	// timeout.
+	c := conn(t, "  - {name: r, type: redis, url: 'redis://192.0.2.1:6379'}\n")
+	ch := NewChecker(resolver(nil), 200*time.Millisecond)
+	start := time.Now()
+	r := ch.Check(context.Background(), c)
+	if r.OK {
+		t.Fatal("expected failure")
+	}
+	if time.Since(start) > 3*time.Second {
+		t.Fatalf("timeout not enforced: %v", time.Since(start))
+	}
+}
+
+func TestCheckInvalidConfig(t *testing.T) {
+	c := conn(t, "  - {name: r, type: redis}\n")
+	r := check(t, c, nil)
+	if r.OK || !errors.Is(r.Err, ErrInvalidConfig) {
+		t.Fatalf("got %+v", r)
+	}
+}
+
+func TestCheckSecretError(t *testing.T) {
+	s := miniredis.RunT(t)
+	c := conn(t, "  - {name: r, type: redis, url: 'redis://"+s.Addr()+"', password: 'env:MISSING'}\n")
+	r := check(t, c, nil)
+	if r.OK || r.Err == nil || !strings.Contains(r.Err.Error(), "password: env:MISSING") {
+		t.Fatalf("got %+v", r)
+	}
+}
+
+func TestCheckKafka(t *testing.T) {
+	cl := kfake.MustCluster(kfake.NumBrokers(1))
+	t.Cleanup(cl.Close)
+	c := conn(t, "  - {name: k, type: kafka, brokers: ['"+cl.ListenAddrs()[0]+"']}\n")
+	r := check(t, c, nil)
+	requireOK(t, r)
+	if r.Version == "" {
+		t.Error("kafka version guess is empty")
+	}
+}
+
+func TestCheckKafkaSASL(t *testing.T) {
+	for _, mech := range []struct{ kfake, config string }{
+		{"PLAIN", config.SASLPlain},
+		{"SCRAM-SHA-256", config.SASLScramSHA256},
+		{"SCRAM-SHA-512", config.SASLScramSHA512},
+	} {
+		t.Run(mech.config, func(t *testing.T) {
+			cl := kfake.MustCluster(kfake.NumBrokers(1), kfake.EnableSASL(), kfake.Superuser(mech.kfake, "lode", "pw"))
+			t.Cleanup(cl.Close)
+			c := conn(t, "  - name: k\n    type: kafka\n    brokers: ['"+cl.ListenAddrs()[0]+"']\n"+
+				"    sasl: {mechanism: "+mech.config+", username: lode, password: 'env:KPW'}\n")
+
+			requireOK(t, check(t, c, map[string]string{"KPW": "pw"}))
+			if r := check(t, c, map[string]string{"KPW": "nope"}); r.OK {
+				t.Fatal("wrong SASL password should fail")
+			}
+		})
+	}
+}
+
+func TestFormatLatency(t *testing.T) {
+	cases := map[time.Duration]string{
+		0:                          "<1 ms",
+		400 * time.Microsecond:     "<1 ms",
+		23 * time.Millisecond:      "23 ms",
+		1500 * time.Microsecond:    "2 ms",
+		1234567 * time.Microsecond: "1235 ms",
+	}
+	for d, want := range cases {
+		if got := FormatLatency(d); got != want {
+			t.Errorf("FormatLatency(%v) = %q, want %q", d, got, want)
+		}
+	}
+}

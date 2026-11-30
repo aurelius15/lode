@@ -1,0 +1,30 @@
+ lode                                                                                  8 connections · 1 config warning 
+┌ Connections ────────────────────────────────────────────────────────┬ orders-prod ───────────────────────────────────┐
+│ / filter                                                            │ type      postgres                             │
+│ SQL                                                                 │ host      localhost:5432                       │
+│ ▸ ● orders-prod   postgres  PROD  RO                                │ database  orders                               │
+│   ● billing-dev   mariadb   DEV                                     │ user      app                                  │
+│   ✕ local-mysql   mysql     LOCAL                                   │ env       prod (read-only)                     │
+│   ● legacy-db     postgres  DEV                                     │ status    ● ok  16.4  23 ms                    │
+│ REDIS                                                               │ password  env:LODE_ORDERS_PASSWORD             │
+│   ● cache-prod    redis ⎈   PROD  RO                                │                                                │
+│   ● redis-local   redis     LOCAL                                   │                                                │
+│ KAFKA                                                               │                                                │
+│   ● events-stage  kafka     STAGE                                   │                                                │
+│   ✕ kafka-local   kafka     LOCAL                                   │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │ enter open · c check · e edit config           │
+└─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────┘
+ checked 8 · 6 ok · 2 failed                                            / filter · c check · r reload · ? help · q quit 

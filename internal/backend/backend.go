@@ -1,0 +1,202 @@
+// Package backend dispatches connections to the SQL, Redis and Kafka
+// backends and implements connection checks.
+package backend
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/aurelius15/lode/internal/backend/kafka"
+	"github.com/aurelius15/lode/internal/backend/redis"
+	"github.com/aurelius15/lode/internal/backend/sqldb"
+	"github.com/aurelius15/lode/internal/config"
+	"github.com/aurelius15/lode/internal/secret"
+)
+
+// Kind groups connection types by workspace.
+type Kind int
+
+// Kinds, in display order.
+const (
+	KindSQL Kind = iota
+	KindRedis
+	KindKafka
+)
+
+// Kinds lists every kind in display order.
+var Kinds = []Kind{KindSQL, KindRedis, KindKafka}
+
+func (k Kind) String() string {
+	switch k {
+	case KindRedis:
+		return "REDIS"
+	case KindKafka:
+		return "KAFKA"
+	default:
+		return "SQL"
+	}
+}
+
+// Tabs returns the workspace tab names for the kind (SPEC §6.4–6.6).
+func (k Kind) Tabs() []string {
+	switch k {
+	case KindRedis:
+		return []string{"Keys", "Console", "Activity", "Info"}
+	case KindKafka:
+		return []string{"Topics", "Messages", "Groups", "Brokers"}
+	default:
+		return []string{"Tables", "Query", "Activity", "Info"}
+	}
+}
+
+// KindOf returns the kind of a config type.
+func KindOf(t config.Type) Kind {
+	switch t {
+	case config.TypeRedis:
+		return KindRedis
+	case config.TypeKafka:
+		return KindKafka
+	default:
+		return KindSQL
+	}
+}
+
+// Conn is what every backend offers in M1.
+type Conn interface {
+	Ping(ctx context.Context) error
+	Version(ctx context.Context) (string, error)
+	Close() error
+}
+
+// OpenOptions configures Open.
+type OpenOptions struct {
+	Timeout  time.Duration
+	Password secret.Value
+	// AWS overrides the MSK IAM credential source (tests).
+	AWS kafka.CredentialsFunc
+}
+
+// Open creates a backend client for c without connecting.
+func Open(c *config.Connection, o OpenOptions) (Conn, error) {
+	switch {
+	case c.Type.IsSQL():
+		return sqldb.Open(c, o.Password, o.Timeout)
+	case c.Type == config.TypeRedis:
+		return redis.Open(c, o.Password, o.Timeout)
+	case c.Type == config.TypeKafka:
+		return kafka.Open(c, kafka.Options{Timeout: o.Timeout, Password: o.Password, AWS: o.AWS})
+	default:
+		return nil, fmt.Errorf("unsupported type %q", c.Type)
+	}
+}
+
+// Result is the outcome of a connection check.
+type Result struct {
+	OK      bool
+	Version string
+	// Latency is the round trip of one ping on an established connection.
+	Latency time.Duration
+	// Elapsed is the time the whole check took (secret, connect, ping).
+	Elapsed time.Duration
+	Err     error
+	// VersionErr is set when the server answered pings but its version
+	// could not be read; the check still counts as OK.
+	VersionErr error
+	At         time.Time
+}
+
+// LatencyString formats the latency as in the spec ("23 ms").
+func (r Result) LatencyString() string {
+	if !r.OK {
+		return ""
+	}
+	return FormatLatency(r.Latency)
+}
+
+// FormatLatency formats a duration as whole milliseconds ("23 ms"), with
+// "<1 ms" for sub-millisecond values.
+func FormatLatency(d time.Duration) string {
+	if d < time.Millisecond {
+		return "<1 ms"
+	}
+	return fmt.Sprintf("%d ms", d.Round(time.Millisecond).Milliseconds())
+}
+
+// CheckFunc checks one connection; Checker.Check satisfies it.
+type CheckFunc func(ctx context.Context, c *config.Connection) Result
+
+// ErrInvalidConfig is returned when checking a connection whose config has
+// errors.
+var ErrInvalidConfig = errors.New("invalid config")
+
+// Checker checks connections. The zero value is not usable; use NewChecker.
+type Checker struct {
+	Secrets *secret.Resolver
+	Timeout time.Duration
+	// AWS overrides the MSK IAM credential source (tests).
+	AWS kafka.CredentialsFunc
+}
+
+// NewChecker returns a checker using res for passwords.
+func NewChecker(res *secret.Resolver, timeout time.Duration) *Checker {
+	if timeout <= 0 {
+		timeout = config.DefaultTimeout
+	}
+	return &Checker{Secrets: res, Timeout: timeout}
+}
+
+// Check resolves the password, connects, pings and reads the server
+// version. The connect / ping / version phase is bounded by c.Timeout;
+// resolving the secret has its own, longer timeout because it may wait for
+// the user (keychain or password-manager prompts).
+func (ch *Checker) Check(ctx context.Context, c *config.Connection) Result {
+	start := time.Now()
+	res := ch.check(ctx, c)
+	res.Elapsed = time.Since(start)
+	res.At = time.Now()
+	return res
+}
+
+func (ch *Checker) check(ctx context.Context, c *config.Connection) Result {
+	if !c.Valid {
+		return Result{Err: ErrInvalidConfig}
+	}
+	pw, err := ch.Secrets.Resolve(ctx, c.PasswordSource())
+	if err != nil {
+		return Result{Err: fmt.Errorf("password: %w", err)}
+	}
+	conn, err := Open(c, OpenOptions{Timeout: ch.Timeout, Password: pw, AWS: ch.AWS})
+	if err != nil {
+		return Result{Err: err}
+	}
+	defer func() { _ = conn.Close() }()
+
+	ctx, cancel := context.WithTimeout(ctx, ch.Timeout)
+	defer cancel()
+	if err := conn.Ping(ctx); err != nil {
+		return Result{Err: timeoutError(ctx, err, ch.Timeout)}
+	}
+	// The first ping may include dialing, TLS and auth; time a second one
+	// for the round trip.
+	t0 := time.Now()
+	if err := conn.Ping(ctx); err != nil {
+		return Result{Err: timeoutError(ctx, err, ch.Timeout)}
+	}
+	latency := time.Since(t0)
+	// The connection works even if the version cannot be read (e.g. a
+	// read-only Redis ACL user is usually denied INFO).
+	version, err := conn.Version(ctx)
+	if err != nil {
+		return Result{OK: true, Latency: latency, VersionErr: err}
+	}
+	return Result{OK: true, Version: version, Latency: latency}
+}
+
+func timeoutError(ctx context.Context, err error, d time.Duration) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("timed out after %s: %w", d, err)
+	}
+	return err
+}

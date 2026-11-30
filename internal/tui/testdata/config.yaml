@@ -1,0 +1,55 @@
+# Fixture for TUI tests: localhost only, env:/cmd: password sources.
+defaults:
+  timeout: 2s
+
+connections:
+  - name: orders-prod
+    type: postgres
+    url: postgres://app@localhost:5432/orders?sslmode=disable
+    password: env:LODE_ORDERS_PASSWORD
+    env: prod
+
+  - name: billing-dev
+    type: mariadb
+    url: mariadb://billing@localhost:3307/billing
+    password: env:LODE_BILLING_PASSWORD
+    env: dev
+
+  - name: local-mysql
+    type: mysql
+    url: mysql://root@localhost:3306/app
+    password: cmd:printenv LODE_MYSQL_PASSWORD
+    env: local
+
+  - name: cache-prod
+    type: redis
+    url: rediss://default@localhost:6380/0
+    password: env:LODE_CACHE_PASSWORD
+    mode: cluster
+    env: prod
+
+  - name: redis-local
+    type: redis
+    url: redis://localhost:6379/0
+    env: local
+
+  - name: events-stage
+    type: kafka
+    brokers: [localhost:9093]
+    tls: true
+    sasl:
+      mechanism: scram-sha-512
+      username: lode
+      password: env:LODE_EVENTS_PASSWORD
+    env: stage
+
+  - name: kafka-local
+    type: kafka
+    brokers: [localhost:9092]
+    env: local
+
+  - name: legacy-db
+    type: postgres
+    url: postgres://legacy@localhost:5433/legacy
+    password: not-a-real-password
+    env: dev
