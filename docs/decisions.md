@@ -530,3 +530,170 @@ from it. Newest milestone last.
 - A changed `query_row_limit` resets open workspaces on config reload, like
   a changed `defaults.timeout`.
 - No new dependencies (`bubbles/textarea` is part of bubbles).
+
+## M4 — Kafka Topics, Messages and produce
+
+### Help overlay (M2 carry-over)
+
+- **The help box fits the terminal.** When one column is taller than the
+  screen, sections are laid out side by side (2–3 columns, the lowest split
+  that fits the width; sections are never split); when even that does not
+  fit, the box scrolls with `↑↓` / `jk`, `pgup` / `pgdn`, `g` / `G` and its
+  footer says `↑↓ scroll (1–18 of 25)`. `?` reopens it at the top. The tab
+  list in the help is one line (`1–4  Tables · Query · Activity · Info`).
+  `TestViewFitsTerminal` asserts that the whole box (both corners and the
+  footer) is visible on every help screen at every size.
+- **A status message wins over trailing hints**: when both do not fit, the
+  status bar drops hints from the end (they are all in the help) instead
+  of cutting the message.
+
+### Backend (`internal/backend/kafka`)
+
+- **Interface shape.** M4's methods form `kafka.Browser` (`Topics`,
+  `TopicDetail`, `Resolve`, `Consume`, `Produce`); `kafka.Kafka` is
+  `Browser` + `Close`. M5 (`Groups`, `GroupDetail`, `PlanReset`,
+  `ApplyReset`) and M7 (`Cluster`) add interfaces embedded in `Kafka`. The
+  UI depends only on `kafka.Kafka`; UI tests use `kafkatest.Fake`.
+  `Resolve` is added to the SPEC sketch so the UI can resume a stopped read
+  at exact offsets (below).
+- **No consumer group, no commits.** Every `Consume` call builds its own
+  franz-go client with `kgo.ConsumePartitions` (direct assignment) and no
+  group ID, so nothing is ever committed; the shared client never consumes.
+  kfake and integration tests assert that the cluster's group list is
+  unchanged after browsing.
+- **Start positions are resolved to exact offsets first** (ListOffsets:
+  log start, high watermark, and by timestamp), clamped to each partition's
+  `[low, high]`, then consumed with `At(offset)`. `newest − N` is per
+  partition; an exact `offset` needs one partition; a `timestamp` past the
+  last record lands on the end. An offset deleted by retention meanwhile
+  restarts at the log start.
+- **Timestamps** accept relative times (`-15m`, `-2h`, `-1d12h`, `-90s`;
+  the minus is optional, days are 24 h), local times (`2026-11-30 18:24`,
+  `…:51`, `2026-11-30`), RFC 3339 with a zone, and Unix seconds (10
+  digits) or milliseconds (13 digits). Relative times are resolved once,
+  when the position is chosen.
+- **Follow off is a bounded read** up to the high watermarks of when it
+  started. A partition whose last offsets are transaction markers never
+  delivers its last offset, so a bounded read also ends after 2 s without
+  records.
+- `Consume` returns a record channel (buffer 512) and an error channel;
+  both close when the context ends, the bounded read is done or an error
+  occurs (fetch errors stop the read and are reported). A kfake test checks
+  that cancelled consumers leave no goroutines behind.
+- **Topics:** metadata, start / end offsets and configs are requested in
+  parallel; offsets or configs that cannot be read (ACLs, a broker down)
+  show as `–` instead of failing the list. **Internal topics** are those
+  the broker flags plus every name starting with `_` (`__consumer_offsets`,
+  `_schemas`, `_confluent-*`, `__amazon_msk_canary`). The replication
+  factor is that of the first partition. Retention column: `7d`, `36h`,
+  `∞` (`-1`), `compact`, or `7d+compact` for `compact,delete`.
+- **Topic detail:** partitions with leader, replicas, ISR, offline
+  replicas, low / high; under-replicated = fewer ISR than replicas. Configs
+  shown are the non-default ones (any source but `DEFAULT_CONFIG`), with
+  their source (`topic`, `broker`, `cluster`, `static`); sensitive values
+  are never shown.
+- **Produce** checks the topic and an explicit partition against metadata
+  first (producing to a missing topic could auto-create it), then waits for
+  the acknowledgement (franz-go defaults: all in-sync replicas,
+  idempotent). Without a partition the Java client's default applies
+  (murmur2 of the key, sticky for keyless records) via a partitioner that
+  honours an explicit partition carried in the record's context. **The
+  backend refuses to produce on read-only connections** too, not only the
+  UI. An empty value is sent as an empty value, never as a tombstone;
+  producing tombstones is out of scope.
+- `github.com/twmb/franz-go/pkg/kmsg` moved from indirect to direct (config
+  source constants); it is part of franz-go. No new dependencies.
+
+### Kafka workspace (`internal/tui/kafkaws`)
+
+- **Shared pieces.** The lazily opened backend and the per-view request
+  slots moved from `sqlws` to `internal/tui/session` (generic over the
+  backend), the export file handling (0600, never overwrite, `~`) to
+  `internal/export`; `internal/decode` gained `Detect` / `Preview` /
+  `Pretty` / `Copyable` for raw values, for Redis (M6) too.
+- **Topics tab:** `splitlist` with name / parts / RF / messages≈ /
+  retention, sorted by name; the side panel loads (debounced, cached until
+  `r`) partitions and configs, under-replicated or leaderless partitions in
+  the error colour with `!`. `enter` opens the topic in the Messages tab
+  (a `workspace.SwitchTabMsg`), `p` the produce form, `y` copies the name.
+- **Messages tab, reading:** opening a topic starts at `newest`,
+  following, all partitions. Leaving the tab (or the workspace) stops the
+  consumer; showing it again resumes at the next offsets per partition, so
+  nothing produced meanwhile is skipped and no consumer runs in the
+  background. A different topic starts over. `ctrl+c` stops reading (a
+  second one quits); `r` restarts from the start position, dropping the
+  buffer. `f` off stops a live tail and keeps the buffer; `f` on resumes
+  at the next offsets (continuing a bounded read as a tail). A new start
+  position or partition filter drops the buffer and resolves again.
+- **Batches:** a command waits for the first record, then collects what
+  arrives within 100 ms (at most 1,000 records) and hands that over as one
+  message; the next read is issued only after the UI took the batch. A
+  busy topic therefore costs about ten UI updates per second, and the
+  consumer is back-pressured by its channel instead of flooding the
+  program.
+- **Buffer:** a ring of `defaults.kafka_buffer` messages (default 5,000,
+  at most 1,000,000; a changed value resets open workspaces on reload).
+  Dropping the oldest shows `buffer full: dropped the oldest N messages
+  (kafka_buffer 5,000)` in the status bar. The list is sorted by time,
+  newest first (`<` `>` `S` sort as everywhere); while the selection is on
+  the first row it stays there as messages arrive (tail), otherwise it
+  stays on its message.
+- **Pause** (`space`) freezes the list and side panel; messages keep
+  arriving into the buffer (`paused ‖ +37` in the title).
+- **Filter** (`/`): a case-insensitive substring of the key or the value
+  (raw bytes, so binary values match their ASCII parts), or with `re:` a
+  Go regular expression (case-sensitive; `(?i)` for insensitive). New
+  messages are matched once as they arrive; editing the filter re-matches
+  the buffer. An invalid regex keeps the previous filter and says why.
+  `splitlist` gained an external-filter mode for this, a `Flex` column
+  (the value column shrinks instead of the first) and cached column widths
+  so a 5,000-row list renders cheaply.
+- **Decoding:** list previews are one line (JSON compacted, text with `↵`,
+  binary as `0x…` of the first 24 bytes, `null` dimmed); the side panel
+  shows time (local, milliseconds), key, headers and the value pretty
+  (JSON indented, text lines, `hexdump -C` for binary) with its kind and
+  size, cut with `… N more lines · enter shows all`. `enter` opens the
+  whole message scrollable; `y` copies the value (binary as `0x…` hex; a
+  null value is refused with a note).
+- **Start-position picker** (`o`, a `form`): kind (`←→`), value (N,
+  offset or time, disabled for newest / oldest) and partition (`all` or a
+  number); `enter` starts. `P` changes only the partition filter.
+- **Export** (`e`): the filtered buffer, oldest first, as JSON lines
+  through M3's path prompt (default
+  `~/Downloads/<conn>-<topic>-<YYYYMMDD-HHMMSS>.jsonl`): `topic`,
+  `partition`, `offset`, `timestamp` (RFC 3339 UTC with milliseconds),
+  `key`, `value`, `headers` (`[{key, value}]`). Keys, values and header
+  values are JSON strings when they are valid UTF-8 (JSON values stay text,
+  so exact bytes survive), otherwise base64 with `key_encoding` /
+  `value_encoding: "base64"`; null stays null.
+- **Produce form** (`p` on Topics and Messages; `components/form`, reusable
+  for M5's wizard): key (empty = no key), value and headers (multi-line,
+  `key=value` per line, the value after the first `=`), partition (empty =
+  default partitioner). `tab` / `shift+tab` move, `enter` is a line break in
+  the text areas and moves on in single-line fields, `ctrl+s` sends. The
+  form stays open after sending and shows `sent to orders.events p3 @
+  4123987`, so several records can be sent; `esc` closes it. On read-only
+  connections `p` is missing from hints and help and refused with
+  `read-only connection: producing is disabled (set readonly: false to
+  allow it)`.
+- Groups and Brokers stay placeholders (M5, M7); there is no `k` (kcat,
+  M7) hint.
+
+### Seed and tests
+
+- **`tools/kafkaseed`** (a Go program, run by `make seed` on the host, so it
+  works wherever Go and the compose Kafka run, CI included) creates
+  `lode.orders` (6 partitions, 600 JSON messages with keys and headers),
+  `lode.logs` (3 partitions, text, some multi-line, some without keys),
+  `lode.binary` (binary keys and values), `lode.users.cdc` (compacted,
+  repeated keys, tombstones), `lode.paging` (6,000 messages, more than the
+  default buffer) and the consumer group `lode-seed-lagging` with offsets
+  half-way through `lode.orders` and no members (state Empty, for M5).
+  Message times span the two hours before the first seeding. It is
+  idempotent: topics are created when missing and filled only while empty;
+  the group's offsets are committed again with the same values.
+- Integration tests create their own uniquely named topic (deleted
+  afterwards) for exact offsets and relative timestamps, and read the
+  seeded topics through `example.config.yaml`.
+- Message times render in the local zone; the TUI tests pin `time.Local`
+  to UTC for the goldens.

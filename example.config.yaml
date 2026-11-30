@@ -6,12 +6,16 @@
 #
 # The SQL connections open on the seeded sample data (testdata/seed): schemas
 # public + analytics on Postgres, databases lode + lode_analytics on MySQL and
-# MariaDB. Every host is localhost; passwords come from env: or cmd: sources.
+# MariaDB. kafka-local has the topics from tools/kafkaseed (lode.orders,
+# lode.logs, lode.binary, lode.users.cdc, lode.paging) and a lagging
+# consumer group. Every host is localhost; passwords come from env: or cmd:
+# sources.
 
 defaults:
   query_row_limit: 1000
   timeout: 5s
   refresh: 3s
+  kafka_buffer: 5000      # messages kept by the Kafka Messages tab
 
 connections:
   - name: pg-local

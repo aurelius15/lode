@@ -15,7 +15,7 @@ In development. Milestones (SPEC §10):
 | M1 | Config, secrets, `lode ls` / `lode check`, connection picker | done |
 | M2 | SQL Tables tab, Data view, record view | done |
 | M3 | SQL Query tab: editor, grid, cancel, history, export | done |
-| M4 | Kafka Topics, Messages, produce | planned |
+| M4 | Kafka Topics, Messages, produce | done |
 | M5 | Kafka Groups with lag, offset reset wizard | planned |
 | M6 | Redis Keys tab and Console | planned |
 | M7 | Activity / Info / Brokers tabs, `ctrl+o` switcher, hand-off, read-only end to end | planned |
@@ -41,9 +41,12 @@ export LODE_TEST_PASSWORD=lode-test
 ./lode --config example.config.yaml check
 ./lode --config example.config.yaml pg-local     # Tables: s schema, enter preview, d DDL
 ./lode --config example.config.yaml pg-local --tab query   # ctrl+r run, ctrl+c cancel, e/E export
+./lode --config example.config.yaml kafka-local  # Topics: enter messages, p produce; Messages: o start, f follow
 ```
 
 Query history is kept per connection in `~/.local/state/lode/history/<conn>.sql` (mode 0600). On `env: prod` connections that are not read-only, statements other than `SELECT` ask for confirmation first; read-only connections are enforced by the server.
+
+Kafka messages are read with direct partition assignment: browsing never joins a consumer group and never commits offsets. The Messages tab keeps the newest `defaults.kafka_buffer` messages (default 5,000) in memory; `e` exports the filtered buffer as JSON lines. Producing is refused on read-only connections — lode's read-only mode is a guardrail; the real protection is a Kafka ACL without write permissions.
 
 Passwords are never stored in the config: use `keychain:<service>/<account>`, `env:<VAR>` or `cmd:<shell command>`.
 
