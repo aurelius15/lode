@@ -12,6 +12,7 @@ import (
 	"github.com/aurelius15/lode/internal/decode"
 	"github.com/aurelius15/lode/internal/tui/components"
 	"github.com/aurelius15/lode/internal/tui/keys"
+	"github.com/aurelius15/lode/internal/tui/session"
 	"github.com/aurelius15/lode/internal/tui/theme"
 )
 
@@ -41,7 +42,7 @@ type recordView struct {
 	linesRow   int
 	viewHeight int
 
-	idle slot // the record view makes no requests
+	idle session.Slot // the record view makes no requests
 }
 
 type recordLine struct {
@@ -76,8 +77,8 @@ func newRecordView(th *theme.Theme, note func(string, bool), name string, rs *sq
 	}
 }
 
-func (v *recordView) slot() *slot     { return &v.idle }
-func (v *recordView) resume() tea.Cmd { return nil }
+func (v *recordView) slot() *session.Slot { return &v.idle }
+func (v *recordView) resume() tea.Cmd     { return nil }
 
 func (v *recordView) fields() int { return len(v.rs.Fields) }
 

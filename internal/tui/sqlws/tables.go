@@ -23,6 +23,7 @@ import (
 	"github.com/aurelius15/lode/internal/tui/components"
 	"github.com/aurelius15/lode/internal/tui/components/splitlist"
 	"github.com/aurelius15/lode/internal/tui/keys"
+	"github.com/aurelius15/lode/internal/tui/session"
 	"github.com/aurelius15/lode/internal/tui/theme"
 	"github.com/aurelius15/lode/internal/tui/workspace"
 )
@@ -92,7 +93,7 @@ type subview interface {
 	status() (string, bool)
 	hints() []components.Hint
 	help() components.HelpSection
-	slot() *slot
+	slot() *session.Slot
 	resume() tea.Cmd
 }
 
@@ -113,12 +114,12 @@ type Tables struct {
 	loaded     bool
 	tables     map[string]sqldb.Table
 	list       splitlist.Model
-	listSlot   slot
+	listSlot   session.Slot
 	listErr    error
 	listWithNS bool // the running list load also reloads namespaces
 
 	details  map[string]detail
-	descSlot slot
+	descSlot session.Slot
 	descSeq  int
 	descKey  string // table the running describe is for
 
@@ -194,18 +195,18 @@ func copyCmd(s string) tea.Cmd {
 func (t *Tables) Activate() tea.Cmd {
 	t.active = true
 	var cmds []tea.Cmd
-	if !t.loaded && !t.listSlot.busy || t.listSlot.interrupted {
+	if !t.loaded && !t.listSlot.Busy || t.listSlot.Interrupted {
 		cmds = append(cmds, t.loadList(t.listWithNS || t.namespaces == nil))
 	}
 	for _, v := range t.stack {
-		if v.slot().interrupted {
+		if v.slot().Interrupted {
 			cmds = append(cmds, v.resume())
 		}
 	}
 	// The side panel's details may be missing because a request or a
 	// debounce tick was dropped while the tab was hidden.
-	t.descSlot.interrupted = false
-	if k := t.list.SelectedKey(); t.loaded && k != "" && !t.descSlot.busy {
+	t.descSlot.Interrupted = false
+	if k := t.list.SelectedKey(); t.loaded && k != "" && !t.descSlot.Busy {
 		if _, ok := t.details[k]; !ok {
 			cmds = append(cmds, t.scheduleDescribe())
 		}
@@ -217,30 +218,30 @@ func (t *Tables) Activate() tea.Cmd {
 // and remembers to resume them.
 func (t *Tables) Deactivate() {
 	t.active = false
-	t.listSlot.interrupt()
-	t.descSlot.interrupt()
+	t.listSlot.Interrupt()
+	t.descSlot.Interrupt()
 	for _, v := range t.stack {
-		v.slot().interrupt()
+		v.slot().Interrupt()
 	}
 }
 
 // Cancel implements workspace.Tab: ctrl+c cancels the visible view's load.
 func (t *Tables) Cancel() bool {
 	if n := len(t.stack); n > 0 {
-		if t.stack[n-1].slot().stop() {
+		if t.stack[n-1].slot().Stop() {
 			t.setNote("cancelled — r retries", false)
 			return true
 		}
 		return false
 	}
 	cancelled := false
-	if t.listSlot.stop() {
+	if t.listSlot.Stop() {
 		cancelled = true
 		if !t.loaded {
 			t.list.SetEmpty("cancelled")
 		}
 	}
-	if t.descSlot.stop() && t.descKey != "" {
+	if t.descSlot.Stop() && t.descKey != "" {
 		// Marks the table the request was for, which is not necessarily
 		// the selected one: the selection may have moved meanwhile.
 		// Shown in the side panel; selecting the row again retries.
@@ -282,7 +283,7 @@ func (t *Tables) Key(msg tea.KeyMsg) (tea.Cmd, bool) {
 			t.showSystem = !t.showSystem
 			return t.withSpinner(t.loadList(true)), true
 		case key.Matches(msg, keys.Refresh):
-			t.descSlot.stop() // its result would predate the refresh
+			t.descSlot.Stop() // its result would predate the refresh
 			t.details = map[string]detail{}
 			return t.withSpinner(t.loadList(true)), true
 		case key.Matches(msg, keys.Copy):
@@ -316,7 +317,7 @@ func (t *Tables) Update(msg tea.Msg) tea.Cmd {
 		}
 		return t.withSpinner(t.describeSelected())
 	case describeMsg:
-		if !t.descSlot.finish(msg.gen) {
+		if !t.descSlot.Finish(msg.gen) {
 			return nil
 		}
 		t.details[msg.key] = detail{det: msg.det, err: msg.err}
@@ -357,23 +358,23 @@ func (t *Tables) Status() (string, bool) {
 	var (
 		text  string
 		isErr bool
-		s     *slot
+		s     *session.Slot
 	)
 	if n := len(t.stack); n > 0 {
 		text, isErr = t.stack[n-1].status()
 		s = t.stack[n-1].slot()
-	} else if t.listSlot.busy {
+	} else if t.listSlot.Busy {
 		what := "loading tables"
 		if t.ns == "" {
 			what = "connecting"
 		}
 		text, s = what+"…", &t.listSlot
 	}
-	if t.note != "" && (s == nil || !s.busy) {
+	if t.note != "" && (s == nil || !s.Busy) {
 		return t.note, t.noteErr
 	}
-	if s != nil && s.busy {
-		return fmt.Sprintf("%s %s %s", t.spin.View(), text, s.elapsed().Round(100*time.Millisecond)), false
+	if s != nil && s.Busy {
+		return fmt.Sprintf("%s %s %s", t.spin.View(), text, s.Elapsed().Round(100*time.Millisecond)), false
 	}
 	return text, isErr
 }
@@ -416,11 +417,11 @@ func (t *Tables) Help() []components.HelpSection {
 
 // busy reports whether any request runs (for the spinner).
 func (t *Tables) busy() bool {
-	if t.listSlot.busy || t.descSlot.busy {
+	if t.listSlot.Busy || t.descSlot.Busy {
 		return true
 	}
 	for _, v := range t.stack {
-		if v.slot().busy {
+		if v.slot().Busy {
 			return true
 		}
 	}
@@ -439,7 +440,7 @@ func (t *Tables) withSpinner(cmd tea.Cmd) tea.Cmd {
 // loadList loads the tables of the current namespace, and the namespaces
 // first when withNamespaces is set (or nothing is loaded yet).
 func (t *Tables) loadList(withNamespaces bool) tea.Cmd {
-	ctx, gen := t.listSlot.start()
+	ctx, gen := t.listSlot.Start()
 	if t.ns == "" {
 		withNamespaces = true
 	}
@@ -477,7 +478,7 @@ func pickNamespace(cur, def string, list []string) string {
 }
 
 func (t *Tables) onList(msg listMsg) tea.Cmd {
-	if !t.listSlot.finish(msg.gen) {
+	if !t.listSlot.Finish(msg.gen) {
 		return nil
 	}
 	if msg.err != nil {
@@ -593,7 +594,7 @@ func (t *Tables) describeSelected() tea.Cmd {
 	if d, ok := t.details[k]; ok && d.err == nil {
 		return nil
 	}
-	ctx, gen := t.descSlot.start()
+	ctx, gen := t.descSlot.Start()
 	t.descKey = k
 	sess := t.sess
 	return func() tea.Msg {
@@ -756,7 +757,7 @@ func (t *Tables) push(v subview) { t.stack = append(t.stack, v) }
 // pop leaves the top view, cancelling its requests.
 func (t *Tables) pop() {
 	n := len(t.stack)
-	t.stack[n-1].slot().stop()
+	t.stack[n-1].slot().Stop()
 	t.stack = t.stack[:n-1]
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/aurelius15/lode/internal/tui/components"
 	"github.com/aurelius15/lode/internal/tui/components/grid"
 	"github.com/aurelius15/lode/internal/tui/keys"
+	"github.com/aurelius15/lode/internal/tui/session"
 )
 
 type pageMsg struct {
@@ -40,7 +41,7 @@ type dataView struct {
 	next  sqldb.PageCursor
 	err   error
 
-	req       slot
+	req       session.Slot
 	wantCur   sqldb.PageCursor
 	wantDepth int
 }
@@ -49,13 +50,13 @@ func newDataView(t *Tables, tb sqldb.Table) *dataView {
 	return &dataView{t: t, table: tb, grid: grid.New(t.theme)}
 }
 
-func (v *dataView) slot() *slot { return &v.req }
+func (v *dataView) slot() *session.Slot { return &v.req }
 
 func (v *dataView) resume() tea.Cmd { return v.load(v.wantCur, v.wantDepth) }
 
 // load requests the page starting at cur, which becomes page number depth.
 func (v *dataView) load(cur sqldb.PageCursor, depth int) tea.Cmd {
-	ctx, gen := v.req.start()
+	ctx, gen := v.req.Start()
 	v.wantCur, v.wantDepth = cur, depth
 	sess, ns, name := v.t.sess, v.table.Namespace, v.table.Name
 	return func() tea.Msg {
@@ -70,7 +71,7 @@ func (v *dataView) load(cur sqldb.PageCursor, depth int) tea.Cmd {
 }
 
 func (v *dataView) onPage(msg pageMsg) {
-	if !v.req.finish(msg.gen) {
+	if !v.req.Finish(msg.gen) {
 		return
 	}
 	if msg.err != nil {
@@ -126,7 +127,7 @@ func (v *dataView) key(msg tea.KeyMsg) (tea.Cmd, bool) {
 		return v.load(v.current(), max(len(v.pages), 1)), true
 	case key.Matches(msg, keys.Enter):
 		switch {
-		case v.req.busy:
+		case v.req.Busy:
 			// The page on screen is about to be replaced; the status bar
 			// says it is loading.
 		case v.rs != nil && len(v.rs.Rows) > 0 && len(v.rs.Fields) > 0:
@@ -152,7 +153,7 @@ func (v *dataView) step(d int) tea.Cmd {
 		return nil // the first page is still loading
 	}
 	base := len(v.pages)
-	if v.req.busy {
+	if v.req.Busy {
 		base = v.wantDepth
 	}
 	target := base + d
@@ -162,7 +163,7 @@ func (v *dataView) step(d int) tea.Cmd {
 		return nil
 	case target == len(v.pages):
 		// Back to the page on screen: drop the pending load.
-		v.req.stop()
+		v.req.Stop()
 		return nil
 	case target <= len(v.pages):
 		return v.load(v.pages[target-1], target)
@@ -216,7 +217,7 @@ func (v *dataView) view(w, h int) string {
 		for i, l := range lines {
 			lines[i] = t.Error.Render(l)
 		}
-	case !v.req.busy && !v.req.interrupted:
+	case !v.req.Busy && !v.req.Interrupted:
 		lines = []string{t.Dim.Render("cancelled — r retries")}
 	default:
 		lines = []string{t.Dim.Render("loading…")}
@@ -253,7 +254,7 @@ func (v *dataView) title() string {
 }
 
 func (v *dataView) status() (string, bool) {
-	if v.req.busy {
+	if v.req.Busy {
 		return fmt.Sprintf("loading page %d of %s…", v.wantPage(), decode.SingleLine(qualified(v.table))), false
 	}
 	if v.rs != nil {

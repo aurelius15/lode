@@ -1,4 +1,4 @@
-package sqlws
+package session
 
 import (
 	"context"
@@ -20,7 +20,7 @@ func TestSessionOpensOnceAndShares(t *testing.T) {
 	var opens atomic.Int32
 	fake := sqldbtest.New(sqldb.Postgres)
 	release := make(chan struct{})
-	s := NewSession(testConn, func(ctx context.Context, c config.Connection, _ time.Duration) (sqldb.SQL, error) {
+	s := New(testConn, func(ctx context.Context, c config.Connection, _ time.Duration) (sqldb.SQL, error) {
 		opens.Add(1)
 		<-release
 		return fake, nil
@@ -29,7 +29,7 @@ func TestSessionOpensOnceAndShares(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 5 {
 		wg.Go(func() {
-			db, err := s.DB(context.Background())
+			db, err := s.Backend(context.Background())
 			if err != nil || db != fake {
 				t.Errorf("DB = %v, %v", db, err)
 			}
@@ -44,23 +44,23 @@ func TestSessionOpensOnceAndShares(t *testing.T) {
 	if err := s.Close(); err != nil || !fake.Closed() {
 		t.Fatalf("close: %v closed=%v", err, fake.Closed())
 	}
-	if _, err := s.DB(context.Background()); !errors.Is(err, ErrClosed) {
+	if _, err := s.Backend(context.Background()); !errors.Is(err, ErrClosed) {
 		t.Fatalf("after close: %v", err)
 	}
 }
 
 func TestSessionRetriesFailedOpen(t *testing.T) {
 	var opens atomic.Int32
-	s := NewSession(testConn, func(ctx context.Context, c config.Connection, _ time.Duration) (sqldb.SQL, error) {
+	s := New(testConn, func(ctx context.Context, c config.Connection, _ time.Duration) (sqldb.SQL, error) {
 		if opens.Add(1) == 1 {
 			return nil, errors.New("password: env:PW: environment variable PW is not set")
 		}
 		return sqldbtest.New(sqldb.Postgres), nil
 	}, time.Second)
-	if _, err := s.DB(context.Background()); err == nil || !strings.Contains(err.Error(), "password") {
+	if _, err := s.Backend(context.Background()); err == nil || !strings.Contains(err.Error(), "password") {
 		t.Fatalf("first open: %v", err)
 	}
-	if _, err := s.DB(context.Background()); err != nil {
+	if _, err := s.Backend(context.Background()); err != nil {
 		t.Fatalf("second open: %v", err)
 	}
 }
@@ -68,14 +68,14 @@ func TestSessionRetriesFailedOpen(t *testing.T) {
 func TestSessionCloseDuringOpen(t *testing.T) {
 	fake := sqldbtest.New(sqldb.Postgres)
 	started := make(chan struct{})
-	s := NewSession(testConn, func(ctx context.Context, c config.Connection, _ time.Duration) (sqldb.SQL, error) {
+	s := New(testConn, func(ctx context.Context, c config.Connection, _ time.Duration) (sqldb.SQL, error) {
 		close(started)
 		<-ctx.Done() // Close cancels a pending open
 		return fake, nil
 	}, time.Second)
 	errc := make(chan error, 1)
 	go func() {
-		_, err := s.DB(context.Background())
+		_, err := s.Backend(context.Background())
 		errc <- err
 	}()
 	<-started
@@ -89,14 +89,14 @@ func TestSessionCloseDuringOpen(t *testing.T) {
 }
 
 func TestSessionWaitHonoursContext(t *testing.T) {
-	s := NewSession(testConn, func(ctx context.Context, c config.Connection, _ time.Duration) (sqldb.SQL, error) {
+	s := New(testConn, func(ctx context.Context, c config.Connection, _ time.Duration) (sqldb.SQL, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}, time.Second)
 	defer s.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if _, err := s.DB(ctx); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := s.Backend(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -104,7 +104,7 @@ func TestSessionWaitHonoursContext(t *testing.T) {
 func TestSessionDoTimeout(t *testing.T) {
 	fake := sqldbtest.New(sqldb.Postgres)
 	fake.SetDelay(time.Second)
-	s := NewSession(testConn, func(context.Context, config.Connection, time.Duration) (sqldb.SQL, error) { return fake, nil }, 30*time.Millisecond)
+	s := New(testConn, func(context.Context, config.Connection, time.Duration) (sqldb.SQL, error) { return fake, nil }, 30*time.Millisecond)
 	defer s.Close()
 	err := s.Do(context.Background(), func(ctx context.Context, db sqldb.SQL) error {
 		_, err := db.Tables(ctx, "public")
@@ -126,41 +126,41 @@ func TestSessionDoTimeout(t *testing.T) {
 }
 
 func TestSessionWithoutOpener(t *testing.T) {
-	s := NewSession(testConn, nil, 0)
+	s := New[sqldb.SQL](testConn, nil, 0)
 	if s.Timeout() != config.DefaultTimeout {
 		t.Errorf("default timeout = %v", s.Timeout())
 	}
-	if _, err := s.DB(context.Background()); err == nil {
+	if _, err := s.Backend(context.Background()); err == nil {
 		t.Fatal("expected an error without an opener")
 	}
 }
 
 func TestSlot(t *testing.T) {
-	var s slot
-	ctx, gen := s.start()
-	if !s.busy {
+	var s Slot
+	ctx, gen := s.Start()
+	if !s.Busy {
 		t.Fatal("not busy after start")
 	}
-	_, gen2 := s.start()
+	_, gen2 := s.Start()
 	if ctx.Err() == nil {
 		t.Fatal("starting again must cancel the previous request")
 	}
-	if s.finish(gen) {
+	if s.Finish(gen) {
 		t.Fatal("stale result accepted")
 	}
-	if !s.finish(gen2) || s.busy {
+	if !s.Finish(gen2) || s.Busy {
 		t.Fatal("current result rejected")
 	}
-	_, gen3 := s.start()
-	s.interrupt()
-	if !s.interrupted || s.busy || s.finish(gen3) {
+	_, gen3 := s.Start()
+	s.Interrupt()
+	if !s.Interrupted || s.Busy || s.Finish(gen3) {
 		t.Fatal("interrupt should stop, drop the result and remember")
 	}
-	s.start()
-	if s.interrupted {
+	s.Start()
+	if s.Interrupted {
 		t.Fatal("start clears interrupted")
 	}
-	if !s.stop() || s.stop() {
+	if !s.Stop() || s.Stop() {
 		t.Fatal("stop reports whether a request ran")
 	}
 }

@@ -36,7 +36,7 @@ func TestRecordViewSnapshot(t *testing.T) {
 	h.keys("enter", "G", "enter")
 	data := h.tab.stack[0].(*dataView)
 	rec := h.tab.stack[1].(*recordView)
-	_, gen := data.req.start()
+	_, gen := data.req.Start()
 	data.onPage(pageMsg{v: data, gen: gen, depth: len(data.pages) + 1, rs: &sqldb.ResultSet{Fields: data.rs.Fields, Rows: data.rs.Rows[:5]}})
 	h.keys("left", "y")
 	if rec.row != 98 || len(h.copied) != 1 || h.copied[0] != "99" {
@@ -104,7 +104,7 @@ func TestZeroColumnTable(t *testing.T) {
 	h.selectTable("orders")
 	h.keys("enter")
 	data := h.tab.stack[0].(*dataView)
-	_, gen := data.req.start()
+	_, gen := data.req.Start()
 	data.onPage(pageMsg{v: data, gen: gen, rs: &sqldb.ResultSet{Rows: [][]any{{}, {}}}})
 	h.keys("enter", "y", "right")
 	if len(h.tab.stack) != 1 || len(h.copied) != 0 {

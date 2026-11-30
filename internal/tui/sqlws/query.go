@@ -23,6 +23,7 @@ import (
 	"github.com/aurelius15/lode/internal/tui/components/confirm"
 	"github.com/aurelius15/lode/internal/tui/components/grid"
 	"github.com/aurelius15/lode/internal/tui/keys"
+	"github.com/aurelius15/lode/internal/tui/session"
 	"github.com/aurelius15/lode/internal/tui/theme"
 	"github.com/aurelius15/lode/internal/tui/workspace"
 )
@@ -108,7 +109,7 @@ type Query struct {
 	res       *sqldb.QueryResult
 	err       error
 	cancelled bool
-	req       slot
+	req       session.Slot
 
 	rec *recordView
 
@@ -215,7 +216,7 @@ func (q *Query) Cancel() bool {
 		q.closeDialog()
 		return true
 	}
-	if q.req.stop() {
+	if q.req.Stop() {
 		q.cancelled = true
 		q.setNote("cancelled", false)
 		return true
@@ -292,7 +293,7 @@ func (q *Query) Key(msg tea.KeyMsg) (tea.Cmd, bool) {
 func (q *Query) Update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case spinner.TickMsg:
-		if !q.req.busy {
+		if !q.req.Busy {
 			q.spinning = false
 			return nil
 		}
@@ -369,8 +370,8 @@ func (q *Query) Status() (string, bool) {
 	switch {
 	case q.rec != nil && q.note == "":
 		return q.rec.status()
-	case q.req.busy:
-		return fmt.Sprintf("%s running %s · ctrl+c cancels", q.spin.View(), q.req.elapsed().Round(100*time.Millisecond)), false
+	case q.req.Busy:
+		return fmt.Sprintf("%s running %s · ctrl+c cancels", q.spin.View(), q.req.Elapsed().Round(100*time.Millisecond)), false
 	case q.note != "":
 		return q.note, q.noteErr
 	case q.err != nil:
@@ -394,7 +395,7 @@ func (q *Query) Hints() []components.Hint {
 		return q.rec.hints()
 	case q.focus == focusEditor:
 		hs := []components.Hint{{Key: "ctrl+r", Desc: "run"}, {Key: "ctrl+p/n", Desc: "history"}, {Key: "esc", Desc: "results"}}
-		if q.req.busy {
+		if q.req.Busy {
 			hs = append([]components.Hint{{Key: "ctrl+c", Desc: "cancel"}}, hs...)
 		}
 		return hs
@@ -437,7 +438,7 @@ func (q *Query) Help() []components.HelpSection {
 
 // --- running ---
 
-func (q *Query) hasRows() bool { return q.res != nil && q.res.HasRows() && q.err == nil && !q.req.busy }
+func (q *Query) hasRows() bool { return q.res != nil && q.res.HasRows() && q.err == nil && !q.req.Busy }
 
 // needsConfirm reports whether running stmt asks first (SPEC §7.2): it may
 // write and the connection is prod without the read-only guard.
@@ -451,7 +452,7 @@ func (q *Query) run() tea.Cmd {
 	case sqldb.Blank(q.flavor, stmt):
 		q.setNote("nothing to run", false)
 		return nil
-	case q.req.busy:
+	case q.req.Busy:
 		q.setNote("a statement is running — ctrl+c cancels it", false)
 		return nil
 	case q.needsConfirm(stmt):
@@ -478,7 +479,7 @@ func (q *Query) run() tea.Cmd {
 
 // start runs stmt and records it in the history.
 func (q *Query) start(stmt string) tea.Cmd {
-	ctx, gen := q.req.start()
+	ctx, gen := q.req.Start()
 	// The previous result goes: keys must not act on it while this
 	// statement runs or after it is cancelled.
 	q.cancelled, q.err, q.res = false, nil, nil
@@ -499,7 +500,7 @@ func (q *Query) start(stmt string) tea.Cmd {
 }
 
 func (q *Query) onQuery(msg queryMsg) {
-	if !q.req.finish(msg.gen) {
+	if !q.req.Finish(msg.gen) {
 		return
 	}
 	if msg.err != nil {
@@ -574,7 +575,7 @@ func (q *Query) affected() string {
 func (q *Query) resultTitle() string {
 	s := "result"
 	switch {
-	case q.req.busy:
+	case q.req.Busy:
 		s += " · running…"
 	case q.err != nil:
 		s += " · error"
@@ -599,8 +600,8 @@ func (q *Query) resultTitle() string {
 func (q *Query) resultLines(w, h int) []string {
 	t := q.theme
 	switch {
-	case q.req.busy:
-		return []string{t.Dim.Render(fmt.Sprintf("running %s… ctrl+c cancels", q.req.elapsed().Round(100*time.Millisecond)))}
+	case q.req.Busy:
+		return []string{t.Dim.Render(fmt.Sprintf("running %s… ctrl+c cancels", q.req.Elapsed().Round(100*time.Millisecond)))}
 	case q.err != nil:
 		var lines []string
 		for _, l := range decode.Lines(q.err.Error()) {
@@ -790,7 +791,7 @@ func (q *Query) mouse(m tea.MouseMsg) tea.Cmd {
 }
 
 func (q *Query) withSpinner(cmd tea.Cmd) tea.Cmd {
-	if q.spinning || !q.req.busy {
+	if q.spinning || !q.req.Busy {
 		return cmd
 	}
 	q.spinning = true

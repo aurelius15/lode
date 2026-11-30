@@ -1,19 +1,16 @@
 package sqlws
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/fs"
 	"math"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/aurelius15/lode/internal/backend/sqldb"
+	"github.com/aurelius15/lode/internal/export"
 )
 
 // exportFormat is a Query-tab export format (SPEC §6.4).
@@ -38,40 +35,15 @@ func (f exportFormat) String() string {
 	return "CSV"
 }
 
-// Export file modes: results may hold sensitive data.
-const (
-	exportFileMode fs.FileMode = 0o600
-	exportDirMode  fs.FileMode = 0o700
-)
-
-// writeExport writes rs to a new file at path. It never overwrites: an
-// existing file is an error. Missing directories are created (0700).
-func writeExport(path string, f exportFormat, rs *sqldb.ResultSet) (err error) {
-	if err := os.MkdirAll(filepath.Dir(path), exportDirMode); err != nil {
-		return err
-	}
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, exportFileMode)
-	if err != nil {
-		return err // fs.ErrExist when the file exists
-	}
-	defer func() {
-		if cerr := file.Close(); err == nil {
-			err = cerr
+// writeExport writes rs to a new file at path (see export.WriteFile: 0600,
+// never overwriting).
+func writeExport(path string, f exportFormat, rs *sqldb.ResultSet) error {
+	return export.WriteFile(path, func(w io.Writer) error {
+		if f == formatJSONL {
+			return writeJSONL(w, rs)
 		}
-		if err != nil {
-			_ = os.Remove(path)
-		}
-	}()
-	w := bufio.NewWriter(file)
-	if f == formatJSONL {
-		err = writeJSONL(w, rs)
-	} else {
-		err = writeCSV(w, rs)
-	}
-	if err != nil {
-		return err
-	}
-	return w.Flush()
+		return writeCSV(w, rs)
+	})
 }
 
 // writeCSV writes a header and the rows (RFC 4180 quoting, "\n" line
@@ -213,26 +185,7 @@ func isJSONNumber(s string) bool {
 }
 
 // expandHome turns a leading ~ into the home directory.
-func expandHome(path, home string) string {
-	if home == "" {
-		return path
-	}
-	if path == "~" {
-		return home
-	}
-	if rest, ok := strings.CutPrefix(path, "~/"); ok {
-		return filepath.Join(home, rest)
-	}
-	return path
-}
+func expandHome(path, home string) string { return export.ExpandHome(path, home) }
 
 // shortenHome shows paths under the home directory as ~/….
-func shortenHome(path, home string) string {
-	if home == "" {
-		return path
-	}
-	if rest, ok := strings.CutPrefix(path, home+string(filepath.Separator)); ok {
-		return "~/" + rest
-	}
-	return path
-}
+func shortenHome(path, home string) string { return export.ShortenHome(path, home) }

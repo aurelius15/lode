@@ -21,8 +21,8 @@ func TestPageKeysWhileLoading(t *testing.T) {
 	data := h.tab.stack[0].(*dataView)
 	check := func(step string, pages int, rows string) {
 		t.Helper()
-		if len(data.pages) != pages || data.req.busy {
-			t.Fatalf("%s: %d pages, busy %v", step, len(data.pages), data.req.busy)
+		if len(data.pages) != pages || data.req.Busy {
+			t.Fatalf("%s: %d pages, busy %v", step, len(data.pages), data.req.Busy)
 		}
 		mustContain(t, h.view(), rows)
 	}

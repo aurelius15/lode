@@ -11,6 +11,7 @@ import (
 	"github.com/aurelius15/lode/internal/tui/components"
 	"github.com/aurelius15/lode/internal/tui/components/textview"
 	"github.com/aurelius15/lode/internal/tui/keys"
+	"github.com/aurelius15/lode/internal/tui/session"
 )
 
 type ddlMsg struct {
@@ -29,16 +30,16 @@ type ddlView struct {
 	text  textview.Model
 	ddl   *sqldb.DDL
 	err   error
-	req   slot
+	req   session.Slot
 }
 
 func newDDLView(t *Tables, tb sqldb.Table) *ddlView { return &ddlView{t: t, table: tb} }
 
-func (v *ddlView) slot() *slot     { return &v.req }
-func (v *ddlView) resume() tea.Cmd { return v.load() }
+func (v *ddlView) slot() *session.Slot { return &v.req }
+func (v *ddlView) resume() tea.Cmd     { return v.load() }
 
 func (v *ddlView) load() tea.Cmd {
-	ctx, gen := v.req.start()
+	ctx, gen := v.req.Start()
 	sess, ns, name := v.t.sess, v.table.Namespace, v.table.Name
 	return func() tea.Msg {
 		msg := ddlMsg{v: v, gen: gen}
@@ -52,7 +53,7 @@ func (v *ddlView) load() tea.Cmd {
 }
 
 func (v *ddlView) onDDL(msg ddlMsg) {
-	if !v.req.finish(msg.gen) {
+	if !v.req.Finish(msg.gen) {
 		return
 	}
 	if msg.err != nil {
@@ -99,7 +100,7 @@ func (v *ddlView) view(w, h int) string {
 		for _, l := range components.Wrap(errText(v.err), cw) {
 			lines = append(lines, t.Error.Render(l))
 		}
-	case !v.req.busy && !v.req.interrupted:
+	case !v.req.Busy && !v.req.Interrupted:
 		lines = []string{t.Dim.Render("cancelled — r retries")}
 	default:
 		lines = []string{t.Dim.Render("loading…")}
@@ -112,7 +113,7 @@ func (v *ddlView) view(w, h int) string {
 }
 
 func (v *ddlView) status() (string, bool) {
-	if v.req.busy {
+	if v.req.Busy {
 		return "loading DDL of " + decode.SingleLine(qualified(v.table)) + "…", false
 	}
 	return "", false
