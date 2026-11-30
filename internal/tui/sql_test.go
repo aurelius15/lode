@@ -232,6 +232,19 @@ func TestReloadResetsOrClosesSQLWorkspaces(t *testing.T) {
 	}
 }
 
+func TestReloadWithNewTimeoutResets(t *testing.T) {
+	f := newFakes(nil)
+	m := newModel(t, Options{OpenSQL: f.open}, 120, 30)
+	m = drive(t, openByFilter(t, m, "orders-prod"), keyMsg("h"))
+	changed := loadFixture(t)
+	changed.Defaults.Timeout = 42 * time.Second
+	m.opts.Reload = func(string) *config.Config { return changed }
+	m = drive(t, m, keyMsg("r"))
+	if !f.all("orders-prod")[0].Closed() || m.Workspace("orders-prod") == nil {
+		t.Fatal("a new request timeout should reset the open workspace")
+	}
+}
+
 func TestSQLWithoutOpener(t *testing.T) {
 	m := newModel(t, Options{OpenSQL: func(context.Context, config.Connection) (sqldb.SQL, error) {
 		return nil, context.DeadlineExceeded

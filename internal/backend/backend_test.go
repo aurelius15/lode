@@ -224,4 +224,11 @@ func TestOpenSQL(t *testing.T) {
 	if _, err := OpenSQL(ctx, res, invalid, time.Second); !errors.Is(err, ErrInvalidConfig) {
 		t.Errorf("invalid config: %v", err)
 	}
+	// A driver config error must come back as a nil interface, not a nil
+	// *sqldb.DB inside one.
+	bad := &config.Connection{Name: "bad", Type: config.TypePostgres, URL: "postgres://app@localhost/x?sslmode=bogus", Valid: true}
+	db, err = OpenSQL(ctx, res, bad, time.Second)
+	if err == nil || db != nil {
+		t.Errorf("bad driver config: db=%v err=%v", db, err)
+	}
 }

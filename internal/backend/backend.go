@@ -110,7 +110,12 @@ func OpenSQL(ctx context.Context, res *secret.Resolver, c *config.Connection, ti
 	if err != nil {
 		return nil, fmt.Errorf("password: %w", err)
 	}
-	return sqldb.Open(c, pw, timeout)
+	db, err := sqldb.Open(c, pw, timeout)
+	if err != nil {
+		// Not `return sqldb.Open(…)`: a nil *DB in the interface is not nil.
+		return nil, err
+	}
+	return db, nil
 }
 
 // Result is the outcome of a connection check.

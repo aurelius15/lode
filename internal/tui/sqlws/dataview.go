@@ -142,23 +142,30 @@ func (v *dataView) key(msg tea.KeyMsg) (tea.Cmd, bool) {
 	case key.Matches(msg, keys.Refresh):
 		return v.load(v.current(), pageReload), true
 	case key.Matches(msg, keys.Enter):
-		if v.rs != nil && len(v.rs.Rows) > 0 {
+		switch {
+		case v.req.busy:
+			// The page on screen is about to be replaced; the status bar
+			// says it is loading.
+		case v.rs != nil && len(v.rs.Rows) > 0 && len(v.rs.Fields) > 0:
 			row, col := v.grid.Cursor()
 			v.t.push(newRecordView(v.t, v, row, col))
 		}
 		return nil, true
 	case key.Matches(msg, keys.Copy):
-		if v.rs == nil || len(v.rs.Rows) == 0 {
-			return nil, true
+		if v.rs != nil {
+			row, col := v.grid.Cursor()
+			return copyValue(v.t, v.rs, row, col), true
 		}
-		row, col := v.grid.Cursor()
-		return copyValue(v.t, v.rs, row, col), true
+		return nil, true
 	}
 	return nil, v.grid.Update(msg)
 }
 
 // copyValue copies one value of rs, refusing NULL.
 func copyValue(t *Tables, rs *sqldb.ResultSet, row, col int) tea.Cmd {
+	if row < 0 || row >= len(rs.Rows) || col < 0 || col >= len(rs.Fields) || col >= len(rs.Rows[row]) {
+		return nil
+	}
 	val := rs.Rows[row][col]
 	if val == nil {
 		t.setNote("NULL — nothing to copy", false)

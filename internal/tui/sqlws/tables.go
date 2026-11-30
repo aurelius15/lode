@@ -197,11 +197,15 @@ func (t *Tables) Activate() tea.Cmd {
 			cmds = append(cmds, v.resume())
 		}
 	}
-	if t.descSlot.interrupted {
-		t.descSlot.interrupted = false
-		cmds = append(cmds, t.scheduleDescribe())
+	// The side panel's details may be missing because a request or a
+	// debounce tick was dropped while the tab was hidden.
+	t.descSlot.interrupted = false
+	if k := t.list.SelectedKey(); t.loaded && k != "" && !t.descSlot.busy {
+		if _, ok := t.details[k]; !ok {
+			cmds = append(cmds, t.scheduleDescribe())
+		}
 	}
-	return tea.Batch(cmds...)
+	return t.withSpinner(tea.Batch(cmds...))
 }
 
 // Deactivate implements workspace.Tab: it cancels every in-flight request

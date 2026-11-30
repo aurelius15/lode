@@ -309,8 +309,8 @@ from it. Newest milestone last.
   config reload: a removed, invalid or re-typed connection closes its
   workspace; any other change (URL, password source, env, read-only, …)
   closes the backend and gives the workspace fresh tabs that reconnect lazily
-  (view state is lost). A changed `defaults.timeout` applies to workspaces
-  opened or reset afterwards.
+  (view state is lost). A changed `defaults.timeout` resets open workspaces
+  the same way. Results that arrive for replaced tabs are dropped.
 - **Side panel** requests are debounced (120 ms) while the selection moves
   and cached per table until `r`; errors show in the panel and the status
   bar and are retried when the row is selected again. Layout: a summary

@@ -146,11 +146,13 @@ GROUP BY u.id, u.email;
 
 CREATE SCHEMA analytics;
 
+-- A primary key with INCLUDE columns: only "day" is the key.
 CREATE TABLE analytics.daily_stats (
-    day          date PRIMARY KEY,
+    day          date,
     orders       integer NOT NULL,
     revenue      numeric(12, 2),
-    refreshed_at timestamp
+    refreshed_at timestamp,
+    PRIMARY KEY (day) INCLUDE (orders)
 );
 
 INSERT INTO analytics.daily_stats

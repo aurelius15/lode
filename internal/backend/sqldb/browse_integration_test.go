@@ -368,6 +368,13 @@ func TestIntegrationPage(t *testing.T) {
 				t.Errorf("rows %d distinct %d", len(rows), len(seen))
 			}
 		})
+		t.Run("key columns only", func(t *testing.T) {
+			// On Postgres daily_stats has PRIMARY KEY (day) INCLUDE (orders).
+			rows, _, _, last := pageAll(t, ctx, db, e.ns2, "daily_stats", 25)
+			if len(rows) != 60 || strings.Join(last.KeyColumns, ",") != "day" {
+				t.Errorf("rows %d cursor %+v", len(rows), last)
+			}
+		})
 		t.Run("offset without primary key", func(t *testing.T) {
 			rows, sizes, _, last := pageAll(t, ctx, db, e.ns, "events_log", 100)
 			if fmt.Sprint(sizes) != "[100 100 30]" || last.Keyset() || len(rows) != 230 {

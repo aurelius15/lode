@@ -153,14 +153,15 @@ WHERE con.contype = 'f' AND con.conparentid = 0
   AND (con.conrelid = ` + pgRelation + ` OR con.confrelid = ` + pgRelation + `)
 ORDER BY sn.nspname, sc.relname, con.conname, k.ord`
 
-// pgPrimaryKeyQuery returns the primary-key columns in key order. Checked
+// pgPrimaryKeyQuery returns the primary-key columns in key order; INCLUDE
+// columns are not part of the key and would defeat the index. Checked
 // against Postgres 13–17.
 const pgPrimaryKeyQuery = `
 SELECT a.attname
 FROM pg_index ix
 CROSS JOIN LATERAL unnest(ix.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord)
 JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum
-WHERE ix.indrelid = ` + pgRelation + ` AND ix.indisprimary
+WHERE ix.indrelid = ` + pgRelation + ` AND ix.indisprimary AND k.ord <= ix.indnkeyatts
 ORDER BY k.ord`
 
 // pgDDLRelationQuery returns what the reconstructed DDL needs about the

@@ -124,14 +124,14 @@ func (m *Model) SetConn(c config.Connection) { m.conn = c }
 // affects the backend. It returns the command that closes the old
 // resources and, when the workspace is visible, activates the new tab.
 func (m *Model) Reset(c config.Connection, tabs []Tab, close Closer) tea.Cmd {
-	old := m.shutdown()
+	visible := m.visible
+	old := m.shutdown() // hides the workspace
 	m.conn, m.tabs, m.closer = c, tabs, close
 	m.message = ""
-	cmds := []tea.Cmd{old}
-	if m.visible {
-		cmds = append(cmds, m.wrap(m.active, m.tabs[m.active].Activate()))
+	if visible {
+		return tea.Batch(old, m.Show())
 	}
-	return tea.Batch(cmds...)
+	return old
 }
 
 // Active returns the active tab index.
@@ -207,6 +207,9 @@ func (m *Model) shutdown() tea.Cmd {
 type Msg struct {
 	ws  *Model
 	tab int
+	// t is the tab instance that issued the command; after Reset the
+	// index belongs to a new tab and the message is dropped.
+	t   Tab
 	msg tea.Msg
 }
 
@@ -218,6 +221,14 @@ func (m *Model) wrap(i int, cmd tea.Cmd) tea.Cmd {
 	if cmd == nil {
 		return nil
 	}
+	// Read the tab here, in Update; the command runs in another goroutine.
+	return m.wrapTab(i, m.tabs[i], cmd)
+}
+
+func (m *Model) wrapTab(i int, t Tab, cmd tea.Cmd) tea.Cmd {
+	if cmd == nil {
+		return nil
+	}
 	return func() tea.Msg {
 		switch msg := cmd().(type) {
 		case nil:
@@ -225,7 +236,7 @@ func (m *Model) wrap(i int, cmd tea.Cmd) tea.Cmd {
 		case tea.BatchMsg:
 			out := make(tea.BatchMsg, 0, len(msg))
 			for _, c := range msg {
-				if w := m.wrap(i, c); w != nil {
+				if w := m.wrapTab(i, t, c); w != nil {
 					out = append(out, w)
 				}
 			}
@@ -233,7 +244,7 @@ func (m *Model) wrap(i int, cmd tea.Cmd) tea.Cmd {
 		case CopyMsg, GoHomeMsg:
 			return msg
 		default:
-			return Msg{ws: m, tab: i, msg: msg}
+			return Msg{ws: m, tab: i, t: t, msg: msg}
 		}
 	}
 }
@@ -246,7 +257,7 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 	case tea.MouseMsg:
 		return m.handleMouse(msg)
 	case Msg:
-		if msg.ws != m || msg.tab < 0 || msg.tab >= len(m.tabs) {
+		if msg.ws != m || msg.tab < 0 || msg.tab >= len(m.tabs) || m.tabs[msg.tab] != msg.t {
 			return nil
 		}
 		return m.wrap(msg.tab, m.tabs[msg.tab].Update(msg.msg))

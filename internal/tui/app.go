@@ -346,6 +346,7 @@ func sameConn(a, b config.Connection) bool {
 }
 
 func (m *Model) reload(msg string) tea.Cmd {
+	oldTimeout := m.home.Config().Defaults.Timeout
 	cfg := m.opts.Reload(m.home.Config().Path)
 	cmds := []tea.Cmd{m.home.SetConfig(cfg)}
 	for name, ws := range m.workspaces {
@@ -358,9 +359,9 @@ func (m *Model) reload(msg string) tea.Cmd {
 			if m.active == name {
 				m.active = ""
 			}
-		case !sameConn(ws.Conn(), *c):
-			// Changed (URL, password source, env, …): fresh tabs that
-			// reconnect lazily; the old backend is closed.
+		case !sameConn(ws.Conn(), *c) || cfg.Defaults.Timeout != oldTimeout:
+			// Changed (URL, password source, env, request timeout, …):
+			// fresh tabs that reconnect lazily; the old backend is closed.
 			tabs, closer := m.content(*c)
 			cmds = append(cmds, ws.Reset(*c, tabs, closer))
 			m.log.Debug("workspace reset after config change", "conn", name)

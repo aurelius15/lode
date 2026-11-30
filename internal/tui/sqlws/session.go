@@ -93,7 +93,10 @@ func (s *Session) run(a *attempt) {
 	s.mu.Lock()
 	switch {
 	case s.closed:
-		stale, db, err = db, nil, ErrClosed
+		if err == nil {
+			stale = db
+		}
+		db, err = nil, ErrClosed
 	case err == nil:
 		s.db = db
 	}
