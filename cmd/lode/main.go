@@ -121,7 +121,7 @@ func runTUI(inv cli.Invocation, cfg *config.Config, log *slog.Logger, stderr io.
 	model := tui.New(tui.Options{
 		Config:  cfg,
 		Checker: loggedCheck(log, checker),
-		OpenSQL: loggedOpenSQL(log, secrets, cfg.Defaults.Timeout),
+		OpenSQL: loggedOpenSQL(log, secrets),
 		Editor:  cli.EditorCommand,
 		Copy:    clipboard.Copy,
 		Open:    inv.Open,
@@ -150,8 +150,8 @@ func loggedCheck(log *slog.Logger, ch *backend.Checker) cli.CheckFunc {
 
 // loggedOpenSQL opens SQL workspace backends. Only the connection name and
 // the error are logged; errors never contain the secret.
-func loggedOpenSQL(log *slog.Logger, secrets *secret.Resolver, timeout time.Duration) sqlws.OpenFunc {
-	return func(ctx context.Context, c config.Connection) (sqldb.SQL, error) {
+func loggedOpenSQL(log *slog.Logger, secrets *secret.Resolver) sqlws.OpenFunc {
+	return func(ctx context.Context, c config.Connection, timeout time.Duration) (sqldb.SQL, error) {
 		db, err := backend.OpenSQL(ctx, secrets, &c, timeout)
 		if err != nil {
 			log.Debug("open sql backend failed", "conn", c.Name, "err", err)

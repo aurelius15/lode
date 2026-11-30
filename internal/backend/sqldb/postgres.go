@@ -197,6 +197,16 @@ WHERE ix.indrelid = ` + pgRelation + `
     WHERE con.conindid = ix.indexrelid AND con.conrelid = ix.indrelid AND con.contype IN ('p', 'u', 'x'))
 ORDER BY ic.relname`
 
+// pgForeignTableQuery returns the server and the OPTIONS list of a foreign
+// table for the reconstructed DDL. Checked against Postgres 13–17.
+const pgForeignTableQuery = `
+SELECT quote_ident(s.srvname),
+       COALESCE((SELECT string_agg(quote_ident(split_part(o, '=', 1)) || ' ' || quote_literal(substr(o, strpos(o, '=') + 1)), ', ')
+                 FROM unnest(ft.ftoptions) AS o), '')
+FROM pg_foreign_table ft
+JOIN pg_foreign_server s ON s.oid = ft.ftserver
+WHERE ft.ftrelid = ` + pgRelation
+
 // pgReconstructedHeader labels the Postgres DDL (SPEC §6.4).
 const pgReconstructedHeader = "-- Reconstructed by lode from the system catalog (columns,\n" +
 	"-- pg_get_constraintdef, pg_get_indexdef); this is not pg_dump output.\n"
@@ -384,7 +394,23 @@ func (d *DB) pgDDL(ctx context.Context, ns, table string) (DDL, error) {
 		if err != nil {
 			return DDL{}, err
 		}
-		b.WriteString(pgCreateTable(relkind, name, partKey, cols, cons))
+		suffix := ""
+		switch {
+		case partKey != "":
+			suffix = " PARTITION BY " + partKey
+		case relkind == "f":
+			fs, err := d.pairs(ctx, pgForeignTableQuery, ns, table)
+			if err != nil {
+				return DDL{}, err
+			}
+			if len(fs) == 1 {
+				suffix = " SERVER " + fs[0][0]
+				if fs[0][1] != "" {
+					suffix += " OPTIONS (" + fs[0][1] + ")"
+				}
+			}
+		}
+		b.WriteString(pgCreateTable(relkind, name, suffix, cols, cons))
 	}
 	idx, err := d.strings(ctx, pgIndexDefsQuery, ns, table)
 	if err != nil {
@@ -400,8 +426,9 @@ func (d *DB) pgDDL(ctx context.Context, ns, table string) (DDL, error) {
 }
 
 // pgCreateTable renders CREATE [FOREIGN] TABLE from catalog rows. cons are
-// (quoted name, definition) pairs.
-func pgCreateTable(relkind, name, partKey string, cols []pgColumn, cons [][2]string) string {
+// (quoted name, definition) pairs; suffix follows the column list
+// (PARTITION BY …, SERVER … OPTIONS (…)).
+func pgCreateTable(relkind, name, suffix string, cols []pgColumn, cons [][2]string) string {
 	create := "CREATE TABLE"
 	if relkind == "f" {
 		create = "CREATE FOREIGN TABLE"
@@ -413,11 +440,7 @@ func pgCreateTable(relkind, name, partKey string, cols []pgColumn, cons [][2]str
 	for _, c := range cons {
 		defs = append(defs, "CONSTRAINT "+c[0]+" "+c[1])
 	}
-	s := create + " " + name + " (\n    " + strings.Join(defs, ",\n    ") + "\n)"
-	if partKey != "" {
-		s += " PARTITION BY " + partKey
-	}
-	return s + ";\n"
+	return create + " " + name + " (\n    " + strings.Join(defs, ",\n    ") + "\n)" + suffix + ";\n"
 }
 
 func pgColumnDef(c pgColumn) string {

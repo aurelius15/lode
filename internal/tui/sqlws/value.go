@@ -46,9 +46,13 @@ func Text(v any, typ string) string {
 	case uint64:
 		return strconv.FormatUint(x, 10)
 	case float64:
-		return formatFloat(x)
+		if isSingleFloat(typ) {
+			// pgx widens float4 to float64; format at the stored precision.
+			return formatFloat(x, 32)
+		}
+		return formatFloat(x, 64)
 	case float32:
-		return formatFloat(float64(x))
+		return formatFloat(float64(x), 32)
 	case bool:
 		return strconv.FormatBool(x)
 	default:
@@ -104,10 +108,15 @@ func formatTime(t time.Time, typ string) string {
 	return t.Format("2006-01-02 15:04:05.999999-07:00")
 }
 
-// formatFloat avoids exponents for everyday magnitudes.
-func formatFloat(f float64) string {
+// isSingleFloat reports single-precision column types (Postgres real,
+// MySQL FLOAT).
+func isSingleFloat(typ string) bool { return typ == "FLOAT4" || typ == "FLOAT" }
+
+// formatFloat prints the shortest text that round-trips at the given
+// precision (32 or 64 bits), avoiding exponents for everyday magnitudes.
+func formatFloat(f float64, bits int) string {
 	if a := math.Abs(f); a != 0 && (a < 1e-4 || a >= 1e15) {
-		return strconv.FormatFloat(f, 'g', -1, 64)
+		return strconv.FormatFloat(f, 'g', -1, bits)
 	}
-	return strconv.FormatFloat(f, 'f', -1, 64)
+	return strconv.FormatFloat(f, 'f', -1, bits)
 }

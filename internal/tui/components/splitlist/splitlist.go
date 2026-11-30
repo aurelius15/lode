@@ -125,7 +125,7 @@ func (m *Model) SetRows(rows []Row) {
 }
 
 // SetEmpty sets the text shown when there are no rows at all.
-func (m *Model) SetEmpty(s string) { m.empty = s }
+func (m *Model) SetEmpty(s string) { m.empty = decode.SingleLine(s) }
 
 // SetSize sets the frame size (including borders).
 func (m *Model) SetSize(w, h int) {

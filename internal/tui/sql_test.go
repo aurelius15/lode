@@ -33,7 +33,7 @@ func newFakes(setup func(*sqldbtest.Fake)) *fakes {
 	return &fakes{setup: setup, byCon: map[string][]*sqldbtest.Fake{}}
 }
 
-func (f *fakes) open(_ context.Context, c config.Connection) (sqldb.SQL, error) {
+func (f *fakes) open(_ context.Context, c config.Connection, _ time.Duration) (sqldb.SQL, error) {
 	flavor := sqldb.Postgres
 	if c.Type != config.TypePostgres {
 		flavor = sqldb.MySQL
@@ -246,7 +246,7 @@ func TestReloadWithNewTimeoutResets(t *testing.T) {
 }
 
 func TestSQLWithoutOpener(t *testing.T) {
-	m := newModel(t, Options{OpenSQL: func(context.Context, config.Connection) (sqldb.SQL, error) {
+	m := newModel(t, Options{OpenSQL: func(context.Context, config.Connection, time.Duration) (sqldb.SQL, error) {
 		return nil, context.DeadlineExceeded
 	}}, 120, 30)
 	m = openByFilter(t, m, "orders-prod")

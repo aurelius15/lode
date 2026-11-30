@@ -252,7 +252,7 @@ func TestPostgresCreateTable(t *testing.T) {
 		{name: "s", quoted: "s", typ: "bigint", identity: "d", notNull: true},
 	}
 	cons := [][2]string{{"t_pkey", "PRIMARY KEY (id)"}}
-	got := pgCreateTable("p", "public.t", "RANGE (id)", cols, cons)
+	got := pgCreateTable("p", "public.t", " PARTITION BY RANGE (id)", cols, cons)
 	want := `CREATE TABLE public.t (
     id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
     "Name" text DEFAULT 'x'::text,
@@ -264,7 +264,7 @@ func TestPostgresCreateTable(t *testing.T) {
 	if got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
-	if got := pgCreateTable("f", "public.ft", "", cols[:1], nil); !strings.HasPrefix(got, "CREATE FOREIGN TABLE public.ft (") {
+	if got := pgCreateTable("f", "public.ft", " SERVER s", cols[:1], nil); !strings.HasPrefix(got, "CREATE FOREIGN TABLE public.ft (") || !strings.HasSuffix(got, ") SERVER s;\n") {
 		t.Errorf("foreign table: %s", got)
 	}
 }

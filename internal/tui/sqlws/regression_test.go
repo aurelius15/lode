@@ -1,6 +1,7 @@
 package sqlws
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -110,4 +111,67 @@ func TestZeroColumnTable(t *testing.T) {
 		t.Fatalf("stack %d copied %v", len(h.tab.stack), h.copied)
 	}
 	_ = h.view()
+}
+
+// An `a` reload interrupted by leaving the tab resumes with namespaces.
+func TestInterruptedNamespaceReloadResumes(t *testing.T) {
+	h := newHarness(t, config.TypePostgres)
+	h.fake.SetDelay(time.Hour)
+	cmd, _ := h.tab.Key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
+	h.tab.Deactivate()
+	h.run(cmd)
+	h.fake.SetDelay(0)
+	h.run(h.tab.Activate())
+	if len(h.tab.namespaces) != 4 {
+		t.Fatalf("namespaces after resume: %v", h.tab.namespaces)
+	}
+}
+
+// A describe started before `r` cannot fill the cache after it.
+func TestRefreshDropsRunningDescribe(t *testing.T) {
+	h := newHarness(t, config.TypePostgres)
+	h.selectTable("orders")
+	k := h.tab.list.SelectedKey()
+	delete(h.tab.details, k)
+	h.fake.SetDelay(time.Hour)
+	describe := h.tab.Update(describeTick{seq: h.tab.descSeq})
+	refresh, _ := h.tab.Key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	h.run(describe) // cancelled by r, dropped
+	if d, ok := h.tab.details[k]; ok {
+		t.Fatalf("stale describe result cached: %+v", d)
+	}
+	h.tab.Cancel()
+	h.run(refresh)
+	h.fake.SetDelay(0)
+	h.keys("r")
+	if d, ok := h.tab.details[k]; !ok || d.err != nil {
+		t.Fatalf("details after refresh: %+v", d)
+	}
+}
+
+// ctrl+c during a first load leaves a clear state, and cancels side-panel
+// loads too.
+func TestCancelledStates(t *testing.T) {
+	h := newHarness(t, config.TypePostgres)
+	h.selectTable("orders")
+	h.fake.SetDelay(time.Hour)
+	cmd, _ := h.tab.Key(tea.KeyMsg{Type: tea.KeyEnter})
+	if !h.tab.Cancel() {
+		t.Fatal("nothing cancelled")
+	}
+	h.run(cmd)
+	h.keys("x") // clears the note
+	mustContain(t, h.view(), "cancelled — r retries")
+	h.keys("esc")
+	k := h.tab.list.SelectedKey()
+	delete(h.tab.details, k)
+	describe := h.tab.Update(describeTick{seq: h.tab.descSeq})
+	if !h.tab.Cancel() {
+		t.Fatal("ctrl+c should cancel the side panel's load")
+	}
+	h.run(describe)
+	if d := h.tab.details[k]; !errors.Is(d.err, errCancelled) {
+		t.Fatalf("details = %+v", d)
+	}
+	mustContain(t, h.view(), "cancelled — r retries")
 }

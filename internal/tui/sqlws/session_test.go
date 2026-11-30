@@ -20,7 +20,7 @@ func TestSessionOpensOnceAndShares(t *testing.T) {
 	var opens atomic.Int32
 	fake := sqldbtest.New(sqldb.Postgres)
 	release := make(chan struct{})
-	s := NewSession(testConn, func(ctx context.Context, c config.Connection) (sqldb.SQL, error) {
+	s := NewSession(testConn, func(ctx context.Context, c config.Connection, _ time.Duration) (sqldb.SQL, error) {
 		opens.Add(1)
 		<-release
 		return fake, nil
@@ -51,7 +51,7 @@ func TestSessionOpensOnceAndShares(t *testing.T) {
 
 func TestSessionRetriesFailedOpen(t *testing.T) {
 	var opens atomic.Int32
-	s := NewSession(testConn, func(ctx context.Context, c config.Connection) (sqldb.SQL, error) {
+	s := NewSession(testConn, func(ctx context.Context, c config.Connection, _ time.Duration) (sqldb.SQL, error) {
 		if opens.Add(1) == 1 {
 			return nil, errors.New("password: env:PW: environment variable PW is not set")
 		}
@@ -68,7 +68,7 @@ func TestSessionRetriesFailedOpen(t *testing.T) {
 func TestSessionCloseDuringOpen(t *testing.T) {
 	fake := sqldbtest.New(sqldb.Postgres)
 	started := make(chan struct{})
-	s := NewSession(testConn, func(ctx context.Context, c config.Connection) (sqldb.SQL, error) {
+	s := NewSession(testConn, func(ctx context.Context, c config.Connection, _ time.Duration) (sqldb.SQL, error) {
 		close(started)
 		<-ctx.Done() // Close cancels a pending open
 		return fake, nil
@@ -89,7 +89,7 @@ func TestSessionCloseDuringOpen(t *testing.T) {
 }
 
 func TestSessionWaitHonoursContext(t *testing.T) {
-	s := NewSession(testConn, func(ctx context.Context, c config.Connection) (sqldb.SQL, error) {
+	s := NewSession(testConn, func(ctx context.Context, c config.Connection, _ time.Duration) (sqldb.SQL, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}, time.Second)
@@ -104,7 +104,7 @@ func TestSessionWaitHonoursContext(t *testing.T) {
 func TestSessionDoTimeout(t *testing.T) {
 	fake := sqldbtest.New(sqldb.Postgres)
 	fake.SetDelay(time.Second)
-	s := NewSession(testConn, func(context.Context, config.Connection) (sqldb.SQL, error) { return fake, nil }, 30*time.Millisecond)
+	s := NewSession(testConn, func(context.Context, config.Connection, time.Duration) (sqldb.SQL, error) { return fake, nil }, 30*time.Millisecond)
 	defer s.Close()
 	err := s.Do(context.Background(), func(ctx context.Context, db sqldb.SQL) error {
 		_, err := db.Tables(ctx, "public")

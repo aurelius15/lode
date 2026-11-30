@@ -99,6 +99,8 @@ func (v *ddlView) view(w, h int) string {
 		for _, l := range components.Wrap(errText(v.err), cw) {
 			lines = append(lines, t.Error.Render(l))
 		}
+	case !v.req.busy && !v.req.interrupted:
+		lines = []string{t.Dim.Render("cancelled — r retries")}
 	default:
 		lines = []string{t.Dim.Render("loading…")}
 	}

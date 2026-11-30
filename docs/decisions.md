@@ -255,8 +255,10 @@ from it. Newest milestone last.
 - **Postgres DDL is reconstructed** from the catalog: columns (identity,
   generated and default expressions, NOT NULL), table constraints from
   `pg_get_constraintdef`, the indexes that do not back a constraint from
-  `pg_get_indexdef`, `PARTITION BY`, and `pg_get_viewdef` for (materialised)
-  views. It starts with a comment saying so and the title says
+  `pg_get_indexdef`, `PARTITION BY`, `SERVER … OPTIONS (…)` for foreign
+  tables, and `pg_get_viewdef` for (materialised) views. Primary keys with
+  `INCLUDE` columns page by their key columns only. It starts with a comment
+  saying so and the title says
   "(reconstructed)". Not included: comments, grants, owners, triggers,
   partition bounds, sequence ownership — use `pg_dump` for those.
 - **Paging.** With a primary key (composite too) pages are keyset-ordered by
@@ -282,7 +284,9 @@ from it. Newest milestone last.
   Rows are generated with `generate_series` / `WITH RECURSIVE`, which work on
   every supported version. Besides the required shapes the seed has a table
   whose identifiers need quoting (`Order Archive` with columns `Order ID` and
-  `select`) and log messages with newlines, tabs and ANSI escapes.
+  `select`), log messages with newlines, tabs and ANSI escapes, and on
+  Postgres a primary key with `INCLUDE` columns, a materialised view and a
+  `postgres_fdw` foreign table.
 
 ### TUI
 
@@ -296,15 +300,17 @@ from it. Newest milestone last.
   resolving the password through the same caching resolver as the home
   checks. Concurrent requests share one open; a failed open is retried by the
   next request. Waiting for the open (which may wait for a keychain prompt)
-  is not bounded by `defaults.timeout`; every query is ("timed out after 5s").
+  is not bounded by `defaults.timeout`; connecting and every query are
+  ("timed out after 5s").
 - **Cancellation.** Each view (list, side panel, Data view, DDL view) has one
   request slot: a new request cancels the previous one and stale results are
   dropped. Switching tabs or going home cancels in-flight requests and
   showing the view again resumes them; `esc` out of a view cancels its
-  request for good. `ctrl+c` cancels the visible view's running load and
-  quits only when nothing is running; side-panel loads are background work
-  and do not count. MySQL's driver cancels by closing the connection; a
-  server-side `KILL QUERY` arrives with M3's cancel.
+  request for good. `ctrl+c` cancels the visible view's running loads (the
+  list and its side panel, or the Data / DDL view) and quits only when
+  nothing is running; a cancelled view says "cancelled — r retries". MySQL's
+  driver cancels by closing the connection; a server-side `KILL QUERY`
+  arrives with M3's cancel.
 - **Closing backends:** on quit (in parallel, waiting at most 2 s), and on a
   config reload: a removed, invalid or re-typed connection closes its
   workspace; any other change (URL, password source, env, read-only, …)
@@ -342,7 +348,8 @@ from it. Newest milestone last.
 - **Values:** NULL is a dim `NULL`; `timestamptz` shows its offset,
   `timestamp` / `DATETIME` none, `date` only the date, all in the zone the
   driver returns (pgx: the local zone); floats avoid exponents between 1e-4
-  and 1e15.
+  and 1e15, and single-precision columns (`real`, `FLOAT`) print at their
+  own precision (1.1, not 1.100000023841858).
 - **Terminal safety:** every server-provided string (names, values, errors)
   passes through `decode.SingleLine` / `decode.Lines` before rendering:
   control characters become `�`, newlines `↵` in single-line cells, invalid

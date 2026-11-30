@@ -6,13 +6,15 @@
 --            primary key, control characters), wide_table (50 columns),
 --            "Order Archive" (identifiers that need quoting), v_order_totals
 --            (view)
--- analytics  daily_stats, sessions (uuid key, foreign key into public),
---            mv_status_counts (materialised view)
+-- analytics  daily_stats (key with INCLUDE columns), sessions (uuid key,
+--            foreign key into public), mv_status_counts (materialised
+--            view), remote_orders (foreign table via postgres_fdw)
 
 \set ON_ERROR_STOP on
 SET client_min_messages = warning;
 
 DROP SCHEMA IF EXISTS analytics CASCADE;
+DROP SERVER IF EXISTS lode_loopback CASCADE;
 DROP VIEW IF EXISTS public.v_order_totals;
 DROP TABLE IF EXISTS public.order_items, public.orders, public.users, public.events_log,
     public.wide_table, public."Order Archive" CASCADE;
@@ -180,5 +182,11 @@ FROM generate_series(1, 150) AS g;
 
 CREATE MATERIALIZED VIEW analytics.mv_status_counts AS
 SELECT status, count(*) AS orders FROM public.orders GROUP BY status;
+
+-- A foreign table, for the DDL view (no user mapping: it is not readable).
+CREATE EXTENSION IF NOT EXISTS postgres_fdw;
+CREATE SERVER lode_loopback FOREIGN DATA WRAPPER postgres_fdw OPTIONS (dbname 'lode');
+CREATE FOREIGN TABLE analytics.remote_orders (id bigint NOT NULL, status text)
+    SERVER lode_loopback OPTIONS (schema_name 'public', table_name 'orders');
 
 ANALYZE;

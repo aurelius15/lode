@@ -294,6 +294,17 @@ func TestIntegrationDDL(t *testing.T) {
 		if _, err := db.DDL(ctx, e.ns, "no_such_table"); !errors.Is(err, ErrNotFound) {
 			t.Errorf("missing table: %v", err)
 		}
+		if pg {
+			ft, err := db.DDL(ctx, e.ns2, "remote_orders")
+			want := "CREATE FOREIGN TABLE analytics.remote_orders (\n    id bigint NOT NULL,\n    status text\n) SERVER lode_loopback OPTIONS (schema_name 'public', table_name 'orders');"
+			if err != nil || !strings.Contains(ft.SQL, want) {
+				t.Errorf("foreign table DDL: %v\n%s", err, ft.SQL)
+			}
+			mv, err := db.DDL(ctx, e.ns2, "mv_status_counts")
+			if err != nil || !strings.Contains(mv.SQL, "CREATE MATERIALIZED VIEW analytics.mv_status_counts AS") {
+				t.Errorf("matview DDL: %v\n%s", err, mv.SQL)
+			}
+		}
 	})
 }
 

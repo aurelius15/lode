@@ -46,7 +46,7 @@ func newHarness(t *testing.T, typ config.Type) *harness {
 	}
 	fake := sqldbtest.New(flavor)
 	c := config.Connection{Name: "c", Type: typ, Valid: true}
-	sess := NewSession(c, func(context.Context, config.Connection) (sqldb.SQL, error) { return fake, nil }, time.Second)
+	sess := NewSession(c, func(context.Context, config.Connection, time.Duration) (sqldb.SQL, error) { return fake, nil }, time.Second)
 	t.Cleanup(func() { _ = sess.Close() })
 	h := &harness{t: t, tab: NewTables(theme.New(), c, sess), fake: fake, sess: sess}
 	h.run(h.tab.Activate())
@@ -373,7 +373,7 @@ func TestCtrlCCancels(t *testing.T) {
 
 func TestOpenFailure(t *testing.T) {
 	c := config.Connection{Name: "c", Type: config.TypePostgres, Valid: true}
-	sess := NewSession(c, func(context.Context, config.Connection) (sqldb.SQL, error) {
+	sess := NewSession(c, func(context.Context, config.Connection, time.Duration) (sqldb.SQL, error) {
 		return nil, errors.New("password: keychain:lode/c: keychain item not found")
 	}, time.Second)
 	h := &harness{t: t, tab: NewTables(theme.New(), c, sess), sess: sess}

@@ -29,8 +29,8 @@ func TestIntegrationSQLWorkspaces(t *testing.T) {
 	cfg := config.Load("../../example.config.yaml")
 	secrets := secret.NewResolver(true)
 	checker := backend.NewChecker(secrets, 5*time.Second)
-	open := func(ctx context.Context, c config.Connection) (sqldb.SQL, error) {
-		return backend.OpenSQL(ctx, secrets, &c, 5*time.Second)
+	open := func(ctx context.Context, c config.Connection, timeout time.Duration) (sqldb.SQL, error) {
+		return backend.OpenSQL(ctx, secrets, &c, timeout)
 	}
 	cases := map[string]struct{ ns, ddl string }{
 		"pg-local":      {"public", "-- Reconstructed by lode"},

@@ -200,6 +200,8 @@ func (v *dataView) view(w, h int) string {
 		for i, l := range lines {
 			lines[i] = t.Error.Render(l)
 		}
+	case !v.req.busy && !v.req.interrupted:
+		lines = []string{t.Dim.Render("cancelled — r retries")}
 	default:
 		lines = []string{t.Dim.Render("loading…")}
 	}

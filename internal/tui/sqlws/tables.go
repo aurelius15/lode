@@ -112,6 +112,7 @@ type Tables struct {
 	list       splitlist.Model
 	listSlot   slot
 	listErr    error
+	listWithNS bool // the running list load also reloads namespaces
 
 	details  map[string]detail
 	descSlot slot
@@ -190,7 +191,7 @@ func (t *Tables) Activate() tea.Cmd {
 	t.active = true
 	var cmds []tea.Cmd
 	if !t.loaded && !t.listSlot.busy || t.listSlot.interrupted {
-		cmds = append(cmds, t.loadList(t.namespaces == nil))
+		cmds = append(cmds, t.loadList(t.listWithNS || t.namespaces == nil))
 	}
 	for _, v := range t.stack {
 		if v.slot().interrupted {
@@ -228,15 +229,26 @@ func (t *Tables) Cancel() bool {
 		}
 		return false
 	}
+	cancelled := false
 	if t.listSlot.stop() {
-		t.setNote("cancelled — r retries", false)
+		cancelled = true
 		if !t.loaded {
 			t.list.SetEmpty("cancelled")
 		}
-		return true
 	}
-	return false
+	if k := t.list.SelectedKey(); t.descSlot.stop() && k != "" {
+		// Shown in the side panel; selecting the row again retries.
+		cancelled = true
+		t.details[k] = detail{err: errCancelled}
+	}
+	if cancelled {
+		t.setNote("cancelled — r retries", false)
+	}
+	return cancelled
 }
+
+// errCancelled marks details whose loading the user cancelled.
+var errCancelled = errors.New("cancelled — r retries")
 
 // Capturing implements workspace.Tab.
 func (t *Tables) Capturing() bool { return len(t.stack) == 0 && t.list.Filtering() }
@@ -264,6 +276,7 @@ func (t *Tables) Key(msg tea.KeyMsg) (tea.Cmd, bool) {
 			t.showSystem = !t.showSystem
 			return t.withSpinner(t.loadList(true)), true
 		case key.Matches(msg, keys.Refresh):
+			t.descSlot.stop() // its result would predate the refresh
 			t.details = map[string]detail{}
 			return t.withSpinner(t.loadList(true)), true
 		case key.Matches(msg, keys.Copy):
@@ -424,6 +437,7 @@ func (t *Tables) loadList(withNamespaces bool) tea.Cmd {
 	if t.ns == "" {
 		withNamespaces = true
 	}
+	t.listWithNS = withNamespaces
 	sess, cur, sys := t.sess, t.ns, t.showSystem
 	return t.withSpinner(func() tea.Msg {
 		msg := listMsg{gen: gen, ns: cur}

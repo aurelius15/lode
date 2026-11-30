@@ -11,9 +11,10 @@ import (
 	"github.com/aurelius15/lode/internal/config"
 )
 
-// OpenFunc opens a SQL backend for a connection, resolving its password.
-// It runs inside a tea.Cmd and may wait for a keychain prompt.
-type OpenFunc func(ctx context.Context, c config.Connection) (sqldb.SQL, error)
+// OpenFunc opens a SQL backend for a connection, resolving its password;
+// timeout bounds connecting. It runs inside a tea.Cmd and may wait for a
+// keychain prompt.
+type OpenFunc func(ctx context.Context, c config.Connection, timeout time.Duration) (sqldb.SQL, error)
 
 // ErrClosed is returned by requests on a closed session.
 var ErrClosed = errors.New("connection closed")
@@ -88,7 +89,7 @@ func (s *Session) DB(ctx context.Context) (sqldb.SQL, error) {
 }
 
 func (s *Session) run(a *attempt) {
-	db, err := s.open(s.ctx, s.conn)
+	db, err := s.open(s.ctx, s.conn, s.timeout)
 	var stale sqldb.SQL
 	s.mu.Lock()
 	switch {
