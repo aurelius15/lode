@@ -42,7 +42,8 @@ command.
 | Job | Runs on | Steps |
 |---|---|---|
 | `lint` | every PR and `main` | `make tidy`, golangci-lint, `make vuln` |
-| `test` | every PR and `main` | `make vet test race build cross` |
+| `test` | every PR and `main` | `make vet test build cross` |
+| `race` | every PR and `main` | `make race` (own job so it runs in parallel) |
 | `integration` | every PR and `main` | `make it` against the compose stack (Postgres 17, MySQL 8.4, MariaDB 11.4, Redis 7.4, Valkey 8, Redis cluster, Kafka 3.9) |
 | `macos` | `main` and manual runs | `make vet test build` on macOS (10× runner cost, so not per PR) |
 | `ci-ok` | always | Gate: fails unless every job above passed or was skipped |
