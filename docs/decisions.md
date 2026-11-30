@@ -178,6 +178,10 @@ from it. Newest milestone last.
   masters in one container announcing `127.0.0.1` so cluster redirects work
   from the host. Kafka listens on 19092 inside and outside the container so
   the advertised address works in both places.
+- Kafka's heap is capped at 512 MiB in compose (the image defaults to 1 GiB)
+  so the whole stack fits a 2 GiB Colima VM. The Makefile uses the
+  `docker compose` plugin when present and falls back to the standalone
+  `docker-compose` binary.
 - `make seed` (SPEC §9) is not part of M1; it arrives with the milestones
   that need sample data (M2 SQL, M4 Kafka, M6 Redis).
 - SQL integration tests also verify that `env: prod` connections cannot write

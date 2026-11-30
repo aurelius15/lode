@@ -4,7 +4,8 @@ VERSION  ?= $(shell git describe --tags --dirty 2>/dev/null || echo dev)
 COMMIT   ?= $(shell git rev-parse --short HEAD 2>/dev/null)
 DATE     ?= $(shell date -u +%Y-%m-%d)
 LDFLAGS  := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
-COMPOSE  := docker compose -f testdata/docker-compose.yml
+# `docker compose` plugin if available, else the standalone docker-compose.
+COMPOSE  := $(shell docker compose version >/dev/null 2>&1 && echo "docker compose" || echo docker-compose) -f testdata/docker-compose.yml
 
 export CGO_ENABLED := 0
 export LODE_TEST_PASSWORD ?= lode-test
