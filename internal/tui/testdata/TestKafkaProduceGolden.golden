@@ -1,0 +1,30 @@
+ ● events-stage  kafka 3.9  STAGE                                             1 Topics  2 Messages  3 Groups  4 Brokers 
+┌ topics · 4 ─────────────────────────────────────────────────────────┬ orders.events ─────────────────────────────────┐
+│ / filter                                                            │ partitions 3 · RF 3 · cleanup delete           │
+│   name ▲             parts    RF    messages≈  retention            │ retention.ms 604800000 (7d)                    │
+│ ▸ orders.events          3     3           12  7d                   │ ≈ 12 messages                                  │
+│   payments.events╭────────────────────────────────────────────────────────────────────────────────╮s)                │
+│   users.audit    │  Produce to orders.events                                                      │ow  high          │
+│   users.cdc      │  headers: one key=value per line                                               │ 0     4          │
+│                  │                                                                                │ 0     4  !       │
+│                  │  key        order-88213                                                        │ 0     4          │
+│                  │  value      {"type":"paid",                                                    │                  │
+│                  │              "amount": 129.90}                                                 │                  │
+│                  │                                                                                │                  │
+│                  │                                                                                │                  │
+│                  │                                                                                │                  │
+│                  │                                                                                │                  │
+│                  │  headers    trace-id=9f2c                                                      │                  │
+│                  │                                                                                │                  │
+│                  │                                                                                │                  │
+│                  │  partition  0–2, empty = by key                                                │                  │
+│                  │                                                                                │                  │
+│                  │                                                                                │                  │
+│                  │  ctrl+s send · tab next field · esc close                                      │                  │
+│                  ╰────────────────────────────────────────────────────────────────────────────────╯                  │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+└─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────┘
+                                                                               ctrl+s send · tab next field · esc close 

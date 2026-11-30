@@ -1,0 +1,30 @@
+ ● events-prod  kafka 3.9  PROD   READ-ONLY                                   1 Topics  2 Messages  3 Groups  4 Brokers 
+┌ topics · 4 ─────────────────────────────────────────────────────────┬ orders.events ─────────────────────────────────┐
+│ / filter                                                            │ partitions 3 · RF 3 · cleanup delete           │
+│   name ▲             parts    RF    messages≈  retention            │ retention.ms 604800000 (7d)                    │
+│ ▸ orders.events          3     3           12  7d                   │ ≈ 12 messages                                  │
+│   payments.events        6     3            4  7d                   │ 1 under-replicated partition(s)                │
+│   users.audit            1     1            1  ∞                    │ p  leader  replicas  isr    low  high          │
+│   users.cdc              3     3            1  compact              │ 0  1       1,2,3     1,2,3    0     4          │
+│                                                                     │ 1  2       2,3,1     2        0     4  !       │
+│                                                                     │ 2  3       3,1,2     3,1,2    0     4          │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+└─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────┘
+ read-only connection: producing is disabled (set readonly: false to allow it)                  enter messages · ? help 

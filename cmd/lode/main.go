@@ -18,12 +18,14 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/aurelius15/lode/internal/backend"
+	"github.com/aurelius15/lode/internal/backend/kafka"
 	"github.com/aurelius15/lode/internal/backend/sqldb"
 	"github.com/aurelius15/lode/internal/cli"
 	"github.com/aurelius15/lode/internal/clipboard"
 	"github.com/aurelius15/lode/internal/config"
 	"github.com/aurelius15/lode/internal/secret"
 	"github.com/aurelius15/lode/internal/tui"
+	"github.com/aurelius15/lode/internal/tui/kafkaws"
 	"github.com/aurelius15/lode/internal/tui/sqlws"
 	"github.com/aurelius15/lode/internal/tui/workspace"
 )
@@ -126,16 +128,17 @@ func runTUI(inv cli.Invocation, cfg *config.Config, log *slog.Logger, stderr io.
 		stateDir = filepath.Join(home, ".local", "state", "lode")
 	}
 	model := tui.New(tui.Options{
-		HomeDir:  home,
-		StateDir: stateDir,
-		Config:   cfg,
-		Checker:  loggedCheck(log, checker),
-		OpenSQL:  loggedOpenSQL(log, secrets),
-		Editor:   cli.EditorCommand,
-		Copy:     clipboard.Copy,
-		Open:     inv.Open,
-		Tab:      tab,
-		Log:      log,
+		HomeDir:   home,
+		StateDir:  stateDir,
+		Config:    cfg,
+		Checker:   loggedCheck(log, checker),
+		OpenSQL:   loggedOpenSQL(log, secrets),
+		OpenKafka: loggedOpenKafka(log, secrets),
+		Editor:    cli.EditorCommand,
+		Copy:      clipboard.Copy,
+		Open:      inv.Open,
+		Tab:       tab,
+		Log:       log,
 	})
 	p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	if _, err := p.Run(); err != nil && !errors.Is(err, tea.ErrProgramKilled) {
@@ -168,6 +171,20 @@ func loggedOpenSQL(log *slog.Logger, secrets *secret.Resolver) sqlws.OpenFunc {
 			log.Debug("open sql backend", "conn", c.Name)
 		}
 		return db, err
+	}
+}
+
+// loggedOpenKafka opens Kafka workspace backends, logging like
+// loggedOpenSQL.
+func loggedOpenKafka(log *slog.Logger, secrets *secret.Resolver) kafkaws.OpenFunc {
+	return func(ctx context.Context, c config.Connection, timeout time.Duration) (kafka.Kafka, error) {
+		cl, err := backend.OpenKafka(ctx, secrets, &c, timeout)
+		if err != nil {
+			log.Debug("open kafka backend failed", "conn", c.Name, "err", err)
+		} else {
+			log.Debug("open kafka backend", "conn", c.Name)
+		}
+		return cl, err
 	}
 }
 

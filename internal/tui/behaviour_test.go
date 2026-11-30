@@ -109,6 +109,9 @@ func newModel(t *testing.T, opts Options, w, h int) Model {
 	if opts.OpenSQL == nil {
 		opts.OpenSQL = newFakes(nil).open
 	}
+	if opts.OpenKafka == nil {
+		opts.OpenKafka = newKafkaFakes().open
+	}
 	m := New(opts)
 	// Run the initial checks.
 	for _, msg := range runCmd(m.Init()) {
@@ -136,7 +139,7 @@ func TestOpenWorkspaceTabsPerKind(t *testing.T) {
 		"local-mysql":  {[]string{"Tables", "Query", "Activity", "Info"}, "app · 5 tables"},
 		"billing-dev":  {[]string{"Tables", "Query", "Activity", "Info"}, "app · 5 tables"},
 		"redis-local":  {[]string{"Keys", "Console", "Activity", "Info"}, "coming in M6"},
-		"events-stage": {[]string{"Topics", "Messages", "Groups", "Brokers"}, "coming in M4"},
+		"events-stage": {[]string{"Topics", "Messages", "Groups", "Brokers"}, "topics · 4"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

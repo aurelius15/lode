@@ -34,6 +34,7 @@ var fakeResults = map[string]backend.Result{
 	"events-stage": {OK: true, Version: "3.9", Latency: 12 * time.Millisecond},
 	"kafka-local":  {Err: errors.New("unable to dial: dial tcp 127.0.0.1:9092: connect: connection refused")},
 	"legacy-db":    {OK: true, Version: "13.16", Latency: 7 * time.Millisecond},
+	"events-prod":  {OK: true, Version: "3.9", Latency: 9 * time.Millisecond},
 }
 
 func fakeCheck(_ context.Context, c *config.Connection) backend.Result {

@@ -26,6 +26,10 @@ type GoHomeMsg struct{}
 // CopyMsg asks the app to copy text to the clipboard.
 type CopyMsg struct{ Text string }
 
+// SwitchTabMsg, returned by a tab's command, shows another tab of the same
+// workspace (Topics → Messages).
+type SwitchTabMsg struct{ Tab int }
+
 // Tab is the content of one workspace tab.
 //
 // Commands returned by a tab run like any Bubble Tea command, and their
@@ -260,6 +264,12 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 		if msg.ws != m || msg.tab < 0 || msg.tab >= len(m.tabs) || m.tabs[msg.tab] != msg.t {
 			return nil
 		}
+		if sw, ok := msg.msg.(SwitchTabMsg); ok {
+			if sw.Tab < 0 || sw.Tab >= len(m.tabs) || !m.visible {
+				return nil
+			}
+			return m.switchTo(sw.Tab)
+		}
 		return m.wrap(msg.tab, m.tabs[msg.tab].Update(msg.msg))
 	}
 	return nil
@@ -369,11 +379,21 @@ func (m *Model) statusBar() string {
 		}
 	}
 	hints := tab.Hints()
-	if !tab.Capturing() {
-		// While a text input has focus, ? is text.
-		hints = append(hints, components.Hint{Key: "?", Desc: "help"})
+	help := !tab.Capturing() // while a text input has focus, ? is text
+	render := func() string {
+		hs := hints
+		if help {
+			hs = append(hs[:len(hs):len(hs)], components.Hint{Key: "?", Desc: "help"})
+		}
+		return components.Hints(t, hs) + " "
 	}
-	return components.Bar(t.StatusBar, m.width, left, components.Hints(t, hints)+" ")
+	right := render()
+	// A status message wins over the last hints (they are in the help).
+	for len(hints) > 0 && left != "" && lipgloss.Width(left)+lipgloss.Width(right)+1 > m.width {
+		hints = hints[:len(hints)-1]
+		right = render()
+	}
+	return components.Bar(t.StatusBar, m.width, left, right)
 }
 
 // HelpSections returns the help overlay content for a workspace.

@@ -1,0 +1,30 @@
+ ● events-stage  kafka 3.9  STAGE                                             1 Topics  2 Messages  3 Groups  4 Brokers 
+┌ orders.events · from: newest · following ● · 0 buffered ────────────┬ message ───────────────────────────────────────┐
+│ / filter                                                            │                                                │
+│     p    offset  time ▼  key    value                               │                                                │
+│ waiting for new messages · o changes the start position             │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                  ╭────────────────────────────────────────────────────────────────────────────────╮                  │
+│                  │  Start position · orders.events                                                │                  │
+│                  │  reads without a consumer group: nothing is committed                          │                  │
+│                  │                                                                                │                  │
+│                  │  from       ◂ timestamp ▸                                                      │                  │
+│                  │  time       -15m                                                               │                  │
+│                  │  partition  all                                                                │                  │
+│                  │                                                                                │                  │
+│                  │                                                                                │                  │
+│                  │  enter start · tab next field · esc close                                      │                  │
+│                  ╰────────────────────────────────────────────────────────────────────────────────╯                  │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+└─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────┘
+                                                                    ←→ kind · tab next field · enter start · esc cancel 

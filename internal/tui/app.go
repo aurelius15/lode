@@ -18,6 +18,7 @@ import (
 	"github.com/aurelius15/lode/internal/config"
 	"github.com/aurelius15/lode/internal/tui/components"
 	"github.com/aurelius15/lode/internal/tui/home"
+	"github.com/aurelius15/lode/internal/tui/kafkaws"
 	"github.com/aurelius15/lode/internal/tui/keys"
 	"github.com/aurelius15/lode/internal/tui/sqlws"
 	"github.com/aurelius15/lode/internal/tui/theme"
@@ -42,6 +43,9 @@ type Options struct {
 	// through the same caching resolver as Checker. Nil: SQL workspaces
 	// report that no backend is available.
 	OpenSQL sqlws.OpenFunc
+	// OpenKafka opens the backend of a Kafka workspace, like OpenSQL.
+	// Nil: Kafka workspaces report that no backend is available.
+	OpenKafka kafkaws.OpenFunc
 	// Reload re-reads the config file. Defaults to config.Load.
 	Reload func(path string) *config.Config
 	// Editor returns the command that edits the config file. Nil disables
@@ -374,6 +378,22 @@ func (m *Model) newWorkspace(c config.Connection, tab int) *workspace.Model {
 // milestone built them, placeholders elsewhere.
 func (m *Model) content(c config.Connection) ([]workspace.Tab, workspace.Closer) {
 	k := backend.KindOf(c.Type)
+	if k == backend.KindKafka {
+		var exportDir string
+		if m.opts.HomeDir != "" {
+			exportDir = filepath.Join(m.opts.HomeDir, "Downloads")
+		}
+		return kafkaws.New(kafkaws.Options{
+			Theme:      m.theme,
+			Conn:       c,
+			Open:       m.opts.OpenKafka,
+			Timeout:    m.home.Config().Defaults.Timeout,
+			BufferSize: m.home.Config().Defaults.KafkaBuffer,
+			ExportDir:  exportDir,
+			Home:       m.opts.HomeDir,
+			Now:        m.opts.Now,
+		})
+	}
 	if k == backend.KindSQL {
 		q := sqlws.QueryOptions{
 			RowLimit: m.home.Config().Defaults.QueryRowLimit,
@@ -420,7 +440,8 @@ func (m *Model) reload(cfg *config.Config, msg string) tea.Cmd {
 			if m.active == name {
 				m.active = ""
 			}
-		case !sameConn(ws.Conn(), *c) || cfg.Defaults.Timeout != old.Timeout || cfg.Defaults.QueryRowLimit != old.QueryRowLimit:
+		case !sameConn(ws.Conn(), *c) || cfg.Defaults.Timeout != old.Timeout || cfg.Defaults.QueryRowLimit != old.QueryRowLimit ||
+			cfg.Defaults.KafkaBuffer != old.KafkaBuffer:
 			// Changed (URL, password source, env, request timeout, row
 			// limit, …): fresh tabs that reconnect lazily; the old backend
 			// is closed.

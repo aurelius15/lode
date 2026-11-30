@@ -50,9 +50,11 @@ type Column struct {
 	Title string
 	// Right aligns the column to the right (numbers).
 	Right bool
-	// Max caps the width; 0 means no cap. The first column is flexible:
-	// it shrinks when the columns do not fit.
+	// Max caps the width; 0 means no cap.
 	Max int
+	// Flex marks the column that shrinks when the columns do not fit
+	// (the first one when none is marked).
+	Flex bool
 }
 
 // Cell is one list cell.
@@ -83,9 +85,13 @@ type Model struct {
 	theme *theme.Theme
 	cols  []Column
 
-	rows []Row
-	hay  []string // lower-cased filter text per row
-	view []int    // filtered and sorted indices into rows
+	rows  []Row
+	hay   []string // lower-cased filter text per row
+	view  []int    // filtered and sorted indices into rows
+	cellW []int    // widest cell text per column
+
+	// external: the owner filters the rows itself (see SetExternalFilter).
+	external bool
 
 	sel    string
 	offset int
@@ -109,19 +115,34 @@ func New(t *theme.Theme, cols []Column) Model {
 // present. Cell text is made safe for the terminal here.
 func (m *Model) SetRows(rows []Row) {
 	m.rows = make([]Row, len(rows))
-	m.hay = make([]string, len(rows))
+	m.hay = m.hay[:0]
+	m.cellW = make([]int, len(m.cols))
+	texts := make([]string, len(m.cols))
 	for i, r := range rows {
 		cells := make([]Cell, len(r.Cells))
-		texts := make([]string, len(r.Cells))
 		for j, c := range r.Cells {
 			c.Text = decode.SingleLine(c.Text)
 			cells[j] = c
-			texts[j] = c.Text
+			if j < len(m.cols) {
+				texts[j] = c.Text
+				m.cellW[j] = max(m.cellW[j], lipgloss.Width(c.Text))
+			}
 		}
 		m.rows[i] = Row{Key: r.Key, Cells: cells}
-		m.hay[i] = strings.ToLower(strings.Join(texts, "\x00"))
+		if !m.external {
+			m.hay = append(m.hay, strings.ToLower(strings.Join(texts[:min(len(cells), len(texts))], "\x00")))
+		}
 	}
 	m.apply()
+}
+
+// SetExternalFilter hands filtering to the owner: the filter bar still
+// edits the text (FilterValue), but every row given to SetRows is shown.
+// The owner re-filters when FilterValue changes (for example to support
+// regular expressions or to filter on text that is not in the cells).
+func (m *Model) SetExternalFilter(on bool) {
+	m.external = on
+	m.SetRows(m.rows)
 }
 
 // SetEmpty sets the text shown when there are no rows at all.
@@ -170,6 +191,15 @@ func (m *Model) Select(k string) {
 			return
 		}
 	}
+}
+
+// FirstKey returns the key of the first row in display order ("" when
+// the list is empty).
+func (m *Model) FirstKey() string {
+	if len(m.view) == 0 {
+		return ""
+	}
+	return m.rows[m.view[0]].Key
 }
 
 // Len returns the number of rows passing the filter; Total all rows.
@@ -322,7 +352,7 @@ func (m *Model) apply() {
 	q := m.filter.Query()
 	m.view = m.view[:0]
 	for i := range m.rows {
-		if q == "" || strings.Contains(m.hay[i], q) {
+		if q == "" || m.external || strings.Contains(m.hay[i], q) {
 			m.view = append(m.view, i)
 		}
 	}
@@ -452,8 +482,8 @@ func (m *Model) widths(cw int) []int {
 	ws := make([]int, len(m.cols))
 	for i, c := range m.cols {
 		w := lipgloss.Width(c.Title) + 2 // room for the sort arrow
-		for _, r := range m.rows {
-			w = max(w, lipgloss.Width(cellAt(r, i).Text))
+		if i < len(m.cellW) {
+			w = max(w, m.cellW[i])
 		}
 		if c.Max > 0 {
 			w = min(w, max(c.Max, lipgloss.Width(c.Title)+2))
@@ -465,7 +495,14 @@ func (m *Model) widths(cw int) []int {
 		total += w
 	}
 	if total > cw && len(ws) > 0 {
-		ws[0] = max(ws[0]-(total-cw), 4)
+		flex := 0
+		for i, c := range m.cols {
+			if c.Flex {
+				flex = i
+				break
+			}
+		}
+		ws[flex] = max(ws[flex]-(total-cw), 4)
 	}
 	return ws
 }
@@ -503,7 +540,7 @@ func (m *Model) lines(cw int) []string {
 
 	if len(m.view) == 0 {
 		msg := m.empty
-		if len(m.rows) > 0 {
+		if len(m.rows) > 0 && !m.external {
 			msg = fmt.Sprintf("no rows match %q", m.filter.Value())
 		}
 		return append(lines, t.Dim.Render(msg))
