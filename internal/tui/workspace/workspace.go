@@ -378,11 +378,10 @@ func (m *Model) statusBar() string {
 
 // HelpSections returns the help overlay content for a workspace.
 func (m *Model) HelpSections() []components.HelpSection {
-	tabKeys := make([]components.Hint, 0, len(m.names)+1)
-	for i, n := range m.names {
-		tabKeys = append(tabKeys, components.Hint{Key: fmt.Sprint(i + 1), Desc: n})
+	tabKeys := []components.Hint{
+		{Key: fmt.Sprintf("1–%d", len(m.names)), Desc: strings.Join(m.names, " · ")},
+		{Key: "tab / shift+tab", Desc: "next / previous tab"},
 	}
-	tabKeys = append(tabKeys, components.Hint{Key: "tab / shift+tab", Desc: "next / previous tab"})
 	sections := []components.HelpSection{{Title: "Tabs", Keys: tabKeys}}
 	sections = append(sections, m.tabs[m.active].Help()...)
 	return append(sections, components.HelpSection{Title: "General", Keys: []components.Hint{

@@ -449,17 +449,34 @@ func TestViewFitsTerminal(t *testing.T) {
 			"mysql tables":   openByFilter(t, m, "billing-dev"),
 			"placeholder":    drive(t, tables, keyMsg("4")),
 			"workspace+help": drive(t, openByFilter(t, m, "cache-prod"), keyMsg("?")),
+			"record+help":    drive(t, data, keyMsg("enter"), keyMsg("?")),
+			"ddl+help":       drive(t, tables, keyMsg("d"), keyMsg("?")),
+			"query+help":     drive(t, tables, keyMsg("2"), keyMsg("esc"), keyMsg("?")),
+			"kafka+help":     drive(t, openByFilter(t, m, "kafka-local"), keyMsg("?")),
 		}
 		for name, s := range screens {
-			lines := strings.Split(s.View(), "\n")
-			if len(lines) != h {
-				t.Errorf("%dx%d %s: %d lines, want %d", w, h, name, len(lines), h)
-			}
-			for i, l := range lines {
-				if got := ansi.StringWidth(l); got != w {
-					t.Errorf("%dx%d %s: line %d is %d wide: %q", w, h, name, i, got, ansi.Strip(l))
-				}
-			}
+			checkFits(t, fmt.Sprintf("%dx%d %s", w, h, name), s, w, h)
+		}
+	}
+}
+
+// checkFits asserts that m renders exactly w × h cells and, when the help
+// overlay is open, that the whole box is visible (M4 Part A).
+func checkFits(t *testing.T, name string, m Model, w, h int) {
+	t.Helper()
+	lines := strings.Split(m.View(), "\n")
+	if len(lines) != h {
+		t.Errorf("%s: %d lines, want %d", name, len(lines), h)
+	}
+	for i, l := range lines {
+		if got := ansi.StringWidth(l); got != w {
+			t.Errorf("%s: line %d is %d wide: %q", name, i, got, ansi.Strip(l))
+		}
+	}
+	if m.HelpOpen() {
+		v := view(m)
+		if strings.Count(v, "╭") != 1 || strings.Count(v, "╰") != 1 || !strings.Contains(v, "esc or ? to close") {
+			t.Errorf("%s: help box is cut off:\n%s", name, v)
 		}
 	}
 }
@@ -468,5 +485,27 @@ func TestTooSmall(t *testing.T) {
 	m := newModel(t, Options{}, 40, 8)
 	if !strings.Contains(m.View(), "terminal too small") {
 		t.Fatal("expected a too-small message")
+	}
+}
+
+// M4 Part A: a help overlay taller than the terminal scrolls with the
+// movement keys; ? reopens it at the top.
+func TestHelpScrolls(t *testing.T) {
+	m := openByFilter(t, newModel(t, Options{}, 80, 24), "orders-prod")
+	m = drive(t, m, keyMsg("?"))
+	if v := view(m); !strings.Contains(v, "↑↓ scroll (1–") || strings.Contains(v, "cancel loading") {
+		t.Fatalf("expected a scrolling help box at its top:\n%s", v)
+	}
+	m = drive(t, m, keyMsg("G"))
+	if v := view(m); !strings.Contains(v, "GENERAL") || !strings.Contains(v, "cancel loading; quit when idle") {
+		t.Fatalf("G did not scroll to the end:\n%s", v)
+	}
+	m = drive(t, m, keyMsg("g"), keyMsg("j"))
+	if v := view(m); !strings.Contains(v, "↑↓ scroll (2–") {
+		t.Fatalf("j did not scroll one row:\n%s", v)
+	}
+	m = drive(t, m, keyMsg("esc"), keyMsg("?"))
+	if v := view(m); !strings.Contains(v, "↑↓ scroll (1–") {
+		t.Fatalf("reopened help is not at the top:\n%s", v)
 	}
 }

@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +12,6 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/exp/golden"
 	"github.com/charmbracelet/x/exp/teatest"
 	"github.com/muesli/termenv"
@@ -350,15 +350,7 @@ func TestQueryViewFitsTerminal(t *testing.T) {
 		w, h := sz[0], sz[1]
 		check := func(name string, m Model) Model {
 			t.Helper()
-			lines := strings.Split(m.View(), "\n")
-			if len(lines) != h {
-				t.Errorf("%dx%d %s: %d lines, want %d", w, h, name, len(lines), h)
-			}
-			for i, l := range lines {
-				if got := ansi.StringWidth(l); got != w {
-					t.Errorf("%dx%d %s: line %d is %d wide: %q", w, h, name, i, got, ansi.Strip(l))
-				}
-			}
+			checkFits(t, fmt.Sprintf("%dx%d %s", w, h, name), m, w, h)
 			return m
 		}
 		opts := Options{HomeDir: t.TempDir(), Now: fixedNow}

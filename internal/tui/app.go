@@ -78,6 +78,7 @@ type Model struct {
 	active     string // open workspace name; "" = home
 
 	help          bool
+	helpScroll    int
 	width, height int
 
 	// initCmd starts the first checks. It is built in New because Init has a
@@ -254,8 +255,21 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.quit()
 	}
 	if m.help {
-		if key.Matches(msg, keys.Help, keys.Esc, keys.Quit) {
+		switch {
+		case key.Matches(msg, keys.Help, keys.Esc, keys.Quit):
 			m.help = false
+		case key.Matches(msg, keys.Down):
+			m.scrollHelp(1)
+		case key.Matches(msg, keys.Up):
+			m.scrollHelp(-1)
+		case key.Matches(msg, keys.PageDown):
+			m.scrollHelp(max(m.height/2, 1))
+		case key.Matches(msg, keys.PageUp):
+			m.scrollHelp(-max(m.height/2, 1))
+		case key.Matches(msg, keys.Top):
+			m.helpScroll = 0
+		case key.Matches(msg, keys.Bottom):
+			m.scrollHelp(1 << 20)
 		}
 		return m, nil
 	}
@@ -271,7 +285,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, keys.Quit):
 		return m.quit()
 	case key.Matches(msg, keys.Help):
-		m.help = true
+		m.help, m.helpScroll = true, 0
 		return m, nil
 	case key.Matches(msg, keys.Home):
 		m.goHome()
@@ -435,6 +449,27 @@ func (m *Model) editConfig() tea.Cmd {
 	}
 }
 
+// helpContent returns the help overlay's title and sections for the
+// current screen.
+func (m *Model) helpContent() (string, []components.HelpSection) {
+	if ws := m.current(); ws != nil {
+		return "lode · " + m.active, ws.HelpSections()
+	}
+	return "lode · connections", home.HelpSections()
+}
+
+// helpBox renders the help overlay for the terminal size.
+func (m *Model) helpBox() (string, int) {
+	title, sections := m.helpContent()
+	return components.HelpBox(m.theme, title, sections, m.width-4, m.height, m.helpScroll)
+}
+
+// scrollHelp scrolls the help overlay by d rows, within its content.
+func (m *Model) scrollHelp(d int) {
+	_, maxScroll := m.helpBox()
+	m.helpScroll = min(max(m.helpScroll+d, 0), maxScroll)
+}
+
 // View implements tea.Model.
 func (m Model) View() string {
 	if m.width <= 0 || m.height <= 0 {
@@ -444,20 +479,15 @@ func (m Model) View() string {
 		return fmt.Sprintf("terminal too small (%d×%d); lode needs at least %d×%d", m.width, m.height, MinWidth, MinHeight)
 	}
 	var base string
-	var sections []components.HelpSection
-	title := "lode · connections"
 	if ws := m.current(); ws != nil {
 		st := m.home.Status(m.active)
 		ws.SetStatus(st, m.home.Spinner())
 		base = ws.View()
-		sections = ws.HelpSections()
-		title = "lode · " + m.active
 	} else {
 		base = m.home.View()
-		sections = home.HelpSections()
 	}
 	if m.help {
-		box := components.HelpBox(m.theme, title, sections, m.width-4)
+		box, _ := m.helpBox()
 		return components.Overlay(base, box, m.width, m.height)
 	}
 	return base
