@@ -26,6 +26,7 @@ type Fake struct {
 	topics  []kafka.Topic
 	details map[string]*kafka.TopicDetail
 	records map[string][][]kafka.Record // topic → partition → records
+	groups  []*fakeGroup
 
 	// Err makes every call fail with it.
 	Err error
@@ -43,13 +44,15 @@ var _ kafka.Kafka = (*Fake)(nil)
 // New returns a fake with the sample topics: orders.events (3 partitions,
 // JSON values, keys, headers, one under-replicated partition),
 // payments.events, users.cdc (compacted), users.audit (binary values) and the
-// internal __consumer_offsets and _schemas.
+// internal __consumer_offsets and _schemas; and the consumer groups of
+// sampleGroups.
 func New() *Fake {
 	f := &Fake{
 		changed: make(chan struct{}),
 		details: map[string]*kafka.TopicDetail{},
 		records: map[string][][]kafka.Record{},
 		calls:   map[string]int{},
+		groups:  sampleGroups(),
 	}
 	f.addTopic("orders.events", 3, 3, 604800000, "delete", nil)
 	f.addTopic("payments.events", 6, 3, 604800000, "delete", []kafka.Config{{Name: "min.insync.replicas", Value: "2", Source: "topic"}})

@@ -7,8 +7,9 @@ import (
 )
 
 // Browser is the part of the SPEC §8 Kafka interface built in M4: topics,
-// messages and producing. M5 adds consumer groups and offset resets, M7
-// the cluster overview, as further interfaces embedded in Kafka.
+// messages and producing. GroupAdmin (M5) adds consumer groups and offset
+// resets; M7 adds the cluster overview as a further interface embedded in
+// Kafka.
 type Browser interface {
 	// Topics lists topics with partition counts, watermark totals and
 	// retention; internal topics only when includeInternal is set.
@@ -26,13 +27,15 @@ type Browser interface {
 // Kafka is what a Kafka workspace uses. The UI depends only on it.
 type Kafka interface {
 	Browser
+	GroupAdmin
 	Close() error
 }
 
 // AllPartitions selects every partition of a topic.
 const AllPartitions int32 = -1
 
-// ErrReadOnly is returned by Produce on a read-only connection.
+// ErrReadOnly is returned by Produce and ApplyReset on a read-only
+// connection.
 var ErrReadOnly = errors.New("the connection is read-only")
 
 // ErrTopicNotFound is returned for a topic the cluster does not have.
