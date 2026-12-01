@@ -1,7 +1,8 @@
-// Package kafkaws is the Kafka workspace (SPEC §6.6): the Topics and
-// Messages tabs and the produce form. The tabs share one lazily opened
-// backend and depend only on the kafka.Kafka interface. Browsing never
-// joins a consumer group (see package kafka).
+// Package kafkaws is the Kafka workspace (SPEC §6.6): the Topics,
+// Messages and Groups tabs, the produce form and the offset reset wizard.
+// The tabs share one lazily opened backend and depend only on the
+// kafka.Kafka interface. Browsing never joins a consumer group (see
+// package kafka); only the reset wizard commits offsets.
 package kafkaws
 
 import (
@@ -48,6 +49,9 @@ type Options struct {
 	Timeout time.Duration
 	// BufferSize is the Messages tab's ring buffer (defaults.kafka_buffer).
 	BufferSize int
+	// Refresh is the Groups tab's auto-refresh interval
+	// (defaults.refresh).
+	Refresh time.Duration
 	// ExportDir is where exports go by default (~/Downloads).
 	ExportDir string
 	// Home expands ~ in export paths and shortens shown paths.
@@ -57,15 +61,17 @@ type Options struct {
 	Now func() time.Time
 }
 
-// New returns the Kafka workspace tabs — Topics, Messages, and
-// placeholders for Groups (M5) and Brokers (M7) — and the closer of the
-// shared backend.
+// New returns the Kafka workspace tabs — Topics, Messages, Groups and a
+// placeholder for Brokers (M7) — and the closer of the shared backend.
 func New(o Options) ([]workspace.Tab, workspace.Closer) {
 	if o.BufferSize <= 0 {
 		o.BufferSize = config.DefaultKafkaBuffer
 	}
 	if o.Now == nil {
 		o.Now = time.Now
+	}
+	if o.Refresh <= 0 {
+		o.Refresh = config.DefaultRefresh
 	}
 	sess := session.New(o.Conn, o.Open, o.Timeout)
 	msgs := NewMessages(o, sess)
@@ -74,7 +80,7 @@ func New(o Options) ([]workspace.Tab, workspace.Closer) {
 	return []workspace.Tab{
 		topics,
 		msgs,
-		workspace.NewPlaceholder(o.Theme, "Groups", "coming in M5"),
+		NewGroups(o, sess),
 		workspace.NewPlaceholder(o.Theme, "Brokers", "coming in M7"),
 	}, sess.Close
 }

@@ -383,7 +383,7 @@ func TestParseReset(t *testing.T) {
 	}{
 		{ResetEarliest, "ignored", "earliest"},
 		{ResetLatest, "", "latest"},
-		{ResetOffset, "1,000", "offset 1000"},
+		{ResetOffset, "1,000", "offset 1,000"},
 		{ResetShift, "+50", "shift +50"},
 		{ResetShift, "-100", "shift -100"},
 		{ResetShift, "25", "shift +25"},

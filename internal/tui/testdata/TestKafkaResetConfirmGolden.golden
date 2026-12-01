@@ -1,0 +1,30 @@
+ ● events-stage  kafka 3.9  STAGE                                             1 Topics  2 Messages  3 Groups  4 Brokers 
+┌ Reset offsets · old-reporting · 4/4 confirm ─────────────────────────────────────────────────────────────────────────┐
+│ group  old-reporting · Empty                                                                                         │
+│ scope  orders.events                                                                                                 │
+│ target shift -500,000                                                                                                │
+│                                                                                                                      │
+│ topic          partition    current           new     delta                                                          │
+│ orders.events          0  1,000,000  →    500,000  -500,000                                                          │
+│ orders.events          1  2,000,000  →  1,500,000  -500,000                                                          │
+│ orders.events      ╭────────────────────────────────────────────────────────────────────────────╮                    │
+│                    │  Reset offsets of old-reporting                                            │                    │
+│ 2 offsets · total d│                                                                            │                    │
+│ dry run: nothing is│  commits 2 new offsets: orders.events → shift -500,000                     │                    │
+│                    │  the group's consumers resume from these offsets                           │                    │
+│                    │                                                                            │                    │
+│                    │  type old-reporting to reset                                               │                    │
+│                    │  > old-rep                                                                 │                    │
+│                    │                                                                            │                    │
+│                    │  enter reset · esc cancel                                                  │                    │
+│                    ╰────────────────────────────────────────────────────────────────────────────╯                    │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+                                                                                                 enter reset · esc back 

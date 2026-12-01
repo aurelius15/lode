@@ -1,0 +1,30 @@
+ ● events-stage  kafka 3.9  STAGE                                             1 Topics  2 Messages  3 Groups  4 Brokers 
+┌ Reset offsets · old-reporting · done ────────────────────────────────────────────────────────────────────────────────┐
+│ group  old-reporting · Empty                                                                                         │
+│ scope  orders.events                                                                                                 │
+│ target shift -500,000                                                                                                │
+│                                                                                                                      │
+│ topic          partition    current           new     delta                                                          │
+│ orders.events          0  1,000,000  →    500,000  -500,000                                                          │
+│ orders.events          1  2,000,000  →  1,500,000  -500,000                                                          │
+│ orders.events          2          –  →    skipped         –                                                          │
+│                                                                                                                      │
+│ 2 offsets · total delta -1,000,000 · 1 skipped (no committed offset to shift)                                        │
+│ ✓ committed 2 offsets for old-reporting                                                                              │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ reset 2 offsets of old-reporting (orders.events → shift -500,000)                       esc close · ↑↓ scroll · ? help 

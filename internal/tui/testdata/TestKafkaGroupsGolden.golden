@@ -1,0 +1,30 @@
+ ● events-stage  kafka 3.9  STAGE                                             1 Topics  2 Messages  3 Groups  4 Brokers 
+┌ consumer groups · 3 · 1 idle hidden ────────────────────────────────┬ billing-consumer ──────────────────────────────┐
+│ / filter                                                            │ state Stable · 3 members · range               │
+│   group             state      members    topics        lag ▼       │ lag 367,500 · 1 topic · 6 partitions           │
+│   old-reporting     Empty            0         1  5,222,101         │ topic            p  committed    end    lag    │
+│ ▸ billing-consumer  Stable           3         1    367,500         │ payments.events  0      1.02M  1.08M  60.0K    │
+│   orders-indexer    Stable           2         2      1,204         │ payments.events  1      1.02M  1.08M  60.5K    │
+│                                                                     │ payments.events  2      1.02M  1.08M  61.0K    │
+│                                                                     │ payments.events  3      1.02M  1.08M  61.5K    │
+│                                                                     │ payments.events  4      1.02M  1.09M  62.0K    │
+│                                                                     │ payments.events  5      1.02M  1.09M  62.5K    │
+│                                                                     │ MEMBERS                                        │
+│                                                                     │ billing-1  /10.0.4.17  payments.events 0,1     │
+│                                                                     │ billing-2  /10.0.4.18  payments.events 2,3     │
+│                                                                     │ billing-3  /10.0.4.19  payments.events 4,5     │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+└─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────┘
+                                                   enter details · o reset offsets · a show idle · y copy name · ? help 

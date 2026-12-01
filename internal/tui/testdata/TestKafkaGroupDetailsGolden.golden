@@ -1,0 +1,30 @@
+ ● events-stage  kafka 3.9  STAGE                                             1 Topics  2 Messages  3 Groups  4 Brokers 
+┌ billing-consumer · Stable · 3 members · lag 367,500 ────────────────┬ payments.events p1 ────────────────────────────┐
+│ / filter                                                            │ committed 1,021,000                            │
+│   topic              p    committed        end     lag  client      │ end       1,081,500                            │
+│   payments.events    0    1,020,000  1,080,000  60,000  billing-1   │ lag       60,500                               │
+│ ▸ payments.events    1    1,021,000  1,081,500  60,500  billing-1   │ ASSIGNED TO                                    │
+│   payments.events    2    1,022,000  1,083,000  61,000  billing-2   │ client    billing-1                            │
+│   payments.events    3    1,023,000  1,084,500  61,500  billing-2   │ host      /10.0.4.17                           │
+│   payments.events    4    1,024,000  1,086,000  62,000  billing-3   │ member billing-1-9f2c0001                      │
+│   payments.events    5    1,025,000  1,087,500  62,500  billing-3   │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+└─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────┘
+                                                                      o reset offsets · esc back · y copy name · ? help 

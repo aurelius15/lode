@@ -1,0 +1,105 @@
+package kafkaws
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/aurelius15/lode/internal/backend/kafka"
+	"github.com/aurelius15/lode/internal/backend/kafka/kafkatest"
+	"github.com/aurelius15/lode/internal/config"
+	"github.com/aurelius15/lode/internal/tui/session"
+	"github.com/aurelius15/lode/internal/tui/theme"
+)
+
+func newTestGroups(t *testing.T, every time.Duration) (*Groups, *kafkatest.Fake) {
+	t.Helper()
+	fk := kafkatest.New()
+	c := config.Connection{Name: "k", Type: config.TypeKafka, Brokers: []string{"localhost:9092"}, Valid: true}
+	sess := session.New(c, func(context.Context, config.Connection, time.Duration) (kafka.Kafka, error) { return fk, nil }, time.Second)
+	t.Cleanup(func() { _ = sess.Close() })
+	return NewGroups(Options{Theme: theme.New(), Conn: c, Refresh: every, Now: time.Now}, sess), fk
+}
+
+// await runs cmd (following batches) and returns the first message of
+// type T, waiting up to a second; spinner ticks are skipped.
+func await[T tea.Msg](t *testing.T, cmd tea.Cmd) T {
+	t.Helper()
+	var zero T
+	if cmd == nil {
+		t.Fatalf("no command, want %T", zero)
+	}
+	found := make(chan T, 16)
+	var walk func(tea.Cmd)
+	walk = func(c tea.Cmd) {
+		if c == nil {
+			return
+		}
+		go func() {
+			switch msg := c().(type) {
+			case tea.BatchMsg:
+				for _, cc := range msg {
+					walk(cc)
+				}
+			case T:
+				found <- msg
+			}
+		}()
+	}
+	walk(cmd)
+	select {
+	case m := <-found:
+		return m
+	case <-time.After(time.Second):
+		t.Fatalf("no %T within a second", zero)
+	}
+	return zero
+}
+
+// SPEC §8: a refresh slower than the interval doubles it (shown in the
+// title); a fast one returns to the configured interval; a tick never
+// starts a second refresh while one runs, nor while the tab is hidden.
+func TestGroupsAutoRefreshBackOff(t *testing.T) {
+	g, fk := newTestGroups(t, 20*time.Millisecond)
+	fk.SetDelay(60 * time.Millisecond)
+	first := await[groupsMsg](t, g.Activate())
+	tick := g.Update(first)
+	if g.refresh.Interval() != 40*time.Millisecond || !strings.Contains(g.listTitle(), "every 40ms (slow)") {
+		t.Fatalf("after a slow refresh: interval %s, title %q", g.refresh.Interval(), g.listTitle())
+	}
+	if !strings.Contains(g.note, "refreshing every 40ms") {
+		t.Fatalf("note %q", g.note)
+	}
+
+	// The tick starts the next refresh; a tick while it runs starts none.
+	rt := await[session.RefreshTick](t, tick)
+	load := g.Update(rt)
+	if load == nil || !g.listSlot.Busy {
+		t.Fatal("the tick did not refresh")
+	}
+	if g.Update(rt) != nil {
+		t.Fatal("a second refresh started while one runs")
+	}
+	if n := fk.Calls("Groups"); n != 1 {
+		t.Fatalf("Groups called %d times before the second refresh finished", n)
+	}
+
+	// A fast refresh returns to the configured interval.
+	fk.SetDelay(0)
+	msg := await[groupsMsg](t, load)
+	msg.took = time.Millisecond
+	tick = g.Update(msg)
+	if g.refresh.Interval() != 20*time.Millisecond || g.refresh.BackedOff() {
+		t.Fatalf("after a fast refresh: %s", g.refresh.Interval())
+	}
+
+	// Hidden: the scheduled tick is dropped.
+	rt = await[session.RefreshTick](t, tick)
+	g.Deactivate()
+	if g.Update(rt) != nil {
+		t.Fatal("refreshed while hidden")
+	}
+}

@@ -591,5 +591,24 @@ func TestKafkaViewFitsTerminal(t *testing.T) {
 		check("groups", drive(t, m, keyMsg("3")))
 		ro := kafkaModel(t, Options{Config: prodKafka(t, "")}, "events-prod", w, h)
 		check("read-only", drive(t, ro, keyMsg("p")))
+		check("groups read-only", drive(t, ro, keyMsg("3"), keyMsg("o")))
+
+		// M5: the Groups tab, details and every reset wizard step.
+		gm := drive(t, kafkaModel(t, Options{Config: slowRefresh(t, nil)}, "events-stage", w, h), keyMsg("3"))
+		check("groups", gm)
+		check("groups+help", drive(t, gm, keyMsg("?")))
+		gm = check("groups+idle", drive(t, gm, keyMsg("a")))
+		gm = check("group stable", drive(t, gm, keyMsg("j")))
+		gm = check("group details", drive(t, gm, keyMsg("enter")))
+		check("details+help", drive(t, gm, keyMsg("?")))
+		check("not-empty refusal", drive(t, gm, keyMsg("o")))
+		gm = drive(t, gm, keyMsg("esc"), keyMsg("k"))
+		gm = check("reset scope", drive(t, gm, keyMsg("o")))
+		check("reset+help", drive(t, gm, keyMsg("?")))
+		gm = check("reset target", drive(t, gm, tea.KeyMsg{Type: tea.KeyRight}, keyMsg("enter")))
+		gm = check("dry run", drive(t, gm, keyMsg("enter")))
+		check("dry run+help", drive(t, gm, keyMsg("?")))
+		gm = check("confirm", drive(t, gm, keyMsg("enter")))
+		check("done", drive(t, gm, paste("old-reporting"), keyMsg("enter")))
 	}
 }

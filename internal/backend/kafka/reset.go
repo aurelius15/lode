@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -78,9 +79,12 @@ func (s ResetSpec) TargetString() string {
 		}
 		return "timestamp " + s.Time.Local().Format("2006-01-02 15:04:05")
 	case ResetOffset:
-		return fmt.Sprintf("offset %d", s.N)
+		return "offset " + thousands(s.N)
 	case ResetShift:
-		return fmt.Sprintf("shift %+d", s.N)
+		if s.N >= 0 {
+			return "shift +" + thousands(s.N)
+		}
+		return "shift -" + thousands(-s.N)
 	default:
 		return "earliest"
 	}
@@ -327,4 +331,13 @@ func (c *Client) ApplyReset(ctx context.Context, group string, plan []OffsetChan
 	})
 	slices.SortFunc(errs, func(a, b error) int { return strings.Compare(a.Error(), b.Error()) })
 	return errors.Join(errs...)
+}
+
+// thousands formats a non-negative n with separators: 1,000.
+func thousands(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }

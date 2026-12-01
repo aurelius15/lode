@@ -389,6 +389,7 @@ func (m *Model) content(c config.Connection) ([]workspace.Tab, workspace.Closer)
 			Open:       m.opts.OpenKafka,
 			Timeout:    m.home.Config().Defaults.Timeout,
 			BufferSize: m.home.Config().Defaults.KafkaBuffer,
+			Refresh:    m.home.Config().Defaults.Refresh,
 			ExportDir:  exportDir,
 			Home:       m.opts.HomeDir,
 			Now:        m.opts.Now,
@@ -441,7 +442,7 @@ func (m *Model) reload(cfg *config.Config, msg string) tea.Cmd {
 				m.active = ""
 			}
 		case !sameConn(ws.Conn(), *c) || cfg.Defaults.Timeout != old.Timeout || cfg.Defaults.QueryRowLimit != old.QueryRowLimit ||
-			cfg.Defaults.KafkaBuffer != old.KafkaBuffer:
+			cfg.Defaults.KafkaBuffer != old.KafkaBuffer || cfg.Defaults.Refresh != old.Refresh:
 			// Changed (URL, password source, env, request timeout, row
 			// limit, …): fresh tabs that reconnect lazily; the old backend
 			// is closed.

@@ -1,0 +1,30 @@
+ ● events-stage  kafka 3.9  STAGE                                             1 Topics  2 Messages  3 Groups  4 Brokers 
+┌ consumer groups · 3 · 1 idle hidden ────────────────────────────────┬ old-reporting ─────────────────────────────────┐
+│ / filter                                                            │ state Empty · 0 members                        │
+│   group             state      members    topics        lag ▼       │ lag 5,222,101 · 1 topic · 3 partitions         │
+│ ▸ old-reporting     Empty            0         1  5,222,101         │ topic          p  committed    end    lag      │
+│   billing-consumer  Stable           3         1    367,500         │ orders.events  0      1.00M  4.12M  3.12M      │
+│   orders-indexer    Stable           2         2      1,204         │ orders.events  1      2.00M  4.10M  2.10M      │
+│                                                                     │ orders.events  2          –  4.13M      –      │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                  ╭────────────────────────────────────────────────────────────────────────────────╮                  │
+│                  │  Reset offsets · old-reporting · 1/4 scope                                     │                  │
+│                  │  the group is Empty · nothing is committed before step 4                       │                  │
+│                  │                                                                                │                  │
+│                  │  topic      ◂ orders.events ▸                                                  │                  │
+│                  │  partition  all                                                                │                  │
+│                  │                                                                                │                  │
+│                  │                                                                                │                  │
+│                  │  enter next · tab next field · esc close                                       │                  │
+│                  ╰────────────────────────────────────────────────────────────────────────────────╯                  │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+└─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────┘
+                                                                    enter next · ←→ topic · tab next field · esc cancel 
