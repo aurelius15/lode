@@ -61,7 +61,9 @@ func TestIntegrationRedisWorkspaces(t *testing.T) {
 			requireView(t, m, "big:hash · ", " of 12,000 loaded")
 			m = drive(t, m, keyMsg("esc"), keyMsg("esc"))
 			// The tree groups the keys (opened down to the selected one).
-			m = drive(t, m, keyMsg("t"))
+			// Which key is selected depends on SCAN order; jump to the top
+			// so the branch rows are on screen whichever it is.
+			m = drive(t, m, keyMsg("t"), keyMsg("g"))
 			requireView(t, m, "· tree", "− ", "+ ", "  (")
 			// The stream and its consumer group.
 			m = drive(t, m, keyMsg("t"), keyMsg("/"))
