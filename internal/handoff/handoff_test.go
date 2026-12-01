@@ -691,18 +691,22 @@ func TestInstalled(t *testing.T) {
 	cases := []struct {
 		typ   config.Type
 		tools []string
+		tool  string // the tool that starts
 		want  string // "" = installed
 	}{
-		{config.TypePostgres, []string{ToolUsql}, ""},
-		{config.TypeMariaDB, nil, "usql is not installed — install with: brew install " + UsqlFormula},
-		{config.TypeRedis, []string{ToolValkeyCLI}, ""},
-		{config.TypeRedis, nil, "redis-cli is not installed — install with: brew install " + RedisFormula},
-		{config.TypeKafka, []string{ToolKcat}, ""},
-		{config.TypeKafka, []string{ToolUsql}, "kcat is not installed — install with: brew install " + KcatFormula},
+		{config.TypePostgres, []string{ToolUsql}, ToolUsql, ""},
+		{config.TypeMariaDB, nil, ToolUsql, "usql is not installed — install with: brew install " + UsqlFormula},
+		{config.TypeRedis, []string{ToolValkeyCLI}, ToolValkeyCLI, ""},
+		{config.TypeRedis, []string{ToolValkeyCLI, ToolRedisCLI}, ToolRedisCLI, ""},
+		{config.TypeRedis, nil, ToolRedisCLI, "redis-cli is not installed — install with: brew install " + RedisFormula},
+		{config.TypeKafka, []string{ToolKcat}, ToolKcat, ""},
+		{config.TypeKafka, []string{ToolUsql}, ToolKcat, "kcat is not installed — install with: brew install " + KcatFormula},
 	}
 	for _, tc := range cases {
-		err := Installed(testEnv(t, tc.tools...), tc.typ)
+		tool, err := Installed(testEnv(t, tc.tools...), tc.typ)
 		switch {
+		case tool != tc.tool:
+			t.Errorf("%s with %v: tool %s, want %s", tc.typ, tc.tools, tool, tc.tool)
 		case tc.want == "" && err != nil:
 			t.Errorf("%s with %v: %v", tc.typ, tc.tools, err)
 		case tc.want != "" && (err == nil || err.Error() != tc.want):

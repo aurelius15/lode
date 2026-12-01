@@ -121,10 +121,10 @@ func NewActivity(o Options, sess *Session) *Activity {
 		{Title: word, Right: true},
 		{Title: "user", Max: 12, Shrink: true},
 		{Title: "db", Max: 12, Shrink: true},
-		{Title: "client", Max: 21, Shrink: true},
+		{Title: "client", Max: 21, Shrink: true, Drop: 1},
 		{Title: "state", Max: 16, Shrink: true},
 		{Title: "duration", Right: true},
-		{Title: "query", Flex: true},
+		{Title: "query", Flex: true, Min: 16},
 	})
 	list.SetSort(colDuration, true)
 	list.SetEmpty("connecting…")

@@ -59,6 +59,13 @@ type Column struct {
 	// flex column alone cannot make the columns fit (widest first), so
 	// columns after it are not cut off.
 	Shrink bool
+	// Min is the width the Flex column keeps while Drop and Shrink columns
+	// give way (default 4); only then does it shrink further, down to 4.
+	Min int
+	// Drop hides the column when the columns do not fit even with the
+	// Flex column at Min and every Shrink column at its title: lowest Drop
+	// first; 0 never hides it. Hidden columns take no width and no gap.
+	Drop int
 }
 
 // Cell is one list cell.
@@ -552,7 +559,11 @@ func (m *Model) View(title string, side SideFunc) string {
 	return components.Frame(m.theme, m.height, panes...)
 }
 
-// widths returns the column widths for content width cw.
+// widths returns the column widths for content width cw; 0 marks a
+// hidden (Drop) column. When the columns do not fit, the Flex column gives
+// way down to its Min, then Drop columns are hidden (lowest Drop first: a
+// hidden column beats cutting every row's value), then the Shrink columns
+// shrink, and last the Flex column goes down to 4.
 func (m *Model) widths(cw int) []int {
 	ws := make([]int, len(m.cols))
 	for i, c := range m.cols {
@@ -569,26 +580,57 @@ func (m *Model) widths(cw int) []int {
 	for _, w := range ws {
 		total += w
 	}
-	if total > cw && len(ws) > 0 {
-		flex := 0
-		for i, c := range m.cols {
-			if c.Flex {
-				flex = i
-				break
-			}
+	over := total - cw
+	if over <= 0 || len(ws) == 0 {
+		return ws
+	}
+	flex := 0
+	for i, c := range m.cols {
+		if c.Flex {
+			flex = i
+			break
 		}
-		over := total - cw
-		nw := max(ws[flex]-over, 4)
-		over -= ws[flex] - nw
-		ws[flex] = nw
-		m.shrink(ws, over)
+	}
+	natural := ws[flex]
+	floor := min(natural, max(m.cols[flex].Min, 4))
+	take := min(over, natural-floor)
+	ws[flex] -= take
+	over -= take
+	for over > 0 {
+		d := m.nextDrop(ws, flex)
+		if d < 0 {
+			break
+		}
+		over -= ws[d] + colGap
+		ws[d] = 0
+	}
+	if over < 0 { // a drop freed more than needed: give it back
+		give := min(-over, natural-ws[flex])
+		ws[flex] += give
+		over += give
+	}
+	over = m.shrink(ws, over)
+	if over > 0 {
+		ws[flex] = max(ws[flex]-over, 4)
 	}
 	return ws
 }
 
+// nextDrop returns the visible column with the lowest Drop (never the Flex
+// column), or -1.
+func (m *Model) nextDrop(ws []int, flex int) int {
+	best := -1
+	for i, c := range m.cols {
+		if c.Drop > 0 && i != flex && ws[i] > 0 && (best < 0 || c.Drop < m.cols[best].Drop) {
+			best = i
+		}
+	}
+	return best
+}
+
 // shrink takes over cells from the Shrink columns, one at a time from the
-// widest, never below their title's width.
-func (m *Model) shrink(ws []int, over int) {
+// widest, never below their title's width, and returns what is still over.
+func (m *Model) shrink(ws []int, over int) int {
 	for ; over > 0; over-- {
 		best := -1
 		for i, c := range m.cols {
@@ -597,10 +639,11 @@ func (m *Model) shrink(ws []int, over int) {
 			}
 		}
 		if best < 0 {
-			return
+			return over
 		}
 		ws[best]--
 	}
+	return 0
 }
 
 func (m *Model) lines(cw int) []string {
@@ -613,11 +656,17 @@ func (m *Model) lines(cw int) []string {
 	hb.WriteString(strings.Repeat(" ", gutter))
 	m.zones = m.zones[:0]
 	pos := gutter
+	shown := 0
 	for i, c := range m.cols {
-		if i > 0 {
+		if ws[i] == 0 { // hidden: no header, no click zone
+			m.zones = append(m.zones, components.Zone{})
+			continue
+		}
+		if shown > 0 {
 			hb.WriteString(strings.Repeat(" ", colGap))
 			pos += colGap
 		}
+		shown++
 		title := c.Title
 		st := t.Group
 		if i == m.sortCol {
@@ -657,10 +706,15 @@ func (m *Model) rowLine(r Row, ws []int, cw int) string {
 	} else {
 		b.WriteString("  ")
 	}
+	shown := 0
 	for i, c := range m.cols {
-		if i > 0 {
+		if ws[i] == 0 {
+			continue
+		}
+		if shown > 0 {
 			b.WriteString(strings.Repeat(" ", colGap))
 		}
+		shown++
 		cell := cellAt(r, i)
 		text := components.Align(cell.Text, ws[i], c.Right)
 		switch {

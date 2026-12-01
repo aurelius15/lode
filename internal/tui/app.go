@@ -235,6 +235,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case workspace.HandoffMsg:
 		return m, m.handoff(msg)
 
+	case handoffFoundMsg:
+		return m, m.handoffFound(msg)
+
 	case handoffReadyMsg:
 		return m, m.handoffReady(msg)
 

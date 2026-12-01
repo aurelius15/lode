@@ -237,3 +237,41 @@ func TestShrinkColumns(t *testing.T) {
 		t.Fatalf("widths without shrink %v", ws)
 	}
 }
+
+// The flex column keeps Min while a Drop column is hidden first (no
+// header, no gap, no click zone), and gets back what the drop freed; the
+// Shrink columns give way only after that.
+func TestMinAndDropColumns(t *testing.T) {
+	m := New(theme.New(), []Column{
+		{Title: "id", Right: true},
+		{Title: "client", Max: 21, Shrink: true, Drop: 1},
+		{Title: "state", Shrink: true},
+		{Title: "query", Flex: true, Min: 12},
+	})
+	m.sideOn = false
+	m.SetRows([]Row{{Key: "1", Cells: []Cell{
+		TextCell("4242"), TextCell("172.31.255.255"), TextCell("active"), TextCell("SELECT o.id, o.total FROM orders"),
+	}}})
+	m.SetSize(44, 6) // content width 40
+	ws := m.widths(40)
+	// gutter 2 + id 4 + state 7 + 2 gaps = 17: the query gets 23.
+	if ws[1] != 0 || ws[0] != 4 || ws[2] != 7 || ws[3] != 23 {
+		t.Fatalf("widths %v", ws)
+	}
+	v := ansi.Strip(m.View("t", nil))
+	if strings.Contains(v, "client") || strings.Contains(v, "172.31") || !strings.Contains(v, "SELECT o.id, o.total") {
+		t.Fatalf("client not hidden or query cut:\n%s", v)
+	}
+	if z := m.zones[1]; z.End != z.Start {
+		t.Fatalf("hidden column has a click zone %v", z)
+	}
+	// Wide enough: nothing hidden.
+	if ws := m.widths(80); ws[1] != 14 || ws[3] != 32 {
+		t.Fatalf("wide widths %v", ws)
+	}
+	// Narrower than Min with nothing left to drop: Shrink columns, then
+	// the flex column down to 4.
+	if ws := m.widths(20); ws[1] != 0 || ws[2] != len("state") || ws[3] != 5 {
+		t.Fatalf("narrow widths %v", ws)
+	}
+}

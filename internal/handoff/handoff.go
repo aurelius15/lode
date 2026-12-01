@@ -145,28 +145,28 @@ type Env struct {
 	Environ []string
 }
 
-// Installed checks that the tool a connection type hands off to is on
-// PATH, as the constructors look it up (redis-cli, else valkey-cli), so
-// the UI can say how to install it before resolving a password (which
-// may prompt). The error is a *NotInstalledError.
-func Installed(e Env, t config.Type) error {
+// Installed returns the tool a connection type hands off to, as the
+// constructors look it up (redis-cli, else valkey-cli), so the UI can name
+// it, or say how to install it before resolving a password (which may
+// prompt). The error is a *NotInstalledError.
+func Installed(e Env, t config.Type) (string, error) {
 	switch {
 	case t.IsSQL():
 		_, err := e.find(ToolUsql, UsqlFormula)
-		return err
+		return ToolUsql, err
 	case t == config.TypeRedis:
 		if _, err := e.find(ToolRedisCLI, RedisFormula); err == nil {
-			return nil
+			return ToolRedisCLI, nil
 		}
 		if _, err := e.find(ToolValkeyCLI, ValkeyFormula); err == nil {
-			return nil
+			return ToolValkeyCLI, nil
 		}
-		return &NotInstalledError{Tool: ToolRedisCLI, Formula: RedisFormula}
+		return ToolRedisCLI, &NotInstalledError{Tool: ToolRedisCLI, Formula: RedisFormula}
 	case t == config.TypeKafka:
 		_, err := e.find(ToolKcat, KcatFormula)
-		return err
+		return ToolKcat, err
 	}
-	return fmt.Errorf("no hand-off tool for %q connections", t)
+	return "", fmt.Errorf("no hand-off tool for %q connections", t)
 }
 
 // find looks a tool up; any failure means it is not installed.

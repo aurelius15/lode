@@ -1,9 +1,9 @@
  ● billing-prod  postgres 16.4  PROD                                              1 Tables  2 Query  3 Activity  4 Info 
 ┌ sessions · 4 · 3 idle hidden ───────────────────────────────────────┬ pid 4250 · report ─────────────────────────────┐
 │ / filter                                                            │ state      active                              │
-│     pid  user    db      client     state       duration ▼  query   │ duration   2h05m                               │
-│ ▸  4250  report  orders  10.0.4.30  active           2h05m  WITH d… │ tx start   2026-11-30 16:19:39 · 2h05m ago     │
-│    4242  app     orders  10.0.4.17  active           4m12s  SELECT… │ app        metabase                            │
+│     pid  user    db      state       duration ▼  query              │ duration   2h05m                               │
+│ ▸  4250  report  orders  active           2h05m  WITH daily AS ( S… │ tx start   2026-11-30 16:19:39 · 2h05m ago     │
+│    4242  app     orders  active           4m12s  SELECT o.id, o.to… │ app        metabase                            │
 │    4311  app     or╭────────────────────────────────────────────────────────────────────────────╮                    │
 │    4320  app     or│  Terminate session pid 4250?                                               │                    │
 │                    │                                                                            │                    │

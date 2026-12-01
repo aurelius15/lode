@@ -165,8 +165,11 @@ func TestHandoffPendingFilesRemoved(t *testing.T) {
 	m := openByFilter(t, newModel(t, rig.options(t), 120, 30), "orders-prod")
 	ready := func() handoffReadyMsg {
 		t.Helper()
-		cmd := m.handoff(workspace.HandoffMsg{Conn: "orders-prod"})
-		msg, ok := cmd().(handoffReadyMsg)
+		found, ok := m.handoff(workspace.HandoffMsg{Conn: "orders-prod"})().(handoffFoundMsg)
+		if !ok || found.err != nil || found.tool != handoff.ToolUsql {
+			t.Fatalf("not found: %+v", found)
+		}
+		msg, ok := m.handoffFound(found)().(handoffReadyMsg)
 		if !ok || msg.err != nil || msg.launch.TempDir() == "" {
 			t.Fatalf("not prepared: %+v", msg)
 		}
@@ -191,8 +194,8 @@ func TestHandoffPendingFilesRemoved(t *testing.T) {
 	if !gone(pending.launch.TempDir()) {
 		t.Fatal("quitting left the password file of a pending launch")
 	}
-	cmd := m.handoff(workspace.HandoffMsg{Conn: "orders-prod"})
-	if msg := cmd().(handoffReadyMsg); msg.launch != nil || msg.err == nil {
+	found := m.handoff(workspace.HandoffMsg{Conn: "orders-prod"})().(handoffFoundMsg)
+	if msg := m.handoffFound(found)().(handoffReadyMsg); msg.launch != nil || msg.err == nil {
 		t.Fatalf("a launch prepared while quitting was kept: %+v", msg)
 	}
 	if entries, _ := os.ReadDir(m.opts.Handoff.TempDir); len(entries) != 0 {
@@ -255,6 +258,27 @@ func TestHandoffRedisCLI(t *testing.T) {
 	if len(rig.launches) != before+2 {
 		t.Fatal("u from Activity / Info did not hand off")
 	}
+}
+
+// M8: with only valkey-cli installed, the status bar names valkey-cli
+// while it starts and when lode is back.
+func TestHandoffValkeyCLIStatus(t *testing.T) {
+	rig := &handoffRig{tools: []string{handoff.ToolValkeyCLI}}
+	m := openByFilter(t, newModel(t, rig.options(t), 120, 30), "redis-local")
+	found, ok := m.handoff(workspace.HandoffMsg{Conn: "redis-local"})().(handoffFoundMsg)
+	if !ok || found.err != nil || found.tool != handoff.ToolValkeyCLI {
+		t.Fatalf("found %+v", found)
+	}
+	if m.handoffFound(found) == nil {
+		t.Fatal("nothing prepared")
+	}
+	mustContain(t, m, "starting", "starting valkey-cli…")
+	mustNotContain(t, m, "starting", "starting redis-cli")
+	m = drive(t, m, keyMsg("u"))
+	if l := rig.last(t).launch; l.Tool != handoff.ToolValkeyCLI {
+		t.Fatalf("tool %s", l.Tool)
+	}
+	mustContain(t, m, "back", "back from valkey-cli")
 }
 
 // k opens kcat on the Topics tab (from newest) and the Messages tab (its

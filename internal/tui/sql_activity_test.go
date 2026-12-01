@@ -157,7 +157,7 @@ func TestSQLActivityTab(t *testing.T) {
 	// a shows idle sessions and background processes (unknown duration
 	// last), made safe for the terminal.
 	m = drive(t, m, keyMsg("a"))
-	mustContain(t, m, "a", "sessions · 7 · idle shown", "3d4h", "12m30s", "autovacuum", "a hide idle")
+	mustContain(t, m, "a", "sessions · 7 · idle shown", "3d4h", "12m30s", "autovacuu", "a hide idle")
 	if got := fmt.Sprint(rowOrder(m, "4401", "4250", "4400", "61")); got != "[4401 4250 4400 61]" {
 		t.Fatalf("order with idle %s", got)
 	}
@@ -165,7 +165,7 @@ func TestSQLActivityTab(t *testing.T) {
 		t.Fatal("a query's escape sequence reached the screen")
 	}
 	m = drive(t, m, keyMsg("a"))
-	mustNotContain(t, m, "a again", "autovacuum")
+	mustNotContain(t, m, "a again", "autovacuu")
 	// Sorting by another column.
 	m = drive(t, m, keyMsg("<"))
 	mustContain(t, m, "sort", "state ▲")

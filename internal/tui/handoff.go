@@ -26,6 +26,13 @@ type ExecFunc func(c tea.ExecCommand, fn tea.ExecCallback) tea.Cmd
 
 // Messages of a hand-off (SPEC §6.7).
 type (
+	// handoffFoundMsg says which tool a request opens (redis-cli or
+	// valkey-cli), or that it is not installed.
+	handoffFoundMsg struct {
+		req  workspace.HandoffMsg
+		tool string
+		err  error
+	}
 	// handoffReadyMsg carries a prepared launch, or why there is none.
 	handoffReadyMsg struct {
 		conn   string
@@ -87,42 +94,47 @@ func (p *pendingLaunches) closeAll() {
 // errQuitting is returned for a hand-off prepared while lode quits.
 var errQuitting = errors.New("lode is quitting")
 
-// handoffTool names the tool a hand-off request opens.
-func handoffTool(c config.Connection, msg workspace.HandoffMsg) string {
-	switch backend.KindOf(c.Type) {
-	case backend.KindSQL:
-		return handoff.ToolUsql
-	case backend.KindRedis:
-		return handoff.ToolRedisCLI
-	default:
-		if msg.Kcat == nil {
-			return ""
-		}
-		return handoff.ToolKcat
-	}
-}
-
-// handoff prepares a hand-off in a command: it checks that the tool is
-// installed (before any password prompt), resolves the password and
-// writes the tool's temporary files. Nothing blocks in Update.
+// handoff starts a hand-off: a command looks the tool up first (redis-cli
+// or valkey-cli, before any password prompt), and handoffFound then
+// resolves the password and writes the tool's temporary files in another
+// command. Nothing blocks in Update.
 func (m *Model) handoff(msg workspace.HandoffMsg) tea.Cmd {
 	ws := m.workspaces[msg.Conn]
 	if ws == nil || ws != m.current() {
 		return nil
 	}
 	c := ws.Conn()
-	tool := handoffTool(c, msg)
-	if tool == "" {
+	if backend.KindOf(c.Type) == backend.KindKafka && msg.Kcat == nil {
 		return nil
 	}
-	m.log.Debug("handoff requested", "conn", c.Name, "tool", tool)
-	ws.SetMessage("starting "+tool+"…", false)
+	m.log.Debug("handoff requested", "conn", c.Name, "type", c.Type)
+	env := m.opts.Handoff
+	return func() tea.Msg {
+		tool, err := handoff.Installed(env, c.Type)
+		return handoffFoundMsg{req: msg, tool: tool, err: err}
+	}
+}
+
+// handoffFound says which tool starts (or how to install a missing one)
+// and prepares the launch in a command.
+func (m *Model) handoffFound(msg handoffFoundMsg) tea.Cmd {
+	ws := m.workspaces[msg.req.Conn]
+	if ws == nil {
+		return nil
+	}
+	if msg.err != nil {
+		m.log.Debug("handoff failed", "conn", msg.req.Conn, "err", msg.err)
+		ws.SetMessage(msg.err.Error(), true)
+		return nil
+	}
+	if ws != m.current() || m.switcher != nil {
+		return nil // left meanwhile; nothing was prepared
+	}
+	c, req := ws.Conn(), msg.req
+	ws.SetMessage("starting "+msg.tool+"…", false)
 	env, resolve, pending := m.opts.Handoff, m.opts.Secret, m.pending
 	return func() tea.Msg {
-		out := handoffReadyMsg{conn: c.Name, tool: tool}
-		if out.err = handoff.Installed(env, c.Type); out.err != nil {
-			return out
-		}
+		out := handoffReadyMsg{conn: c.Name, tool: msg.tool}
 		var pw secret.Value
 		if resolve != nil && c.PasswordSource() != "" {
 			p, err := resolve(context.Background(), c)
@@ -136,9 +148,9 @@ func (m *Model) handoff(msg workspace.HandoffMsg) tea.Cmd {
 		case backend.KindSQL:
 			out.launch, out.err = handoff.Usql(env, &c, pw)
 		case backend.KindRedis:
-			out.launch, out.err = handoff.RedisCLI(env, &c, pw, msg.DB)
+			out.launch, out.err = handoff.RedisCLI(env, &c, pw, req.DB)
 		default:
-			out.launch, out.err = handoff.Kcat(env, &c, pw, *msg.Kcat)
+			out.launch, out.err = handoff.Kcat(env, &c, pw, *req.Kcat)
 		}
 		if out.launch != nil {
 			out.tool = out.launch.Tool

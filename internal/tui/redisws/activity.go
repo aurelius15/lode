@@ -162,14 +162,15 @@ func (a *Activity) buildLists() {
 	if a.nodeColumn() {
 		node = []splitlist.Column{{Title: colNodeTitle, Max: 21, Shrink: true}}
 	}
-	// The library gives way first, then names and nodes; the list shows
-	// the client's host (the side panel the whole address). The cluster
-	// has DB 0 only: no db column there.
+	// Narrow lists (the side panel open) hide the library first, then
+	// shrink the node, and keep at least 10 cells of the name; the list
+	// shows the client's host (the side panel the whole address). The
+	// cluster has DB 0 only: no db column there.
 	cols := append(slices.Clone(node),
 		splitlist.Column{Title: "id", Right: true},
 		splitlist.Column{Title: "addr", Max: 21},
-		splitlist.Column{Title: "name", Max: 16, Shrink: true},
-		splitlist.Column{Title: "lib", Max: 24, Flex: true},
+		splitlist.Column{Title: "name", Max: 16, Flex: true, Min: 10},
+		splitlist.Column{Title: "lib", Max: 24, Drop: 1},
 	)
 	if !a.cluster {
 		cols = append(cols, splitlist.Column{Title: "db", Right: true})
