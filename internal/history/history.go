@@ -101,12 +101,19 @@ func (r *Ring) Load(entries []string) {
 // are skipped) and ends any walk. It reports whether the entry is kept in
 // memory only (see Sensitive).
 func (r *Ring) Add(entry string) (memoryOnly bool) {
+	return r.AddEntry(entry, false)
+}
+
+// AddEntry is Add for callers that know more about secrets than the
+// generic check: secret (for example a Redis AUTH) keeps the entry in
+// memory only, as Sensitive does.
+func (r *Ring) AddEntry(entry string, secret bool) (memoryOnly bool) {
 	entry = strings.TrimSpace(entry)
 	defer func() { r.pos, r.draft = len(r.entries), "" }()
 	if entry == "" {
 		return false
 	}
-	sensitive := Sensitive(entry)
+	sensitive := secret || Sensitive(entry)
 	if sensitive {
 		r.memoryOnly[entry] = true
 	}

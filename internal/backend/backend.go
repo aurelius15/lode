@@ -84,7 +84,7 @@ func Open(c *config.Connection, o OpenOptions) (Conn, error) {
 	case c.Type.IsSQL():
 		return sqldb.Open(c, o.Password, o.Timeout)
 	case c.Type == config.TypeRedis:
-		return redis.Open(c, o.Password, o.Timeout)
+		return redis.Open(c, redis.Options{Password: o.Password, Timeout: o.Timeout})
 	case c.Type == config.TypeKafka:
 		return kafka.Open(c, kafka.Options{Timeout: o.Timeout, Password: o.Password, AWS: o.AWS})
 	default:
@@ -136,6 +136,30 @@ func OpenKafka(ctx context.Context, res *secret.Resolver, c *config.Connection, 
 		return nil, fmt.Errorf("password: %w", err)
 	}
 	cl, err := kafka.Open(c, kafka.Options{Timeout: timeout, Password: pw, ReadOnly: c.IsReadOnly()})
+	if err != nil {
+		return nil, err
+	}
+	return cl, nil
+}
+
+// OpenRedis resolves c's password with res and prepares a Redis backend
+// (read-only connections refuse writes). It does not connect: the first
+// request does, bounded by its own context.
+func OpenRedis(ctx context.Context, res *secret.Resolver, c *config.Connection, timeout time.Duration) (redis.Redis, error) {
+	if !c.Valid {
+		return nil, ErrInvalidConfig
+	}
+	if c.Type != config.TypeRedis {
+		return nil, fmt.Errorf("%s is not a Redis connection", c.Name)
+	}
+	if timeout <= 0 {
+		timeout = config.DefaultTimeout
+	}
+	pw, err := res.Resolve(ctx, c.PasswordSource())
+	if err != nil {
+		return nil, fmt.Errorf("password: %w", err)
+	}
+	cl, err := redis.Open(c, redis.Options{Password: pw, Timeout: timeout, ReadOnly: c.IsReadOnly()})
 	if err != nil {
 		return nil, err
 	}
