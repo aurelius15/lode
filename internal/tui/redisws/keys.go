@@ -451,8 +451,12 @@ func (k *Keys) Hints() []components.Hint {
 	if k.capped() || k.stopped && !k.cur.Done() {
 		hs = append(hs, components.Hint{Key: "m", Desc: "scan more"})
 	}
-	return append(hs, components.Hint{Key: "/", Desc: "match"}, components.Hint{Key: "y", Desc: "copy key"})
+	return append(hs, components.Hint{Key: "/", Desc: "match"}, components.Hint{Key: "y", Desc: "copy key"}, components.Hint{Key: "u", Desc: "redis-cli"})
 }
+
+// Handoff implements workspace.Handoffer: `u` opens redis-cli on the
+// connection and the selected database (SPEC §6.7).
+func (k *Keys) Handoff() workspace.HandoffMsg { return workspace.HandoffMsg{DB: k.sh.db} }
 
 // Help implements workspace.Tab.
 func (k *Keys) Help() []components.HelpSection {

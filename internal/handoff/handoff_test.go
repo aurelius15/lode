@@ -685,6 +685,32 @@ func TestRunToolMissing(t *testing.T) {
 	empty(t, e.TempDir)
 }
 
+// Installed reports a missing tool before any password is resolved, with
+// valkey-cli standing in for redis-cli.
+func TestInstalled(t *testing.T) {
+	cases := []struct {
+		typ   config.Type
+		tools []string
+		want  string // "" = installed
+	}{
+		{config.TypePostgres, []string{ToolUsql}, ""},
+		{config.TypeMariaDB, nil, "usql is not installed — install with: brew install " + UsqlFormula},
+		{config.TypeRedis, []string{ToolValkeyCLI}, ""},
+		{config.TypeRedis, nil, "redis-cli is not installed — install with: brew install " + RedisFormula},
+		{config.TypeKafka, []string{ToolKcat}, ""},
+		{config.TypeKafka, []string{ToolUsql}, "kcat is not installed — install with: brew install " + KcatFormula},
+	}
+	for _, tc := range cases {
+		err := Installed(testEnv(t, tc.tools...), tc.typ)
+		switch {
+		case tc.want == "" && err != nil:
+			t.Errorf("%s with %v: %v", tc.typ, tc.tools, err)
+		case tc.want != "" && (err == nil || err.Error() != tc.want):
+			t.Errorf("%s with %v: got %v, want %s", tc.typ, tc.tools, err, tc.want)
+		}
+	}
+}
+
 func TestNotInstalledMessages(t *testing.T) {
 	for _, tc := range []struct{ tool, formula string }{
 		{ToolUsql, UsqlFormula}, {ToolRedisCLI, RedisFormula}, {ToolValkeyCLI, ValkeyFormula}, {ToolKcat, KcatFormula},

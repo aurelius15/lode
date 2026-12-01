@@ -302,6 +302,13 @@ func (m *Messages) Key(msg tea.KeyMsg) (tea.Cmd, bool) {
 		return nil, true
 	case key.Matches(msg, keyTopic):
 		return m.openTopicPicker(), true
+	case key.Matches(msg, keys.Kcat):
+		// k opens kcat here (SPEC §6.6), not "up"; ↑ still moves.
+		if m.topic.Name == "" {
+			m.setNote("choose a topic first (t)", true)
+			return nil, true
+		}
+		return kcatCmd(m.topic.Name, m.partition, m.start), true
 	case key.Matches(msg, keyFollow):
 		return m.withSpinner(m.toggleFollow()), true
 	case key.Matches(msg, keyStart):
@@ -477,7 +484,7 @@ func (m *Messages) Hints() []components.Hint {
 	if !m.prod.readOnly {
 		hs = append(hs, components.Hint{Key: "p", Desc: "produce"})
 	}
-	return hs
+	return append(hs, components.Hint{Key: "k", Desc: "kcat"})
 }
 
 // Help implements workspace.Tab.
@@ -509,6 +516,7 @@ func (m *Messages) Help() []components.HelpSection {
 		ks = append(ks, components.Hint{Key: "p", Desc: "produce a message"})
 	}
 	ks = append(ks,
+		components.Hint{Key: "k", Desc: "open kcat (same topic, partition, start)"},
 		components.Hint{Key: "r", Desc: "restart from the start position"},
 		components.Hint{Key: "< > / S", Desc: "sort column / direction"},
 		components.Hint{Key: "v", Desc: "toggle side panel"},

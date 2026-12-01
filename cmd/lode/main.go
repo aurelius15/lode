@@ -137,11 +137,17 @@ func runTUI(inv cli.Invocation, cfg *config.Config, log *slog.Logger, stderr io.
 		OpenSQL:   loggedOpenSQL(log, secrets),
 		OpenKafka: loggedOpenKafka(log, secrets),
 		OpenRedis: loggedOpenRedis(log, secrets),
-		Editor:    cli.EditorCommand,
-		Copy:      clipboard.Copy,
-		Open:      inv.Open,
-		Tab:       tab,
-		Log:       log,
+		// Hand-offs (usql, redis-cli, kcat) resolve the password through
+		// the same cache; it reaches the tool through a file or one
+		// environment variable, never argv (package handoff).
+		Secret: func(ctx context.Context, c config.Connection) (secret.Value, error) {
+			return secrets.Resolve(ctx, c.PasswordSource())
+		},
+		Editor: cli.EditorCommand,
+		Copy:   clipboard.Copy,
+		Open:   inv.Open,
+		Tab:    tab,
+		Log:    log,
 	})
 	p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	if _, err := p.Run(); err != nil && !errors.Is(err, tea.ErrProgramKilled) {

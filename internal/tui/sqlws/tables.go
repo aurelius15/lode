@@ -401,10 +401,14 @@ func (t *Tables) Hints() []components.Hint {
 		return []components.Hint{{Key: "enter", Desc: "apply"}, {Key: "esc", Desc: "clear"}, {Key: "↑↓", Desc: "move"}}
 	}
 	return []components.Hint{
-		{Key: "enter", Desc: "preview"}, {Key: "d", Desc: "DDL"}, {Key: "s", Desc: t.nsWord},
+		{Key: "enter", Desc: "preview"}, {Key: "d", Desc: "DDL"}, {Key: "u", Desc: "usql"}, {Key: "s", Desc: t.nsWord},
 		{Key: "a", Desc: "system " + t.nsWord + "s"}, {Key: "y", Desc: "copy name"},
 	}
 }
+
+// Handoff implements workspace.Handoffer: `u` opens usql on the
+// connection (SPEC §6.7).
+func (t *Tables) Handoff() workspace.HandoffMsg { return workspace.HandoffMsg{} }
 
 // Help implements workspace.Tab.
 func (t *Tables) Help() []components.HelpSection {

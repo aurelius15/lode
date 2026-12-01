@@ -17,6 +17,7 @@ import (
 	"github.com/aurelius15/lode/internal/backend/kafka"
 	"github.com/aurelius15/lode/internal/config"
 	"github.com/aurelius15/lode/internal/decode"
+	"github.com/aurelius15/lode/internal/handoff"
 	"github.com/aurelius15/lode/internal/tui/session"
 	"github.com/aurelius15/lode/internal/tui/theme"
 	"github.com/aurelius15/lode/internal/tui/workspace"
@@ -104,6 +105,13 @@ func errText(err error) string {
 
 // errCancelled marks loads the user cancelled.
 var errCancelled = errors.New("cancelled — r retries")
+
+// kcatCmd asks the app to hand the terminal to kcat on a topic, partition
+// and start position (SPEC §6.7).
+func kcatCmd(topic string, partition int32, start kafka.Start) tea.Cmd {
+	spec := handoff.KcatSpec{Topic: topic, Partition: partition, Start: start}
+	return func() tea.Msg { return workspace.HandoffMsg{Kcat: &spec} }
+}
 
 func copyCmd(s string) tea.Cmd {
 	return func() tea.Msg { return workspace.CopyMsg{Text: s} }

@@ -27,4 +27,4 @@
 │                                                                     │                                                │
 │                                                                     │                                                │
 └─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────┘
-                  t topic · f stop · o start · P partition · space pause · e export · y copy value · p produce · ? help 
+         t topic · f stop · o start · P partition · space pause · e export · y copy value · p produce · k kcat · ? help 

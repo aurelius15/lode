@@ -27,4 +27,4 @@
 │                                                                     │                                                │
 │                                                                     │                                                │
 └─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────┘
- read-only connection: producing is disabled (set readonly: false to allow it)                  enter messages · ? help 
+ read-only connection: producing is disabled (set readonly: false to allow it)         enter messages · k kcat · ? help 

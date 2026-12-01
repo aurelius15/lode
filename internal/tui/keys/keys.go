@@ -27,6 +27,13 @@ var (
 	Tab2     = key.NewBinding(key.WithKeys("2"))
 	Tab3     = key.NewBinding(key.WithKeys("3"))
 	Tab4     = key.NewBinding(key.WithKeys("4"))
+	// Switch opens the quick-switch overlay (SPEC §6.2).
+	Switch = key.NewBinding(key.WithKeys("ctrl+o"), key.WithHelp("ctrl+o", "switch connection"))
+	// Handoff opens usql / redis-cli on the connection (SPEC §6.7).
+	Handoff = key.NewBinding(key.WithKeys("u"), key.WithHelp("u", "usql / redis-cli"))
+	// Kcat opens kcat on the Kafka Topics and Messages tabs (SPEC §6.7);
+	// there it takes precedence over k for "up".
+	Kcat = key.NewBinding(key.WithKeys("k"), key.WithHelp("k", "kcat"))
 )
 
 // List and grid bindings (SPEC §6.1).

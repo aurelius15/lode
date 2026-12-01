@@ -1,0 +1,30 @@
+ ● orders-prod  postgres 16.4  PROD   READ-ONLY                                   1 Tables  2 Query  3 Activity  4 Info 
+┌ public · 5 tables ──────────────────────────────────────────────────┬ public.orders ─────────────────────────────────┐
+│ / filter                                                            │ table · ≈ 1.2M rows · 840 MB                   │
+│   name ▲          kind      rows≈    size                           │ COLUMNS                                        │
+│   events_log      table       230   48 kB                           │ id          bigint         PK  identity always │
+│   order_items     table      4.8M  2.1 GB                           │ user_id     bigint         not null  fk ix     │
+│ ▸ orders          table      1.2M  840 MB                           │ status      text           not null  ix  defa… │
+│   users           table       120   64 kB                           │ total       numeric(10,2)                      │
+│   v_order_totals  view          –       –                           │ created_at  timestamptz    not null  ix  defa… │
+│                                                                     │ meta        json                               │
+│                        ╭────────────────────────────────────────────────────────────────────╮                        │
+│                        │  switch connection                                                 │ary                     │
+│                        │  > dev▌                                                            │dx  (status, created_a… │
+│                        │                                                                    │er_id)                  │
+│                        │  ▸ ● billing-dev  mariadb     DEV                                  │                        │
+│                        │    ● legacy-db    postgres    DEV                                  │s(id)                   │
+│                        │                                                                    │                        │
+│                        │  enter open · esc close                                            │r_id) → (id)            │
+│                        ╰────────────────────────────────────────────────────────────────────╯                        │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+└─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────┘
+                                    enter preview · d DDL · u usql · s schema · a system schemas · y copy name · ? help 

@@ -16,6 +16,7 @@ import (
 
 	"github.com/aurelius15/lode/internal/backend"
 	"github.com/aurelius15/lode/internal/config"
+	"github.com/aurelius15/lode/internal/handoff"
 	"github.com/aurelius15/lode/internal/tui/components"
 	"github.com/aurelius15/lode/internal/tui/home"
 	"github.com/aurelius15/lode/internal/tui/kafkaws"
@@ -74,6 +75,14 @@ type Options struct {
 	StateDir string
 	// Now is the clock for default export file names; time.Now when nil.
 	Now func() time.Time
+	// Secret resolves a connection's password for hand-offs (usql,
+	// redis-cli, kcat). Nil: hand-offs run without a password.
+	Secret SecretFunc
+	// Handoff is the system environment of hand-offs (PATH lookup,
+	// temporary directory, environment); the zero value is the real one.
+	Handoff handoff.Env
+	// Exec hands the terminal to a hand-off tool; tea.Exec when nil.
+	Exec ExecFunc
 }
 
 // Model is the root Bubble Tea model.
@@ -89,6 +98,11 @@ type Model struct {
 	help          bool
 	helpScroll    int
 	width, height int
+
+	// switcher is the ctrl+o overlay; nil when closed.
+	switcher *switcher
+	// recent lists the workspaces shown, most recent first.
+	recent []string
 
 	// initCmd starts the first checks. It is built in New because Init has a
 	// value receiver and cannot keep state changes.
@@ -142,6 +156,7 @@ func New(o Options) Model {
 			ws := m.newWorkspace(*c, o.Tab)
 			m.workspaces[c.Name] = ws
 			m.active = c.Name
+			m.recent = []string{c.Name}
 			show = ws.Show()
 		}
 	}
@@ -169,7 +184,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleKey(msg)
 
 	case tea.MouseMsg:
-		if m.help {
+		if m.help || m.switcher != nil {
 			return m, nil
 		}
 		if ws := m.current(); ws != nil {
@@ -214,6 +229,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.loadConfig("config saved")
 
+	case workspace.HandoffMsg:
+		return m, m.handoff(msg)
+
+	case handoffReadyMsg:
+		return m, m.handoffReady(msg)
+
+	case handoffDoneMsg:
+		m.handoffDone(msg)
+		return m, nil
+
 	case home.CopyMsg:
 		return m, m.copy(msg.Text)
 
@@ -254,6 +279,16 @@ func copiedMessage(text string) string {
 }
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// The quick switcher takes every key while open; ctrl+o opens it from
+	// anywhere, also while a text input has focus (SPEC §6.2).
+	if m.switcher != nil {
+		return m, m.switcherKey(msg)
+	}
+	if key.Matches(msg, keys.Switch) {
+		m.help = false
+		m.openSwitcher()
+		return m, nil
+	}
 	// ctrl+c cancels the visible view's running load; with nothing to
 	// cancel it quits (SPEC §6.2). Home-screen checks are background work,
 	// not a user operation.
@@ -367,6 +402,7 @@ func (m *Model) open(name string) tea.Cmd {
 		m.workspaces[name] = ws
 	}
 	m.active = name
+	m.touchRecent(name)
 	m.log.Debug("open workspace", "conn", name)
 	return ws.Show()
 }
@@ -535,12 +571,18 @@ func (m Model) View() string {
 	} else {
 		base = m.home.View()
 	}
-	if m.help {
+	switch {
+	case m.switcher != nil:
+		return components.Overlay(base, m.switcherBox(), m.width, m.height)
+	case m.help:
 		box, _ := m.helpBox()
 		return components.Overlay(base, box, m.width, m.height)
 	}
 	return base
 }
+
+// SwitcherOpen reports whether the ctrl+o overlay is shown.
+func (m Model) SwitcherOpen() bool { return m.switcher != nil }
 
 // ActiveWorkspace returns the open workspace name ("" on the home screen).
 func (m Model) ActiveWorkspace() string { return m.active }

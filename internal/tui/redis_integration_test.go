@@ -69,8 +69,8 @@ func TestIntegrationRedisWorkspaces(t *testing.T) {
 			m = drive(t, m, keyMsg("enter"))
 			requireView(t, m, "stream · 1,000 entries", "lode-seed-workers", "60", "900")
 			// The Console.
-			m = drive(t, m, keyMsg("2"), paste("HGETALL user:1:session"), keyMsg("enter"))
-			requireView(t, m, `"user_id" => "1"`, `"device" => "android"`)
+			m = drive(t, m, keyMsg("2"), paste("HGETALL user:3:session"), keyMsg("enter"))
+			requireView(t, m, `"user_id" => "3"`, `"device" => "ios"`)
 			m = drive(t, m, paste("KEYS *"), keyMsg("enter"))
 			requireView(t, m, "(refused) KEYS is blocked")
 		})

@@ -22,6 +22,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/aurelius15/lode/internal/config"
 )
 
 // Tools.
@@ -141,6 +143,30 @@ type Env struct {
 	TempDir string
 	// Environ is the base environment; os.Environ() when nil.
 	Environ []string
+}
+
+// Installed checks that the tool a connection type hands off to is on
+// PATH, as the constructors look it up (redis-cli, else valkey-cli), so
+// the UI can say how to install it before resolving a password (which
+// may prompt). The error is a *NotInstalledError.
+func Installed(e Env, t config.Type) error {
+	switch {
+	case t.IsSQL():
+		_, err := e.find(ToolUsql, UsqlFormula)
+		return err
+	case t == config.TypeRedis:
+		if _, err := e.find(ToolRedisCLI, RedisFormula); err == nil {
+			return nil
+		}
+		if _, err := e.find(ToolValkeyCLI, ValkeyFormula); err == nil {
+			return nil
+		}
+		return &NotInstalledError{Tool: ToolRedisCLI, Formula: RedisFormula}
+	case t == config.TypeKafka:
+		_, err := e.find(ToolKcat, KcatFormula)
+		return err
+	}
+	return fmt.Errorf("no hand-off tool for %q connections", t)
 }
 
 // find looks a tool up; any failure means it is not installed.

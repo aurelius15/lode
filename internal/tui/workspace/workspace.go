@@ -14,6 +14,7 @@ import (
 
 	"github.com/aurelius15/lode/internal/backend"
 	"github.com/aurelius15/lode/internal/config"
+	"github.com/aurelius15/lode/internal/handoff"
 	"github.com/aurelius15/lode/internal/tui/components"
 	"github.com/aurelius15/lode/internal/tui/keys"
 	"github.com/aurelius15/lode/internal/tui/status"
@@ -39,12 +40,33 @@ type TabMsg struct {
 	Msg tea.Msg
 }
 
+// HandoffMsg asks the app to hand the terminal to an external tool on the
+// workspace's connection (SPEC §6.7): usql (SQL) or redis-cli (Redis) for
+// `u`, kcat for `k` on the Kafka Topics and Messages tabs. Like CopyMsg it
+// goes to the app.
+type HandoffMsg struct {
+	// Conn is the connection's name; the app fills it in when "".
+	Conn string
+	// DB is the Redis database to open (standalone mode).
+	DB int
+	// Kcat is the topic and start position for kcat (Kafka only).
+	Kcat *handoff.KcatSpec
+}
+
+// Handoffer is implemented by a tab that knows how to open the
+// workspace's `u` tool (usql, redis-cli). The workspace asks the first
+// one when a tab does not use `u` itself.
+type Handoffer interface {
+	Handoff() HandoffMsg
+}
+
 // Tab is the content of one workspace tab.
 //
 // Commands returned by a tab run like any Bubble Tea command, and their
 // messages are routed back to the same tab (see Msg), so several open
-// workspaces never see each other's results. CopyMsg and GoHomeMsg go to
-// the app. Tabs must not use tea.Sequence (its message cannot be routed).
+// workspaces never see each other's results. CopyMsg, GoHomeMsg and
+// HandoffMsg go to the app. Tabs must not use tea.Sequence (its message
+// cannot be routed).
 type Tab interface {
 	// Key handles a key press and reports whether it used it; unused esc
 	// takes the user home.
@@ -263,6 +285,11 @@ func (m *Model) wrapTab(i int, t Tab, cmd tea.Cmd) tea.Cmd {
 			return out
 		case CopyMsg, GoHomeMsg:
 			return msg
+		case HandoffMsg:
+			if msg.Conn == "" {
+				msg.Conn = m.conn.Name
+			}
+			return msg
 		default:
 			return Msg{ws: m, tab: i, t: t, msg: msg}
 		}
@@ -317,8 +344,43 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	if !ok && key.Matches(msg, keys.Esc) {
 		return func() tea.Msg { return GoHomeMsg{} }
 	}
+	if !ok && key.Matches(msg, keys.Handoff) {
+		if h := m.handoffer(); h != nil {
+			hm := h.Handoff()
+			hm.Conn = m.conn.Name
+			return func() tea.Msg { return hm }
+		}
+	}
 	return m.wrap(m.active, cmd)
 }
+
+// handoffer returns the first tab that opens the workspace's `u` tool.
+func (m *Model) handoffer() Handoffer {
+	for _, t := range m.tabs {
+		if h, ok := t.(Handoffer); ok {
+			return h
+		}
+	}
+	return nil
+}
+
+// HandoffTool names the workspace's `u` tool ("usql", "redis-cli"), ""
+// when it has none.
+func (m *Model) HandoffTool() string {
+	if m.handoffer() == nil {
+		return ""
+	}
+	switch backend.KindOf(m.conn.Type) {
+	case backend.KindSQL:
+		return "usql"
+	case backend.KindRedis:
+		return "redis-cli"
+	}
+	return ""
+}
+
+// Visible reports whether the workspace is shown.
+func (m *Model) Visible() bool { return m.visible }
 
 func (m *Model) switchTo(i int) tea.Cmd {
 	if i == m.active {
@@ -434,10 +496,16 @@ func (m *Model) HelpSections() []components.HelpSection {
 	}
 	sections := []components.HelpSection{{Title: "Tabs", Keys: tabKeys}}
 	sections = append(sections, m.tabs[m.active].Help()...)
-	return append(sections, components.HelpSection{Title: "General", Keys: []components.Hint{
-		{Key: "h", Desc: "back to connections"},
-		{Key: "?", Desc: "toggle help"},
-		{Key: "q", Desc: "quit"},
-		{Key: "ctrl+c", Desc: "cancel loading; quit when idle"},
-	}})
+	general := []components.Hint{}
+	if tool := m.HandoffTool(); tool != "" {
+		general = append(general, components.Hint{Key: "u", Desc: "open " + tool + " on this connection"})
+	}
+	general = append(general,
+		components.Hint{Key: "ctrl+o", Desc: "switch connection"},
+		components.Hint{Key: "h", Desc: "back to connections"},
+		components.Hint{Key: "?", Desc: "toggle help"},
+		components.Hint{Key: "q", Desc: "quit"},
+		components.Hint{Key: "ctrl+c", Desc: "cancel loading; quit when idle"},
+	)
+	return append(sections, components.HelpSection{Title: "General", Keys: general})
 }

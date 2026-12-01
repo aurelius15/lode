@@ -210,6 +210,12 @@ func (t *Topics) Key(msg tea.KeyMsg) (tea.Cmd, bool) {
 				t.setNote(err.Error(), true)
 			}
 			return cmd, true
+		case key.Matches(msg, keys.Kcat):
+			// k opens kcat here (SPEC §6.6), not "up"; ↑ still moves.
+			if tp, ok := t.selected(); ok {
+				return kcatCmd(tp.Name, kafka.AllPartitions, kafka.Newest), true
+			}
+			return nil, true
 		case key.Matches(msg, keyInternal):
 			t.showInternal = !t.showInternal
 			return t.withSpinner(t.loadList()), true
@@ -326,7 +332,7 @@ func (t *Topics) Hints() []components.Hint {
 	if !t.prod.readOnly {
 		hs = append(hs, components.Hint{Key: "p", Desc: "produce"})
 	}
-	return append(hs, components.Hint{Key: "a", Desc: "internal topics"}, components.Hint{Key: "y", Desc: "copy name"})
+	return append(hs, components.Hint{Key: "k", Desc: "kcat"}, components.Hint{Key: "a", Desc: "internal topics"}, components.Hint{Key: "y", Desc: "copy name"})
 }
 
 // Help implements workspace.Tab.
@@ -339,10 +345,11 @@ func (t *Topics) Help() []components.HelpSection {
 		ks = append(ks, components.Hint{Key: "p", Desc: "produce a message"})
 	}
 	ks = append(ks,
+		components.Hint{Key: "k", Desc: "open kcat on the topic (from newest)"},
 		components.Hint{Key: "a", Desc: "show / hide internal topics"},
 		components.Hint{Key: "/", Desc: "filter (esc clears)"},
 		components.Hint{Key: "< > / S", Desc: "sort column / direction"},
-		components.Hint{Key: "↑↓ pgup pgdn g G", Desc: "move"},
+		components.Hint{Key: "↑↓ j pgup pgdn g G", Desc: "move (k is kcat here)"},
 		components.Hint{Key: "v", Desc: "toggle side panel"},
 		components.Hint{Key: "y", Desc: "copy topic name"},
 		components.Hint{Key: "r", Desc: "refresh"},
