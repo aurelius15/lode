@@ -1,0 +1,66 @@
+# Release: pushing a `v*` tag on a commit of main runs the full CI
+# (ci.yml), then goreleaser publishes the GitHub release (archives,
+# checksums, changelog) and, when the HOMEBREW_TAP_GITHUB_TOKEN secret
+# exists, the Homebrew cask in aurelius15/homebrew-tap. Without the secret
+# the tap step is skipped and the release still happens. See
+# docs/releasing.md.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+# Read-only by default; only the goreleaser job may write (the release).
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  on-main:
+    name: tag is on main
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: the tagged commit is on main
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::the tagged commit $GITHUB_SHA is not on main"
+            exit 1
+          fi
+
+  ci:
+    name: ci
+    needs: on-main
+    uses: ./.github/workflows/ci.yml
+
+  goreleaser:
+    name: goreleaser
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # create the release and upload its assets
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the changelog needs the previous tag
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Empty when the secret does not exist: the cask upload is
+          # skipped (skip_upload in .goreleaser.yaml).
+          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}

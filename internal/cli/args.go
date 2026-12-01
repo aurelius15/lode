@@ -35,24 +35,6 @@ type Invocation struct {
 	Names []string
 }
 
-// Usage is printed by `lode help` and on argument errors.
-const Usage = `lode — terminal UI for MySQL, MariaDB, PostgreSQL, Redis and Kafka
-
-Usage:
-  lode                         open the connection picker
-  lode <name> [--tab <tab>]    open a connection directly
-  lode ls                      list connections
-  lode check [name...]         connect and ping, exit 1 on any failure
-  lode config path | edit      print the config path / open it in $EDITOR
-  lode version                 print the version
-
-Flags:
-  --config <path>   config file (default $LODE_CONFIG, then ~/.config/lode/config.yaml)
-  --debug           write a debug log to ~/.local/state/lode/debug.log
-  --tab <tab>       tab to open with lode <name> (name or number)
-  -h, --help        show this help
-`
-
 // ErrUsage wraps argument errors.
 var ErrUsage = errors.New("usage")
 

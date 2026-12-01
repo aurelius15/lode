@@ -12,7 +12,7 @@ COMPOSE  := $(shell docker compose version >/dev/null 2>&1 && echo "docker compo
 export CGO_ENABLED := 0
 export LODE_TEST_PASSWORD ?= lode-test
 
-.PHONY: build test lint it it-up it-down it-logs seed clean ci tidy vet race cross vuln
+.PHONY: build test lint it it-up it-down it-logs seed clean ci tidy vet race cross vuln man release-check release-snapshot
 
 build:
 	go build -trimpath -ldflags '$(LDFLAGS)' -o $(BINARY) $(PKG)
@@ -47,6 +47,20 @@ cross:
 vuln:
 	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
+# lode(1), generated from the CLI's own definitions (tools/genman); not
+# committed: the release build generates it too.
+man:
+	go run ./tools/genman -o manpages/lode.1.gz -version $(VERSION) -date $(DATE)
+
+# goreleaser (https://goreleaser.com, v2): validate .goreleaser.yaml, or
+# build every archive, the checksums and the Homebrew cask into dist/
+# without publishing anything.
+release-check:
+	goreleaser check
+
+release-snapshot:
+	goreleaser release --snapshot --clean
+
 # Integration tests against the seeded services in testdata/docker-compose.yml.
 it: seed
 	go test -tags integration -count=1 ./...
@@ -77,4 +91,4 @@ it-logs:
 	$(COMPOSE) logs --no-color --tail 200
 
 clean:
-	rm -f $(BINARY)
+	rm -rf $(BINARY) dist manpages
