@@ -72,6 +72,9 @@ type Options struct {
 	Log *slog.Logger
 	// Now is the clock (subscription message times); time.Now when nil.
 	Now func() time.Time
+	// Refresh is the Activity tab's auto-refresh interval
+	// (defaults.refresh).
+	Refresh time.Duration
 }
 
 // shared is the workspace state both tabs see: the selected database.
@@ -110,6 +113,9 @@ func New(o Options) ([]workspace.Tab, workspace.Closer) {
 	}
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
+	}
+	if o.Refresh <= 0 {
+		o.Refresh = config.DefaultRefresh
 	}
 	sess := session.New(o.Conn, o.Open, o.Timeout)
 	sh := &shared{cluster: o.Conn.IsCluster(), db: o.Conn.RedisDB()}

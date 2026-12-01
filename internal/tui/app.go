@@ -398,6 +398,7 @@ func (m *Model) content(c config.Connection) ([]workspace.Tab, workspace.Closer)
 			ExportDir:  exportDir,
 			Home:       m.opts.HomeDir,
 			Now:        m.opts.Now,
+			Log:        m.log,
 		})
 	}
 	if k == backend.KindRedis {
@@ -410,6 +411,7 @@ func (m *Model) content(c config.Connection) ([]workspace.Tab, workspace.Closer)
 			Separator: m.home.Config().Defaults.RedisSeparator,
 			Log:       m.log,
 			Now:       m.opts.Now,
+			Refresh:   m.home.Config().Defaults.Refresh,
 		}
 		if m.opts.StateDir != "" {
 			o.HistoryDir = filepath.Join(m.opts.StateDir, "history")
@@ -431,6 +433,8 @@ func (m *Model) content(c config.Connection) ([]workspace.Tab, workspace.Closer)
 			Open:    m.opts.OpenSQL,
 			Timeout: m.home.Config().Defaults.Timeout,
 			Query:   q,
+			Refresh: m.home.Config().Defaults.Refresh,
+			Log:     m.log,
 		})
 	}
 	return workspace.Placeholders(m.theme, k), nil
@@ -462,9 +466,9 @@ func (m *Model) reload(cfg *config.Config, msg string) tea.Cmd {
 			if m.active == name {
 				m.active = ""
 			}
-		case !sameConn(ws.Conn(), *c) || cfg.Defaults.Timeout != old.Timeout ||
+		case !sameConn(ws.Conn(), *c) || cfg.Defaults.Timeout != old.Timeout || cfg.Defaults.Refresh != old.Refresh ||
 			c.Type.IsSQL() && cfg.Defaults.QueryRowLimit != old.QueryRowLimit ||
-			c.Type == config.TypeKafka && (cfg.Defaults.KafkaBuffer != old.KafkaBuffer || cfg.Defaults.Refresh != old.Refresh) ||
+			c.Type == config.TypeKafka && cfg.Defaults.KafkaBuffer != old.KafkaBuffer ||
 			c.Type == config.TypeRedis && (cfg.Defaults.RedisScanLimit != old.RedisScanLimit || cfg.Defaults.RedisSeparator != old.RedisSeparator):
 			// Changed (URL, password source, env, request timeout, row
 			// limit, …): fresh tabs that reconnect lazily; the old backend

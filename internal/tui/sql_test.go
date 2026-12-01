@@ -247,7 +247,8 @@ func TestReloadWithNewTimeoutResets(t *testing.T) {
 }
 
 // M5 review: a default only one kind uses resets only that kind's
-// workspaces (refresh and kafka_buffer: Kafka; query_row_limit: SQL).
+// workspaces (kafka_buffer: Kafka; query_row_limit: SQL). Since M7 every
+// kind has an auto-refreshing tab, so refresh resets them all.
 func TestReloadResetsOnlyAffectedKinds(t *testing.T) {
 	f := newFakes(nil)
 	kf := newKafkaFakes()
@@ -256,7 +257,6 @@ func TestReloadResetsOnlyAffectedKinds(t *testing.T) {
 	m = drive(t, openByFilter(t, m, "events-stage"), keyMsg("h"))
 
 	changed := loadFixture(t)
-	changed.Defaults.Refresh = 7 * time.Second
 	changed.Defaults.KafkaBuffer = 42
 	m.opts.Reload = func(string) *config.Config { return changed }
 	m = drive(t, m, keyMsg("r"))
@@ -264,12 +264,12 @@ func TestReloadResetsOnlyAffectedKinds(t *testing.T) {
 		t.Fatal("a Kafka-only default reset the SQL workspace")
 	}
 	if !kf.last(t, "events-stage").Closed() {
-		t.Fatal("a new refresh interval should reset the Kafka workspace")
+		t.Fatal("a new buffer size should reset the Kafka workspace")
 	}
 
 	m = drive(t, openByFilter(t, m, "events-stage"), keyMsg("h"))
 	rowLimit := loadFixture(t)
-	rowLimit.Defaults.Refresh, rowLimit.Defaults.KafkaBuffer = changed.Defaults.Refresh, changed.Defaults.KafkaBuffer
+	rowLimit.Defaults.KafkaBuffer = changed.Defaults.KafkaBuffer
 	rowLimit.Defaults.QueryRowLimit = 7
 	m.opts.Reload = func(string) *config.Config { return rowLimit }
 	_ = drive(t, m, keyMsg("r"))
@@ -278,6 +278,17 @@ func TestReloadResetsOnlyAffectedKinds(t *testing.T) {
 	}
 	if !f.all("orders-prod")[0].Closed() {
 		t.Fatal("query_row_limit should reset the SQL workspace")
+	}
+
+	m = drive(t, openByFilter(t, m, "orders-prod"), keyMsg("h"))
+	m = drive(t, openByFilter(t, m, "events-stage"), keyMsg("h"))
+	refresh := loadFixture(t)
+	refresh.Defaults.KafkaBuffer, refresh.Defaults.QueryRowLimit = rowLimit.Defaults.KafkaBuffer, rowLimit.Defaults.QueryRowLimit
+	refresh.Defaults.Refresh = 7 * time.Second
+	m.opts.Reload = func(string) *config.Config { return refresh }
+	_ = drive(t, m, keyMsg("r"))
+	if !kf.last(t, "events-stage").Closed() || !f.all("orders-prod")[1].Closed() {
+		t.Fatal("a new refresh interval should reset SQL and Kafka workspaces")
 	}
 }
 

@@ -7,6 +7,7 @@ package kafkaws
 
 import (
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -59,6 +60,9 @@ type Options struct {
 	// Now is the clock (time column, export file names); time.Now when
 	// nil.
 	Now func() time.Time
+	// Log receives debug events (connection name and action only, never
+	// secrets). Nil discards them.
+	Log *slog.Logger
 }
 
 // New returns the Kafka workspace tabs — Topics, Messages, Groups and a
@@ -72,6 +76,9 @@ func New(o Options) ([]workspace.Tab, workspace.Closer) {
 	}
 	if o.Refresh <= 0 {
 		o.Refresh = config.DefaultRefresh
+	}
+	if o.Log == nil {
+		o.Log = slog.New(slog.DiscardHandler)
 	}
 	sess := session.New(o.Conn, o.Open, o.Timeout)
 	msgs := NewMessages(o, sess)
