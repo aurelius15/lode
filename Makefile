@@ -13,10 +13,17 @@ COMPOSE  := $(shell docker compose version >/dev/null 2>&1 && echo "docker compo
 export CGO_ENABLED := 0
 export LODE_TEST_PASSWORD ?= lode-test
 
-.PHONY: build test lint it it-up it-down it-logs seed clean ci tidy vet race cross vuln man release-check release-snapshot release-dry demo
+.PHONY: build install test lint it it-up it-down it-logs seed clean ci tidy vet race cross vuln man release-check release-snapshot release-dry demo
 
 build:
 	go build -trimpath -ldflags '$(LDFLAGS)' -o $(BINARY) $(PKG)
+
+# The binary and lode(1) under PREFIX (e.g. `make install PREFIX=~/.local`).
+PREFIX ?= /usr/local
+install: build
+	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/man/man1
+	install -m 0755 $(BINARY) $(DESTDIR)$(PREFIX)/bin/$(BINARY)
+	go run ./tools/genman -o $(DESTDIR)$(PREFIX)/share/man/man1/lode.1 -version $(VERSION) -date $(DATE)
 
 test:
 	go test ./...
@@ -55,7 +62,7 @@ man:
 	go run ./tools/genman -o manpages/lode.1.gz -version $(VERSION) -date $(DATE)
 
 # goreleaser (https://goreleaser.com, v2): validate .goreleaser.yaml, or
-# build every archive, the checksums and the Homebrew cask into dist/
+# build every archive and the checksums into dist/
 # without publishing anything.
 release-check:
 	goreleaser check

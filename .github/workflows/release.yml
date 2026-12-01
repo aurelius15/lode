@@ -1,9 +1,7 @@
 # Release: pushing a `v*` tag on a commit of main runs the full CI
-# (ci.yml), then goreleaser publishes the GitHub release (archives,
-# checksums, changelog) and, when the HOMEBREW_TAP_GITHUB_TOKEN secret
-# exists, the Homebrew cask in aurelius15/homebrew-tap. Without the secret
-# the tap step is skipped and the release still happens. See
-# docs/releasing.md.
+# (ci.yml), then goreleaser publishes the (private) GitHub release:
+# archives, checksums, changelog. Homebrew installs come from
+# Formula/lode.rb, which must name the tag. See docs/releasing.md.
 name: Release
 
 on:
@@ -34,6 +32,12 @@ jobs:
             echo "::error::the tagged commit $GITHUB_SHA is not on main"
             exit 1
           fi
+      - name: the Homebrew formula names this tag
+        run: |
+          if ! grep -qF "tag: \"$GITHUB_REF_NAME\"" Formula/lode.rb; then
+            echo "::error::Formula/lode.rb does not name $GITHUB_REF_NAME (bump its tag: before tagging)"
+            exit 1
+          fi
 
   ci:
     name: ci
@@ -61,6 +65,3 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Empty when the secret does not exist: the cask upload is
-          # skipped (skip_upload in .goreleaser.yaml).
-          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}

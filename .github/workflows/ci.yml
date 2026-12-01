@@ -57,8 +57,8 @@ jobs:
 
   # Cold cross-compiles of four platforms are slow; run them in parallel.
   # The goreleaser snapshot reuses the warm build cache (seconds): it
-  # checks .goreleaser.yaml and builds the archives, the man page and the
-  # Homebrew cask exactly as a release would, without publishing.
+  # checks .goreleaser.yaml and builds the archives and the man page
+  # exactly as a release would, without publishing.
   cross:
     name: cross
     runs-on: ubuntu-latest

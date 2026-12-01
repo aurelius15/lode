@@ -29,7 +29,8 @@ How lode is built, tested and shipped. The product spec is
 | `make seed` | Start the services and (re)load the sample data: `testdata/seed` for SQL, `tools/kafkaseed` for Kafka, `tools/redisseed` for Redis, Valkey and the cluster (idempotent) |
 | `make it-down` / `make it-logs` | Stop the services / show their logs |
 | `make man` | Generate `manpages/lode.1.gz` from the CLI's own definitions (`tools/genman`; not committed) |
-| `make release-check` / `make release-snapshot` | `goreleaser check` / build every archive, checksums and the Homebrew cask into `dist/` without publishing |
+| `make install` | build, then install `lode` and `lode(1)` under `PREFIX` (default `/usr/local`) |
+| `make release-check` / `make release-snapshot` | `goreleaser check` / build every archive and the checksums into `dist/` without publishing |
 | `make demo` | Re-record `docs/demo.gif` from `docs/demo.tape` with vhs against the seeded services |
 
 Refresh golden files after an intended UI change, then read the diff:

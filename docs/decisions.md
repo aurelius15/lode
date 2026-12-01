@@ -1398,24 +1398,28 @@ from it. Newest milestone last.
   (merge commits excluded); `prerelease: auto`. Snapshot versions are
   `<next patch>-snapshot-<commit>` (no `+`, which some URL handling turns
   into a space).
-- **Homebrew cask, not formula.** goreleaser deprecated `brews` in v2.10
-  (and `goreleaser check` flags it) in favour of `homebrew_casks` for
-  pre-built binaries, so lode ships a cask in `aurelius15/homebrew-tap`
-  (`Casks/lode.rb`; `brew install aurelius15/tap/lode` still works).
-  Consequences: no `test do` block (the brief asked for a formula test
-  `lode --version`; the release checklist and M8's local install run it
-  instead), the man page is the cask's `manpage` stanza instead of
-  `man1.install`, and the macOS binary — unsigned — is un-quarantined by a
-  `postflight_steps` `xattr -dr com.apple.quarantine` (goreleaser's
-  `hooks.post.install_steps`; the old Ruby `postflight` hook is
-  deprecated too). The cask also has Linux URLs; Homebrew on Linux may or
-  may not install casks, so Linux users are pointed at the archives and
-  `go install`.
-- **Tap token is optional.** `repository.token` is
-  `{{ index .Env "HOMEBREW_TAP_GITHUB_TOKEN" }}` and `skip_upload` is
-  `true` when it is empty (`index` instead of `.Env.X`, which fails on a
-  missing variable) and `auto` (skip pre-releases) otherwise, so a release
-  without the secret publishes everything except the tap.
+- **Private repository; source formula in this repository** (owner's
+  decision after the PR opened; supersedes the first M8 design, a
+  goreleaser cask in a public `aurelius15/homebrew-tap` with a token).
+  Homebrew downloads bottles, casks and archive URLs anonymously, so from
+  a private repository they 404 for everyone, the owner included; a public
+  tap does not change that. A formula whose `url` / `head` is
+  `ssh://git@github.com/aurelius15/lode.git` (`using: :git`) is fetched
+  with the user's own SSH key, so lode ships `Formula/lode.rb` here and
+  the repository is its own tap (`brew tap aurelius15/lode
+  git@github.com:aurelius15/lode.git`). The formula builds with Go
+  (`depends_on "go" => :build`, `CGO_ENABLED=0`, the release ldflags with
+  the commit and its date from git) and installs `lode(1)` from
+  `tools/genman`; `test do` runs `lode --version`. No second repository,
+  token or secret; a locally built binary is not quarantined, so the
+  unsigned binary needs no `xattr` step. The release bumps the formula's
+  `tag:` in a PR before tagging; `release.yml` refuses a tag the formula
+  does not name. goreleaser still builds the archives and checksums on
+  the (private) GitHub release for `gh release download`; its
+  `homebrew_casks` entry is gone. Verified on macOS arm64: `brew install
+  --HEAD` from a temporary tap fetched the branch over SSH, built in 34 s,
+  `lode --version`, `man lode` and `brew test` passed. Also `make install`
+  (`PREFIX`, default `/usr/local`) for clones.
 - **Release workflow** (`release.yml`): `v*` tags only; job 1 checks the
   tagged commit is on `main`, job 2 calls `ci.yml` (now also
   `workflow_call`) so the full CI — integration and macOS included — must

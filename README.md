@@ -14,23 +14,27 @@ Terminal UI for MySQL, MariaDB, PostgreSQL, Redis/Valkey and Apache Kafka — pi
 
 ## Install
 
-**Homebrew** (macOS; once the tap is published):
+The repository is private: every option needs read access to it, and Homebrew and `go install` use your SSH key on GitHub.
+
+**Homebrew** (macOS, Linux) — the repository is its own tap; the formula builds from source with Go:
 
 ```sh
-brew install aurelius15/tap/lode
+brew tap aurelius15/lode git@github.com:aurelius15/lode.git
+brew install aurelius15/lode/lode          # latest release
+brew install --HEAD aurelius15/lode/lode   # main
 ```
 
 **Go** 1.27.4+:
 
 ```sh
-go install github.com/aurelius15/lode/cmd/lode@latest
+GOPRIVATE=github.com/aurelius15/* go install github.com/aurelius15/lode/cmd/lode@latest
 ```
 
-(While the repository is private, `go install` needs `GOPRIVATE=github.com/aurelius15/*` and git access to it.)
+(git must reach GitHub over SSH: `git config --global url."git@github.com:".insteadOf "https://github.com/"`.)
 
-**Release archives**: download `lode_<version>_<os>_<arch>.tar.gz` for darwin / linux × arm64 / amd64 from the [releases](https://github.com/aurelius15/lode/releases) page, check it against `checksums.txt`, and put `lode` on your `PATH` (`manpages/lode.1.gz` goes to a `man1` directory). On macOS, a binary downloaded with a browser is quarantined: `xattr -d com.apple.quarantine lode`.
+**Release archives**: `gh release download <tag> --repo aurelius15/lode` fetches `lode_<version>_<os>_<arch>.tar.gz` for darwin / linux × arm64 / amd64 and `checksums.txt`; put `lode` on your `PATH` (`manpages/lode.1.gz` goes to a `man1` directory). On macOS, a binary downloaded with a browser is quarantined: `xattr -d com.apple.quarantine lode`.
 
-**From source**: `make build` (needs Go; `CGO_ENABLED=0`).
+**From a clone**: `make install` (binary and man page under `PREFIX`, default `/usr/local`; needs Go, `CGO_ENABLED=0`).
 
 `lode --version` prints the version, commit and build date; `man lode` has the full reference.
 
@@ -163,7 +167,7 @@ v1 is feature-complete (SPEC §10):
 make ci                # tidy, vet, lint, test, race, build, cross-compile, govulncheck, goreleaser dry run
 make it                # seed testdata/docker-compose.yml and run the integration tests
 make man               # manpages/lode.1.gz, generated from the CLI's own definitions
-make release-snapshot  # goreleaser: archives, checksums, Homebrew cask in dist/ (no publishing)
+make release-snapshot  # goreleaser: archives and checksums in dist/ (no publishing)
 make demo              # re-record docs/demo.gif with vhs
 go test ./internal/tui/... -run Golden -update   # refresh golden files
 ```
