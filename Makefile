@@ -57,12 +57,17 @@ it-up:
 # Sample data (SPEC §9). Idempotent: the SQL scripts drop and recreate what
 # they own (their clients run inside the containers and read the password
 # from the container's own environment); tools/kafkaseed creates missing
-# Kafka topics, fills empty ones and commits the lagging group.
+# Kafka topics, fills empty ones and commits the lagging group;
+# tools/redisseed rewrites its keys on Redis, Valkey (password from the
+# environment, never argv) and the cluster.
 seed: it-up
 	$(COMPOSE) exec -T postgres psql -q -v ON_ERROR_STOP=1 -U lode -d lode < testdata/seed/postgres.sql
 	$(COMPOSE) exec -T mysql sh -c 'MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --silent' < testdata/seed/mysql.sql > /dev/null
 	$(COMPOSE) exec -T mariadb sh -c 'MYSQL_PWD="$$MARIADB_ROOT_PASSWORD" exec mariadb -uroot --batch --silent' < testdata/seed/mysql.sql > /dev/null
 	go run ./tools/kafkaseed -brokers localhost:19092
+	go run ./tools/redisseed -url redis://localhost:16379/0
+	go run ./tools/redisseed -url redis://default@localhost:16380/0 -password-env LODE_TEST_PASSWORD
+	go run ./tools/redisseed -url redis://localhost:17000 -cluster
 
 it-down:
 	$(COMPOSE) down -v
