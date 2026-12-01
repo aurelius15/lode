@@ -144,8 +144,8 @@ func (c *Client) Check(ctx context.Context, args []string) (Plan, error) {
 		p.Sub = map[string]SubKind{"subscribe": SubChannels, "psubscribe": SubPatterns, "ssubscribe": SubShard}[cmd]
 		return p, nil
 	case "select":
-		db, err := strconv.Atoi(strings.TrimSpace(argOr(args, 1)))
-		if len(args) != 2 || err != nil || db < 0 {
+		db, ok := selectDB(args)
+		if !ok {
 			p.Kind, p.Reason = PlanBlocked, "usage: SELECT <db>"
 			return p, nil
 		}
@@ -158,11 +158,13 @@ func (c *Client) Check(ctx context.Context, args []string) (Plan, error) {
 	return p, nil
 }
 
-func argOr(args []string, i int) string {
-	if i < len(args) {
-		return args[i]
+// selectDB parses SELECT's database number.
+func selectDB(args []string) (int, bool) {
+	if len(args) != 2 {
+		return 0, false
 	}
-	return ""
+	db, err := strconv.Atoi(strings.TrimSpace(args[1]))
+	return db, err == nil && db >= 0
 }
 
 // readOnlyCheck returns why args must not run on this read-only
@@ -173,12 +175,12 @@ func (c *Client) readOnlyCheck(ctx context.Context, args []string) (string, erro
 	switch {
 	case ctx.Err() != nil:
 		return "", ctx.Err()
-	case err != nil && strings.HasPrefix(err.Error(), "unknown command"):
-		return err.Error() + suffix, nil
-	case err != nil:
-		return "cannot check " + CommandName(args) + "'s flags (" + err.Error() + ")" + suffix, nil
+	case err == nil:
+		return readOnlyReason(args, f), nil
+	case strings.HasPrefix(err.Error(), "unknown command"):
+		return err.Error() + suffix, nil //nolint:nilerr // refused: the failure is the reason
 	}
-	return readOnlyReason(args, f), nil
+	return "cannot check " + CommandName(args) + "'s flags (" + err.Error() + ")" + suffix, nil
 }
 
 // Exec implements Console.

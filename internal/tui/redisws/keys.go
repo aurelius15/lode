@@ -153,14 +153,6 @@ var (
 	_ workspace.Labeled = (*Keys)(nil)
 )
 
-// Columns of the list.
-const (
-	colKey = iota
-	colType
-	colTTL
-	colSize
-)
-
 // NewKeys returns the Keys tab.
 func NewKeys(o Options, sess *Session, sh *shared) *Keys {
 	t := o.Theme

@@ -48,8 +48,9 @@ func main() {
 	pwEnv := flag.String("password-env", "", "read the password from this environment variable")
 	flag.Parse()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	if err := run(ctx, *url, *cluster, *pwEnv); err != nil {
+	err := run(ctx, *url, *cluster, *pwEnv)
+	cancel()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "redisseed:", err)
 		os.Exit(1)
 	}

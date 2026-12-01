@@ -33,7 +33,7 @@ func TestSplitArgs(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil || !slices.Equal(got, want) && !(len(got) == 0 && len(want) == 0) {
+		if err != nil || len(got)+len(want) > 0 && !slices.Equal(got, want) {
 			t.Errorf("SplitArgs(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}

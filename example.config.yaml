@@ -9,8 +9,10 @@
 # MariaDB. kafka-local has the topics from tools/kafkaseed (lode.orders,
 # lode.logs, lode.binary, lode.users.cdc, lode.paging) and two Empty
 # consumer groups with lag (lode-seed-lagging, lode-seed-reset) to try the
-# offset reset wizard on. Every host is localhost; passwords come from env:
-# or cmd: sources.
+# offset reset wizard on. redis-local, valkey-local and redis-cluster have
+# the keys from tools/redisseed (every type, large ones, a stream with a
+# consumer group, TTLs, user:<n>:… prefixes for the tree view). Every host is
+# localhost; passwords come from env: or cmd: sources.
 
 defaults:
   query_row_limit: 1000

@@ -842,3 +842,195 @@ from it. Newest milestone last.
   a short-lived franz-go group member.
 - Goldens set `defaults.refresh` to an hour so no refresh (and no trend
   arrow) can land in them.
+
+## M6 — Redis Keys tab and Console
+
+### Backend (`internal/backend/redis`)
+
+- **Interface.** `redis.Redis` embeds `Browser` (`Scan`, `Meta`, `Value`,
+  `SetTTL`, `Delete`, `SelectDB`) and `Console` (`Check`, `Exec`,
+  `Flags`, `Commands`, `Subscribe`) plus `IsCluster`, `ReadOnly`, `DB`.
+  M7 adds `Info`, `Clients`, `SlowLog`, `Latency`, `KillClient` and big
+  keys as a further embedded interface. `Check` and `Commands` are
+  additions to the SPEC sketch: `Check` turns a command into a plan (run,
+  blocked, read-only refusal, confirm, subscribe, select) so the UI and
+  `Exec` share one policy. The UI depends only on the interface; its tests
+  run the real backend on miniredis.
+- **No `KEYS`, ever.** `Scan` runs one `SCAN … MATCH … COUNT 500` step per
+  call; in cluster mode one step on every master in parallel
+  (`ForEachMaster`), with a cursor per master address, merged in address
+  order. A master that disappears mid-scan is finished; a new one starts at
+  0. The UI drops repeated keys (SCAN may return a key twice). Unit tests
+  record every command sent (a go-redis hook) and the integration tests
+  compare `INFO commandstats` before and after browsing.
+- **Meta** pipelines `TYPE`, `PTTL` and `MEMORY USAGE key SAMPLES 0` (key
+  position set explicitly so cluster pipelines route it). A failing
+  `MEMORY USAGE` (ACL, managed services, miniredis) leaves the size
+  unknown (`–`); `TYPE none` / `PTTL -2` mark a key that is gone.
+- **Values** read one page at a time: strings with `STRLEN` + `GETRANGE`
+  (the first 256 KiB; the view says when it is cut), hashes and sets with
+  `HSCAN` / `SSCAN` (steps until 100 items or the end; small listpack
+  values come back whole), lists with `LRANGE` windows, sorted sets with
+  `ZRANGE … WITHSCORES` windows (in score order, instead of the `ZSCAN`
+  cursor the spec names: same cost, ordered pages), streams newest first
+  with `XREVRANGE` and an exclusive `(id` bound for the next page (Redis
+  6.2+), plus `XINFO GROUPS` on the first page (lag `–` before Redis 7),
+  RedisJSON documents with `JSON.GET` (type `ReJSON-RL`, shown as `json`).
+  Stream entries are read with `Do` so field order survives. Other types
+  (time series, vector sets, module types) say "use the Console".
+- **`SelectDB`** builds a new client for the database (a pool cannot
+  `SELECT` each connection) and swaps it in after a `PING`; a failed switch
+  (`DB index is out of range`) keeps the current DB. Cluster mode refuses.
+- **Writes on read-only connections are refused by the backend too**:
+  `SetTTL`, `Delete` and `Exec` return `ErrReadOnly` (`Exec` re-runs the
+  checks), so a UI bug cannot write.
+- **Command flags** come from one `COMMAND` (not `COMMAND INFO` per
+  command): cached per connection, also the completion list, and it works
+  on every server (miniredis answers every `COMMAND` form with the full
+  list). Subcommands (Redis 7: `config|set`) are looked up first, so
+  `CONFIG GET` and `CONFIG SET` are judged on their own flags. A failed
+  read is not cached.
+- **Read-only refusal** (SPEC §6.5): flags `write`, `admin`,
+  `may_replicate` or ACL categories `@write`, `@admin`, `@dangerous`;
+  `EVAL`, `EVALSHA`, `FCALL` always (use the `_RO` variants); every
+  command of the confirmation list (`SCRIPT FLUSH` carries no write flag);
+  unknown commands and commands whose flags cannot be read (an ACL user
+  without `COMMAND`) — the README's read-only ACL example includes
+  `+@connection` for that. `CLIENT LIST`, `CONFIG GET` and `INFO` are
+  `admin` / `dangerous`, so they are refused too; `PUBLISH` is allowed (no
+  write flag).
+- **Blocked always**: `MONITOR`, `SHUTDOWN`, `DEBUG`, `KEYS` (pointing to
+  the Keys tab), `SYNC`, `PSYNC`. The console runs each command on a
+  pooled connection, so commands that change one connection's state are
+  refused with that reason: `MULTI` / `EXEC` / `DISCARD` / `WATCH` /
+  `UNWATCH`, `AUTH`, `HELLO`, `RESET`, `QUIT`, `READONLY` / `READWRITE`,
+  `ASKING`, `UNSUBSCRIBE` (esc leaves a subscription) and
+  `CLIENT REPLY | TRACKING | CACHING | NO-EVICT | NO-TOUCH`. `SELECT n`
+  switches the workspace's DB (Keys follows); cluster mode refuses it.
+- **Replies** keep RESP3 types (go-redis negotiates RESP3): maps, doubles,
+  booleans, big numbers, nulls. go-redis decodes sets like arrays and
+  status replies like bulk strings, so `SMEMBERS` / `SINTER` / `SUNION` /
+  `SDIFF` / `SPOP n` are shown as sets and `OK`, `TYPE` and a bare `PING`
+  as statuses; go-redis maps have no order, so map keys are sorted.
+  Blocking commands are limited by `defaults.timeout` (go-redis read
+  timeout); a timed-out `BLPOP 0` reports a timeout.
+- **`Subscribe`** waits for the server's confirmation (so a refusal is an
+  error), then forwards messages from go-redis's channel until the context
+  ends, closing the `PubSub` (unsubscribe) and its channel; unit and
+  integration tests check that no goroutine is left and that `SUBSCRIBE`,
+  `PSUBSCRIBE` and `SSUBSCRIBE` (cluster: routed by slot) deliver.
+- `ParseTTL` accepts `90s`, `15m`, `2h`, `1d`, `1d12h` or whole seconds;
+  `0` removes the TTL (`PERSIST`).
+- No new dependencies.
+
+### Keys tab (`internal/tui/redisws`)
+
+- **Pattern:** `/` edits the `MATCH` glob in the list's filter row
+  (`splitlist` external filter + a hint, "match pattern (glob)"); `enter`
+  scans with it, `esc` goes back to `*`. The title shows
+  `keys · match user:* · 2,140 scanned` (`· more` while the scan is not
+  complete, `· limit` at the cap, `· tree`); the status bar repeats the
+  pattern and count with `complete` / `m scans more`.
+- **Paging:** the list starts in SCAN order (sorting stays available with
+  `<` `>` `S`); the next page (≥ 500 keys) is scanned when the selection
+  is within two screens of the end. One request runs SCAN steps until it
+  has 500 keys, the scan ends or 1 s passed, so a sparse `MATCH` keeps
+  the UI responsive and is continued automatically while rows are needed.
+  At `defaults.redis_scan_limit` (10,000, configurable up to 1,000,000)
+  scanning stops with a note; `m` scans another limit's worth. A batch is
+  kept whole even past the limit (its cursor is beyond it). `ctrl+c` stops
+  scanning (`m` continues, `r` starts over).
+- **Meta for visible rows only** (SPEC §6.5): after a move, the keys on
+  screen without type / TTL / size are read in one pipeline (debounced);
+  rows scrolled away keep what they had. TTLs show the largest whole unit
+  at the time they were read (`45s`, `23m`, `5h`, `3d`); `T` and `r`
+  re-read them.
+- **Tree** (`t`): keys grouped by `defaults.redis_separator` (`:`; up to
+  8 characters), branches first then keys, each sorted by name, with key
+  counts per branch (of the loaded keys); `+` / `−` mark closed / open
+  branches. `enter` or `→` opens a branch, `←` closes it or the branch
+  holding the selection. Switching to the tree opens the branches down to
+  the selected key. Sorting is off in the tree (`splitlist.SetSortable`).
+  The tree keeps loading pages while its rows near the end, like the list.
+- **Side panel** by type: a summary line (`hash · 150 fields · TTL 23m ·
+  mem 384 B`), then hash field / value, list index / value, set members,
+  zset score / member, stream groups (consumers, pending, lag) then the 50
+  newest entries, strings and JSON through `internal/decode` (JSON pretty,
+  text, `hexdump -C`). Values are previews on one line; cut panels end with
+  `… N more lines · enter shows all`. Loaded debounced, cached per key
+  until `r`.
+- **Value view** (`enter`): the whole loaded value in a scrollable view
+  (long values wrap); the next page loads when the view is within two
+  screens of the end, up to 100,000 items. `y` copies a string (binary as
+  `0x…`), a JSON document or the loaded items as shown.
+- **`T`** sets a TTL (`components/confirm` input, prefilled with the
+  current one; `0` removes it), **`x`** deletes with `UNLINK` after a
+  yes / no dialog — typing the key name on `env: prod` connections that
+  are not read-only. Both are hidden from hints and help on read-only
+  connections and refused with a status-bar note. **`D`** switches the DB
+  (0–15) in standalone mode; the header shows `db3` (`cluster` in cluster
+  mode, through a new `workspace.Labeled` tab interface) and both tabs
+  follow. `y` copies the key (or a branch's prefix).
+- Activity and Info stay placeholders (M7); there is no `u` hint.
+
+### Console
+
+- One-line input (`textinput`) above a scrollback of the last 200
+  commands; each reply shows at most 20 lines with
+  `… N more lines · esc, then enter shows all`. `esc` leaves the input:
+  `↑` `↓` select a reply, `enter` opens it whole, `y` copies it, `i`
+  returns; `esc` again goes home. `ctrl+l` clears.
+- **Parsing** follows redis-cli's `sdssplitargs`: double quotes with
+  `\n \r \t \b \a \\ \" \xHH`, single quotes with `\'`, a closing quote
+  must be followed by a space (so `{"a":1}` needs single quotes, as in
+  redis-cli).
+- **Rendering** follows redis-cli on a terminal: quoted strings, `(integer)`,
+  `(double)`, `(nil)`, `(true)`, `(big number)`, `(error)`, numbered
+  arrays `1)`, maps `1# "key" => "value"`, sets `1~`, `(empty array)` …;
+  printable Unicode is shown as is (redis-cli escapes it byte by byte),
+  other control bytes as `\xHH`. Timings are not shown.
+- **Confirmations:** yes / no for `FLUSHDB`, `FLUSHALL`, `CONFIG SET`,
+  `CLIENT KILL`, `SCRIPT FLUSH`, `FUNCTION FLUSH`; on `env: prod` (only
+  reachable with `readonly: false`) the connection name must be typed.
+  Refusals show `(refused) …` in the scrollback and the reason in the
+  status bar.
+- **History:** M3's helper, `<state>/history/<conn>.redis` (0600, newest
+  500), walked with `↑` `↓`. `history.Ring.AddEntry` lets the console mark
+  entries secret: `AUTH`, `HELLO … AUTH`, `CONFIG SET` of any parameter
+  containing `pass` or `auth`, `MIGRATE … AUTH / AUTH2`, `ACL SETUSER` (and
+  the generic `password` rule) stay in memory only and are shown redacted
+  (`AUTH …(redacted)`) in the scrollback and the confirmation.
+- **Debug log:** each console command logs its name only (`cmd="CONFIG
+  SET" args=2`), never its arguments.
+- **Completion:** `tab` completes the first word from `COMMAND` (read on
+  first use): one match completes with a space, several extend to the
+  common prefix and list the candidates in the status bar.
+- **Subscriptions:** `SUBSCRIBE`, `PSUBSCRIBE`, `SSUBSCRIBE` switch to a
+  view of time, channel and a one-line decoded payload (newest at the
+  bottom, last 1,000 kept); messages are batched like Kafka's (100 ms, at
+  most 500). `esc` or `ctrl+c` unsubscribes, leaving the tab too (nothing
+  runs in the background); the scrollback notes `(unsubscribed after N
+  messages)`.
+- A running command survives leaving the tab (as in M3); `ctrl+c` cancels
+  it.
+
+### Seed and tests
+
+- **`tools/redisseed`** (Go, `make seed` runs it three times: Redis,
+  Valkey with the password from `LODE_TEST_PASSWORD` via
+  `-password-env`, never argv, and the cluster) writes 600 users × session
+  hash / cart JSON / feed zset (two thirds of the sessions expire), 300
+  orders (some with a 7-day TTL), 200 expiring tokens, `big:hash` and
+  `big:zset` (12,000), `big:list` (50,000), `big:set` (5,000), the stream
+  `events:orders` (1,000 entries; group `lode-seed-workers` read 100,
+  acked 40), an empty stream with a group, a binary string, multi-line
+  text, geo and HyperLogLog keys, a key whose name holds an ANSI escape and
+  one in Cyrillic with an emoji, and `json:doc` when a JSON module answers
+  `JSON.SET` (the compose images have none: skipped with a note). It
+  removes every key it owns first, so it is idempotent and undoes changes.
+- TUI tests run the real backend on miniredis (a wrapper fills the
+  `MEMORY USAGE` miniredis does not answer with `SAMPLES`); paging and the
+  cap use a wrapper that pages SCAN (miniredis answers in one step).
+  `ScanCursor.Position` / `Advance` exist for such fakes.
+- New config defaults: `redis_scan_limit` (10,000) and `redis_separator`
+  (`:`); changing either resets open Redis workspaces on reload.

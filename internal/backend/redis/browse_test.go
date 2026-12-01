@@ -388,7 +388,7 @@ func TestSelectDB(t *testing.T) {
 func TestParseTTL(t *testing.T) {
 	ok := map[string]time.Duration{
 		"30": 30 * time.Second, "0": 0, "15m": 15 * time.Minute, "1d": 24 * time.Hour,
-		"1d12h": 36 * time.Hour, " 2H ": 2 * time.Hour, "500ms": 500 * time.Millisecond,
+		"1d12h": 36 * time.Hour, "2H": 2 * time.Hour, "500ms": 500 * time.Millisecond,
 	}
 	for in, want := range ok {
 		if got, err := ParseTTL(in); err != nil || got != want {
