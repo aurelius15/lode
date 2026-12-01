@@ -122,17 +122,14 @@ func (f *Fake) Cancel(ctx context.Context, id string, terminate bool) error {
 		st.sessions = slices.Delete(st.sessions, i, i+1)
 		return nil
 	}
+	// The statement stops and its (autocommit) transaction ends: the
+	// session waits for its client.
 	s := &st.sessions[i]
-	s.Duration, s.WaitEvent = 0, ""
-	switch {
-	case f.flavor == sqldb.Postgres && s.TxAge >= 0:
-		s.State = "idle in transaction"
-	case f.flavor == sqldb.Postgres:
-		s.State, s.Idle = "idle", true
-	case s.TxAge >= 0:
-		s.State, s.Query = "Sleep · in transaction", ""
-	default:
-		s.State, s.Query, s.Idle = "Sleep", "", true
+	s.Duration, s.WaitEvent, s.TxStart, s.TxAge, s.Idle = 0, "", time.Time{}, -1, true
+	if f.flavor == sqldb.Postgres {
+		s.State = "idle"
+	} else {
+		s.State, s.Query = "Sleep", ""
 	}
 	return nil
 }

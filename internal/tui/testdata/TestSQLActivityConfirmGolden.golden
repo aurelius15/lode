@@ -1,0 +1,30 @@
+ ● billing-dev  mariadb 11.4.4  DEV                                               1 Tables  2 Query  3 Activity  4 Info 
+┌ sessions · 4 · 3 idle hidden ───────────────────────────────────────┬ id 4242 · app ─────────────────────────────────┐
+│ / filter                                                            │ state      Query · executing                   │
+│     id  user    db          client     state       duration ▼  que… │ duration   4m12s                               │
+│   4250  report  app_analy…  10.0.4.30  executing        2h05m  WIT… │ tx start   2026-11-30 18:20:39 · 4m12s ago     │
+│ ▸ 4242  app     app         10.0.4.17  executing        4m12s  SEL… │ client     10.0.4.17:53422                     │
+│   4311  app     app         10.0.4.18  Sleep in …         38s       │ database   app                                 │
+│   4320  app     app         10.0.4.17  Waiting f…          3s  ALT… │ QUERY                                          │
+│                                                                     │ SELECT o.id, o.total, u.email FROM orders o    │
+│                    ╭────────────────────────────────────────────────────────────────────────────╮er_id WHERE         │
+│                    │  Cancel the query of id 4242?                                              │BY o.created_at     │
+│                    │                                                                            │                    │
+│                    │  user app · db app · client 10.0.4.17:53422                                │                    │
+│                    │                                                                            │                    │
+│                    │    SELECT o.id, o.total, u.email FROM orders o JOIN users u ON u.id = o.…  │                    │
+│                    │                                                                            │                    │
+│                    │  The running statement stops with an error; the session stays connected.   │                    │
+│                    │                                                                            │                    │
+│                    │  y cancel the query · n/esc cancel                                         │                    │
+│                    ╰────────────────────────────────────────────────────────────────────────────╯                    │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+└─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────┘
+                                                                                                                        

@@ -1,0 +1,30 @@
+ ● local-mysql  mysql 8.4.3  LOCAL                                                1 Tables  2 Query  3 Activity  4 Info 
+┌ server info · mysql 8.4.3 ───────────────────────────────────────────────────────────────────────────────────────────┐
+│ SERVER                                                                                                               │
+│ version     8.4.3 (MySQL Community Server - GPL)                                                                     │
+│ uptime      5h12m                                                                                                    │
+│ role        read-write                                                                                               │
+│                                                                                                                      │
+│ CONNECTIONS                                                                                                          │
+│ current     17 of 151  ██░░░░░░░░░░░░░░░░░░  11%                                                                     │
+│                                                                                                                      │
+│ DATABASES · 2 · sizes ≈                                                                                              │
+│ app            2.1 GB                                                                                                │
+│ app_analytics   16 MB                                                                                                │
+│ ≈ sizes from cached table statistics (information_schema.TABLES)                                                     │
+│                                                                                                                      │
+│ SETTINGS                                                                                                             │
+│ max_connections          151                                                                                         │
+│ innodb_buffer_pool_size  128MB                                                                                       │
+│ long_query_time          10s                                                                                         │
+│ sql_mode                 ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,                        │
+│                          ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION                                           │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+                                                                        r refresh · y copy version · ↑↓ scroll · ? help 

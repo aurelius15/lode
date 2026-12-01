@@ -55,6 +55,10 @@ type Column struct {
 	// Flex marks the column that shrinks when the columns do not fit
 	// (the first one when none is marked).
 	Flex bool
+	// Shrink lets the column give up width, down to its title, when the
+	// flex column alone cannot make the columns fit (widest first), so
+	// columns after it are not cut off.
+	Shrink bool
 }
 
 // Cell is one list cell.
@@ -573,9 +577,30 @@ func (m *Model) widths(cw int) []int {
 				break
 			}
 		}
-		ws[flex] = max(ws[flex]-(total-cw), 4)
+		over := total - cw
+		nw := max(ws[flex]-over, 4)
+		over -= ws[flex] - nw
+		ws[flex] = nw
+		m.shrink(ws, over)
 	}
 	return ws
+}
+
+// shrink takes over cells from the Shrink columns, one at a time from the
+// widest, never below their title's width.
+func (m *Model) shrink(ws []int, over int) {
+	for ; over > 0; over-- {
+		best := -1
+		for i, c := range m.cols {
+			if c.Shrink && ws[i] > lipgloss.Width(c.Title) && (best < 0 || ws[i] > ws[best]) {
+				best = i
+			}
+		}
+		if best < 0 {
+			return
+		}
+		ws[best]--
+	}
 }
 
 func (m *Model) lines(cw int) []string {

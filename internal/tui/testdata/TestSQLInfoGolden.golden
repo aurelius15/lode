@@ -1,0 +1,30 @@
+ ● orders-prod  postgres 16.4  PROD   READ-ONLY                                   1 Tables  2 Query  3 Activity  4 Info 
+┌ server info · postgres 16.4 ─────────────────────────────────────────────────────────────────────────────────────────┐
+│ SERVER                                                                                                               │
+│ version     PostgreSQL 16.4 (Debian 16.4-1.pgdg120+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14)     │
+│             12.2.0, 64-bit                                                                                           │
+│ uptime      3d4h                                                                                                     │
+│ role        primary · 1 replica                                                                                      │
+│                                                                                                                      │
+│ CONNECTIONS                                                                                                          │
+│ current     42 of 100  ████████░░░░░░░░░░░░  42%                                                                     │
+│                                                                                                                      │
+│ DATABASES · 4                                                                                                        │
+│ orders      12 GB                                                                                                    │
+│ billing    3.1 GB                                                                                                    │
+│ analytics  840 MB                                                                                                    │
+│ postgres   7.4 MB                                                                                                    │
+│                                                                                                                      │
+│ SETTINGS                                                                                                             │
+│ max_connections    100                                                                                               │
+│ shared_buffers     4GB                                                                                               │
+│ work_mem           16MB                                                                                              │
+│ statement_timeout  30s                                                                                               │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+                                                                        r refresh · y copy version · ↑↓ scroll · ? help 

@@ -61,8 +61,8 @@ type Options struct {
 	Log *slog.Logger
 }
 
-// New returns the SQL workspace tabs — Tables, Query, and placeholders
-// for Activity and Info (M7) — and the closer of the shared backend.
+// New returns the SQL workspace tabs — Tables, Query, Activity and Info —
+// and the closer of the shared backend.
 func New(o Options) ([]workspace.Tab, workspace.Closer) {
 	if o.Refresh <= 0 {
 		o.Refresh = config.DefaultRefresh
@@ -74,8 +74,8 @@ func New(o Options) ([]workspace.Tab, workspace.Closer) {
 	return []workspace.Tab{
 		NewTables(o.Theme, o.Conn, sess),
 		NewQuery(o.Theme, o.Conn, sess, o.Query),
-		workspace.NewPlaceholder(o.Theme, "Activity", "coming in M7"),
-		workspace.NewPlaceholder(o.Theme, "Info", "coming in M7"),
+		NewActivity(o, sess),
+		NewInfo(o, sess),
 	}, sess.Close
 }
 

@@ -201,3 +201,39 @@ func TestEmpty(t *testing.T) {
 	}
 	m.Update(tea.KeyMsg{Type: tea.KeyDown}) // must not panic
 }
+
+// Shrink columns give up width (widest first, down to their title) when
+// the flex column alone cannot make the row fit, so later columns stay
+// visible.
+func TestShrinkColumns(t *testing.T) {
+	m := New(theme.New(), []Column{
+		{Title: "id", Right: true},
+		{Title: "client", Shrink: true},
+		{Title: "state", Shrink: true},
+		{Title: "duration", Right: true},
+		{Title: "query", Flex: true},
+	})
+	m.sideOn = false
+	m.SetRows([]Row{{Key: "1", Cells: []Cell{
+		TextCell("4242"), TextCell("172.31.255.255"), TextCell("Waiting for table metadata lock"),
+		TextCell("2h05m"), TextCell("SELECT 1"),
+	}}})
+	m.SetSize(44, 6) // content width 40
+	ws := m.widths(40)
+	total := gutter + colGap*(len(ws)-1)
+	for _, w := range ws {
+		total += w
+	}
+	if total != 40 || ws[4] != 4 || ws[3] != 10 || ws[1] < len("client") || ws[2] < len("state") {
+		t.Fatalf("widths %v (total %d)", ws, total)
+	}
+	if v := ansi.Strip(m.View("t", nil)); !strings.Contains(v, "2h05m") {
+		t.Fatalf("duration cut off:\n%s", v)
+	}
+	// Without Shrink columns only the flex column shrinks (and the row is
+	// cut at the edge), as before.
+	m.cols[1].Shrink, m.cols[2].Shrink = false, false
+	if ws := m.widths(40); ws[1] != 14 || ws[4] != 4 {
+		t.Fatalf("widths without shrink %v", ws)
+	}
+}
