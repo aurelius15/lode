@@ -77,10 +77,12 @@ type Browser interface {
 }
 
 // SQL is a SQL backend. Milestones extend it with further interfaces
-// (M3: Querier; M7: Info, Activity, Cancel) without changing Browser.
+// (M3: Querier; M7: Admin — Activity, Cancel, Info) without changing
+// Browser.
 type SQL interface {
 	Browser
 	Querier
+	Admin
 	Close() error
 }
 

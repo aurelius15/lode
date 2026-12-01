@@ -35,6 +35,7 @@ type Fake struct {
 
 	calls   map[string]int
 	closed  bool
+	admin   *adminState // Activity, Cancel, Info (admin.go)
 	queryFn func(stmt string, limit int) (*sqldb.QueryResult, error)
 	queries []string
 }
