@@ -28,7 +28,8 @@ var Commands = []Doc{
 		Summary:  "open the connection picker",
 		Detail: "Opens the connection picker: every connection from the config with its type, " +
 			"environment and a live status. enter opens a connection's workspace; c checks the " +
-			"selected connection again, e edits the config.",
+			"selected connection again; a adds a connection through a form (ctrl+t tests it, " +
+			"ctrl+s appends it to the config file); e edits the config.",
 	},
 	{
 		Synopsis: "lode <name> [--tab <tab>]",

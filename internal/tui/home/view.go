@@ -30,7 +30,11 @@ func (m *Model) View() string {
 		panes = append(panes, components.Pane{Title: title, Lines: lines, Width: rw})
 	}
 	frame := components.Frame(m.theme, frameH, panes...)
-	return header + "\n" + frame + "\n" + m.statusBar()
+	base := header + "\n" + frame + "\n" + m.statusBar()
+	if m.add != nil {
+		return m.add.form.Over(base, m.width, m.height)
+	}
+	return base
 }
 
 func (m *Model) paneWidths() (left, right int) {
@@ -73,7 +77,7 @@ func (m *Model) listLines(w int) []string {
 		case m.filter.Value() != "":
 			lines = append(lines, t.Dim.Render(fmt.Sprintf("no connections match %q", m.filter.Value())))
 		case len(m.cfg.Connections) == 0:
-			lines = append(lines, t.Dim.Render("no connections — press e to edit the config"))
+			lines = append(lines, t.Dim.Render("no connections — press a to add one or e to edit the config"))
 		}
 		return lines
 	}
@@ -185,7 +189,7 @@ func (m *Model) sideLines(w, h int) (string, []string) {
 
 	hints := []components.Hint{{Key: "enter", Desc: "open"}, {Key: "c", Desc: "check"}, {Key: "e", Desc: "edit config"}}
 	if c == nil {
-		hints = []components.Hint{{Key: "e", Desc: "edit config"}, {Key: "r", Desc: "reload"}}
+		hints = []components.Hint{{Key: "a", Desc: "add"}, {Key: "e", Desc: "edit config"}, {Key: "r", Desc: "reload"}}
 	}
 	hint := components.Hints(t, hints)
 	if len(lines) > h-1 {
@@ -358,11 +362,14 @@ func (m *Model) statusBar() string {
 		left = " " + m.message
 	}
 	var hints []components.Hint
-	if m.filter.Focused() {
+	switch {
+	case m.add != nil:
+		hints = []components.Hint{{Key: "ctrl+s", Desc: "save"}, {Key: "ctrl+t", Desc: "test"}, {Key: "esc", Desc: "close"}}
+	case m.filter.Focused():
 		hints = []components.Hint{{Key: "enter", Desc: "apply"}, {Key: "esc", Desc: "clear"}, {Key: "↑↓", Desc: "move"}}
-	} else {
+	default:
 		hints = []components.Hint{
-			{Key: "/", Desc: "filter"}, {Key: "c", Desc: "check"}, {Key: "r", Desc: "reload"},
+			{Key: "/", Desc: "filter"}, {Key: "a", Desc: "add"}, {Key: "c", Desc: "check"}, {Key: "r", Desc: "reload"},
 			{Key: "?", Desc: "help"}, {Key: "q", Desc: "quit"},
 		}
 	}
@@ -381,6 +388,7 @@ func HelpSections() []components.HelpSection {
 		{Title: "Connections", Keys: []components.Hint{
 			{Key: "enter", Desc: "open workspace"},
 			{Key: "/", Desc: "filter (esc clears)"},
+			{Key: "a", Desc: "add a connection"},
 			{Key: "c", Desc: "check highlighted connection"},
 			{Key: "r", Desc: "reload config and check all"},
 			{Key: "e", Desc: "edit config in $EDITOR"},

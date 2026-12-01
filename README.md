@@ -44,9 +44,11 @@ GOPRIVATE=github.com/aurelius15/* go install github.com/aurelius15/lode/cmd/lode
 lode config edit        # create ~/.config/lode/config.yaml from a template, open $EDITOR
 lode ls                 # list connections
 lode check              # connect + ping all, exit 1 on any failure
-lode                    # connection picker
+lode                    # connection picker; a adds a connection
 lode orders-prod --tab query    # open a connection directly, on a tab
 ```
+
+To add a connection without writing YAML, press `a` on the picker: pick the type, fill in the fields it needs (URL, or brokers / TLS / SASL for Kafka), a password source, the env and read-only, then `ctrl+t` to test the connection and `ctrl+s` to append it to the config file. The rest of the file (comments, order, formatting) is left as it is.
 
 The config path is `--config`, else `$LODE_CONFIG`, else `~/.config/lode/config.yaml`:
 
@@ -88,6 +90,8 @@ connections:
 Passwords come from `keychain:<service>/<account>` (macOS keychain), `env:<VAR>` or `cmd:<shell command>` (its standard output); they are resolved on connect and never logged, shown, stored in history or passed in another program's arguments. A plain-text password works but `lode check` and the home screen warn about it. Invalid connections show their problems on the home screen; the others still open.
 
 ## Keys
+
+Connection picker: `enter` open, `a` add a connection, `c` check, `e` edit the config in `$EDITOR`, `r` reload.
 
 Everywhere: `↑↓` / `jk` move, `enter` open, `esc` back, `/` filter, `<` `>` `S` sort, `v` side panel, `1`–`4` / `tab` tabs, `y` copy, `r` refresh, `ctrl+o` switch connection (open workspaces keep their state), `h` home, `?` help, `q` quit. Each tab shows its keys in the status bar; `?` lists them all.
 

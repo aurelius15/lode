@@ -79,6 +79,11 @@ type Model struct {
 	message string
 	msgErr  bool
 
+	// add is the add-connection form; nil when closed.
+	add *adder
+	// addGen numbers the form's connection tests.
+	addGen int
+
 	width, height int
 }
 
@@ -241,10 +246,20 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 		var cmd tea.Cmd
 		m.spinner, cmd = m.spinner.Update(msg)
 		return cmd
+	case addTestedMsg:
+		m.addTested(msg)
+		return nil
+	case addSavedMsg:
+		return m.addSaved(msg)
 	case tea.KeyMsg:
 		return m.handleKey(msg)
 	case tea.MouseMsg:
 		return m.handleMouse(msg)
+	}
+	if m.add != nil {
+		// Cursor blinks of the form's inputs.
+		_, cmd := m.add.form.Update(msg)
+		return cmd
 	}
 	return nil
 }
@@ -267,6 +282,9 @@ func (m *Model) summary() string {
 }
 
 func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
+	if m.add != nil {
+		return m.addKey(msg)
+	}
 	if m.filter.Focused() {
 		res, cmd := m.filter.Update(msg)
 		switch res {
@@ -321,6 +339,8 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		return func() tea.Msg { return ReloadMsg{} }
 	case key.Matches(msg, keys.EditConfig):
 		return func() tea.Msg { return EditConfigMsg{} }
+	case key.Matches(msg, keys.Add):
+		return m.openAdd()
 	case key.Matches(msg, keys.Copy):
 		if c := m.Selected(); c != nil {
 			name := c.Name
@@ -341,6 +361,9 @@ const (
 )
 
 func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
+	if m.add != nil {
+		return nil
+	}
 	switch {
 	case msg.Button == tea.MouseButtonWheelUp && msg.Action == tea.MouseActionPress:
 		m.move(-1)

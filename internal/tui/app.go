@@ -212,6 +212,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case home.ReloadMsg:
 		return m, m.loadConfig("reloaded config")
 
+	case home.AddedMsg:
+		return m, m.loadConfig("added " + msg.Name)
+
 	case configLoadedMsg:
 		return m, m.reload(msg.cfg, msg.note)
 
@@ -302,6 +305,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if ws := m.current(); ws != nil && !m.help && ws.Cancel() {
 			return m, nil
 		}
+		if m.current() == nil && !m.help && m.home.Cancel() {
+			return m, nil
+		}
 		return m.quit()
 	}
 	if m.help {
@@ -325,7 +331,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	ws := m.current()
 	// Focus rule: while a text input has focus, plain keys go to it.
-	if ws == nil && m.home.Filtering() {
+	if ws == nil && m.home.Capturing() {
 		return m, m.home.Update(msg)
 	}
 	if ws != nil && ws.Capturing() {

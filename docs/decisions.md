@@ -1476,3 +1476,47 @@ from it. Newest milestone last.
   `?` in the app.
 - **SPEC §11 terminals / themes** cannot be checked by an agent: the
   manual steps are in `docs/tasks/M8.md`.
+
+## After v1 — adding connections from the picker
+
+- **`a` on the home screen opens an "Add connection" form** (the shared
+  `form` component): type, name, then only the fields that type uses —
+  `url` (SQL, Redis), `mode` (Redis), `brokers` / `tls` / `sasl` (Kafka;
+  `username` + `password` for plain / scram, `region` + `profile` for
+  `aws-msk-iam`) — then `env` and `read-only` (`auto` follows the env:
+  the choice reads `auto (yes)` for prod). Hidden fields keep their
+  values, so switching the type back and forth loses nothing; values of
+  hidden fields are never written. Brokers may be separated by commas or
+  spaces. `ctrl+t` tests, `ctrl+s` saves, `esc` closes; the form takes
+  every plain key (SPEC §6.2). `ctrl+c` cancels a running test and quits
+  otherwise, as everywhere.
+- **Validation is `config.Load`'s own**, run on the entry alone
+  (`config.Entry.Check`), plus two stricter rules for the form: the
+  password must be a source (`env:`, `cmd:`, `keychain:`) and the URL must
+  not hold a password. SPEC §4 allows plain-text passwords in a
+  hand-written file; a form that writes them for the user would make the
+  discouraged way the easy one. The password field is masked as soon as
+  its text cannot be the start of a source, so a password typed there by
+  mistake is never on screen. Errors block saving; warnings (e.g. SASL
+  plain without TLS) do not and show in the side panel after the reload.
+- **Test before saving.** `ctrl+t` runs the home screen's check (secret,
+  connect, ping, version) on the entry without touching the file; an
+  empty name is fine for a test. The result stays in the form.
+- **The config file is edited as text, not re-encoded.** Marshalling the
+  whole file would drop comments and reorder keys, so `config.Add`
+  renders only the new item (goccy/go-yaml, which quotes values such as
+  `"no"` or `cmd:` commands with `: `) and inserts it after the last
+  non-comment line of the top-level `connections` list, with the list's
+  own indentation, line endings and blank-line separation. A missing
+  file is created from the template; a missing `connections` key is
+  appended. Flow lists (`connections: [ … ]`), aliases, several YAML
+  documents and invalid YAML are refused with a pointer to `e`.
+- **Verify, then replace atomically.** The edited text is parsed again
+  and must contain every existing connection and the defaults unchanged
+  plus exactly the new entry; anything else (e.g. a `|+` block scalar at
+  the end of the list) refuses the add and leaves the file alone. The
+  file is replaced through a temporary file and a rename in its
+  directory, keeping its permissions; a symlinked config (dotfiles) is
+  written through the link, which stays a link.
+- **After saving** the config is reloaded and re-checked like `r`, the
+  filter is cleared and the new connection selected.

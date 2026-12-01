@@ -1,18 +1,18 @@
  lode                                                                                  8 connections · 1 config warning 
 ┌ Connections ────────────────────────────────────────────────────────┬ orders-prod ───────────────────────────────────┐
-│ / filter                                                            │ type      postgres                             │
-│ SQL                              ╭───────────────────────────────────────────────╮calhost:5432                       │
-│ ▸ ● orders-prod   postgres  PROD │  lode · connections                           │ders                               │
-│   ● billing-dev   mariadb   DEV  │                                               │p                                  │
-│   ✕ local-mysql   mysql     LOCAL│  NAVIGATION                                   │od (read-only)                     │
-│   ● legacy-db     postgres  DEV  │  ↑↓ / j k       move                          │ok  16.4  23 ms                    │
-│ REDIS                            │  pgup / pgdn    page                          │v:LODE_ORDERS_PASSWORD             │
-│   ● cache-prod    redis ⎈   PROD │  g / G          top / bottom                  │                                   │
-│   ● redis-local   redis     LOCAL│  click / wheel  select / scroll               │                                   │
-│ KAFKA                            │                                               │                                   │
-│   ● events-stage  kafka     STAGE│  CONNECTIONS                                  │                                   │
-│   ✕ kafka-local   kafka     LOCAL│  enter          open workspace                │                                   │
-│                                  │  /              filter (esc clears)           │                                   │
+│ / filter                         ╭───────────────────────────────────────────────╮stgres                             │
+│ SQL                              │  lode · connections                           │calhost:5432                       │
+│ ▸ ● orders-prod   postgres  PROD │                                               │ders                               │
+│   ● billing-dev   mariadb   DEV  │  NAVIGATION                                   │p                                  │
+│   ✕ local-mysql   mysql     LOCAL│  ↑↓ / j k       move                          │od (read-only)                     │
+│   ● legacy-db     postgres  DEV  │  pgup / pgdn    page                          │ok  16.4  23 ms                    │
+│ REDIS                            │  g / G          top / bottom                  │v:LODE_ORDERS_PASSWORD             │
+│   ● cache-prod    redis ⎈   PROD │  click / wheel  select / scroll               │                                   │
+│   ● redis-local   redis     LOCAL│                                               │                                   │
+│ KAFKA                            │  CONNECTIONS                                  │                                   │
+│   ● events-stage  kafka     STAGE│  enter          open workspace                │                                   │
+│   ✕ kafka-local   kafka     LOCAL│  /              filter (esc clears)           │                                   │
+│                                  │  a              add a connection              │                                   │
 │                                  │  c              check highlighted connection  │                                   │
 │                                  │  r              reload config and check all   │                                   │
 │                                  │  e              edit config in $EDITOR        │                                   │
@@ -27,4 +27,4 @@
 │                                  ╰───────────────────────────────────────────────╯                                   │
 │                                                                     │ enter open · c check · e edit config           │
 └─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────┘
- checked 8 · 6 ok · 2 failed                                            / filter · c check · r reload · ? help · q quit 
+ checked 8 · 6 ok · 2 failed                                    / filter · a add · c check · r reload · ? help · q quit 

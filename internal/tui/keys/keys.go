@@ -49,6 +49,8 @@ var (
 var (
 	Check      = key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "check connection"))
 	EditConfig = key.NewBinding(key.WithKeys("e"), key.WithHelp("e", "edit config"))
+	// Add opens the add-connection form.
+	Add = key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "add connection"))
 )
 
 // TabIndex returns the 0-based tab for a 1–4 key, or -1.

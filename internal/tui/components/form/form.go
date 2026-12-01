@@ -1,7 +1,7 @@
 // Package form is a small dialog of labelled fields drawn over the current
-// view (the Kafka produce form and start-position picker; later the M5
-// offset-reset wizard). It takes every key while open (SPEC §6.2 focus
-// rule).
+// view (the Kafka produce form and start-position picker, the M5
+// offset-reset wizard, the home screen's add-connection form). It takes
+// every key while open (SPEC §6.2 focus rule).
 //
 // Keys: `tab` / `shift+tab` move between fields (`↑` `↓` too, outside
 // multi-line fields); `ctrl+s` submits from anywhere; `enter` submits from
@@ -49,6 +49,9 @@ type Field struct {
 	Lines int
 	// Disabled fields are shown dimmed and skipped by the focus.
 	Disabled bool
+	// Hidden fields are not shown and skipped by the focus; they keep
+	// their value.
+	Hidden bool
 }
 
 // Options configures a form.
@@ -61,6 +64,9 @@ type Options struct {
 	Verb string
 	// EnterSubmits makes enter in a single-line field submit the form.
 	EnterSubmits bool
+	// Hints are extra key hints shown after the submit hint (keys the
+	// owner handles before calling Update, such as ctrl+t).
+	Hints []components.Hint
 }
 
 // Result says what a message did.
@@ -99,6 +105,8 @@ const (
 	minInner     = 40
 	maxInner     = 76
 	defaultLines = 4
+	// maxMsgLines bounds the wrapped error or note line.
+	maxMsgLines = 3
 )
 
 // New returns a form. Call Focus to start the cursor.
@@ -202,19 +210,50 @@ func (m *Model) SetLabel(i int, label, placeholder string) {
 // SetDisabled enables or disables field i.
 func (m *Model) SetDisabled(i int, disabled bool) { m.fields[i].Disabled = disabled }
 
+// SetHidden shows or hides field i. Hiding the focused field moves the
+// focus to the next shown one.
+func (m *Model) SetHidden(i int, hidden bool) tea.Cmd {
+	m.fields[i].Hidden = hidden
+	if hidden && i == m.focus {
+		return m.focusField(m.next(i, 1))
+	}
+	return nil
+}
+
+// SetMasked shows the text of single-line field i as dots (for input that
+// may be a secret) or in clear.
+func (m *Model) SetMasked(i int, masked bool) {
+	f := &m.fields[i].input
+	if masked {
+		f.EchoMode, f.EchoCharacter = textinput.EchoPassword, '•'
+	} else {
+		f.EchoMode = textinput.EchoNormal
+	}
+}
+
+// SetOptions replaces the options of choice field i, keeping the selected
+// index when it still exists.
+func (m *Model) SetOptions(i int, opts []string) {
+	f := m.fields[i]
+	f.Options = opts
+	if f.choice >= len(opts) {
+		f.choice = 0
+	}
+}
+
 // SetError shows an error line (empty clears it).
 func (m *Model) SetError(s string) { m.err, m.note = s, "" }
 
 // SetNote shows an informational line (empty clears it).
 func (m *Model) SetNote(s string) { m.note, m.err = s, "" }
 
-// next returns the next enabled field after i in direction d, wrapping;
-// -1 when there is none.
+// next returns the next enabled, shown field after i in direction d,
+// wrapping; -1 when there is none.
 func (m *Model) next(i, d int) int {
 	n := len(m.fields)
 	for k := 1; k <= n; k++ {
 		j := ((i+d*k)%n + n) % n
-		if !m.fields[j].Disabled {
+		if f := m.fields[j]; !f.Disabled && !f.Hidden {
 			return j
 		}
 	}
@@ -254,7 +293,7 @@ func (m *Model) Update(msg tea.Msg) (Result, tea.Cmd) {
 	if !ok {
 		return None, m.forward(msg) // cursor blinks
 	}
-	if m.focus >= 0 && m.fields[m.focus].Disabled {
+	if m.focus >= 0 && (m.fields[m.focus].Disabled || m.fields[m.focus].Hidden) {
 		m.focus = m.next(m.focus, 1)
 	}
 	var f *field
@@ -340,25 +379,40 @@ func (m *Model) View(maxWidth, maxHeight int) string {
 	inner := min(max(maxWidth-6, minInner), maxInner, max(maxWidth-6, 10))
 	labelW := 0
 	for _, f := range m.fields {
-		labelW = max(labelW, lipgloss.Width(f.Label))
+		if !f.Hidden {
+			labelW = max(labelW, lipgloss.Width(f.Label))
+		}
 	}
 	valueW := max(inner-labelW-2, 8)
 
+	var msg []string
+	msgSt := t.Error
+	switch {
+	case m.err != "":
+		msg = wrapMsg(m.err, inner)
+	case m.note != "":
+		msg, msgSt = wrapMsg(m.note, inner), t.OK
+	default:
+		msg = []string{""}
+	}
+
 	// Rows besides the multi-line fields: border 2, title, body, blank,
 	// one per single-line field, blank, message, hints.
-	fixed := 2 + 1 + len(m.opts.Body) + 1 + 1 + 1 + 1
+	fixed := 2 + 1 + len(m.opts.Body) + 1 + 1 + len(msg) + 1
 	want := 0
 	for _, f := range m.fields {
-		if f.Kind == Multiline {
+		switch {
+		case f.Hidden:
+		case f.Kind == Multiline:
 			want += f.Lines
-		} else {
+		default:
 			fixed++
 		}
 	}
 	spare := maxHeight - fixed
 	heights := make([]int, len(m.fields))
 	for i, f := range m.fields {
-		if f.Kind != Multiline {
+		if f.Kind != Multiline || f.Hidden {
 			continue
 		}
 		h := f.Lines
@@ -374,6 +428,9 @@ func (m *Model) View(maxWidth, maxHeight int) string {
 	}
 	lines = append(lines, "")
 	for i, f := range m.fields {
+		if f.Hidden {
+			continue
+		}
 		lst := t.Dim
 		switch {
 		case i == m.focus:
@@ -417,24 +474,35 @@ func (m *Model) View(maxWidth, maxHeight int) string {
 		}
 	}
 	lines = append(lines, "")
-	switch {
-	case m.err != "":
-		lines = append(lines, t.Error.Render(components.Fit(decode.SingleLine(m.err), inner)))
-	case m.note != "":
-		lines = append(lines, t.OK.Render(components.Fit(decode.SingleLine(m.note), inner)))
-	default:
-		lines = append(lines, "")
+	for _, l := range msg {
+		lines = append(lines, msgSt.Render(l))
 	}
-	hints := []components.Hint{{Key: "ctrl+s", Desc: m.opts.Verb}, {Key: "tab", Desc: "next field"}, {Key: "esc", Desc: "close"}}
+	submit := components.Hint{Key: "ctrl+s", Desc: m.opts.Verb}
 	if m.opts.EnterSubmits {
-		hints[0].Key = "enter"
+		submit.Key = "enter"
 	}
+	hints := append(append([]components.Hint{submit}, m.opts.Hints...),
+		components.Hint{Key: "tab", Desc: "next field"}, components.Hint{Key: "esc", Desc: "close"})
 	lines = append(lines, components.Fit(components.Hints(t, hints), inner))
 	for i, l := range lines {
 		lines[i] = components.Fit(l, inner)
 	}
 	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Padding(0, 2).BorderForeground(t.Accent.GetForeground())
 	return box.Render(strings.Join(lines, "\n"))
+}
+
+// wrapMsg wraps an error or note to at most maxMsgLines lines of w cells;
+// a longer text ends with "…".
+func wrapMsg(s string, w int) []string {
+	lines := components.Wrap(decode.SingleLine(s), w)
+	if len(lines) > maxMsgLines {
+		lines = lines[:maxMsgLines]
+		lines[maxMsgLines-1] = components.Fit(lines[maxMsgLines-1]+"…", w)
+	}
+	for i, l := range lines {
+		lines[i] = components.Fit(l, w)
+	}
+	return lines
 }
 
 // Over draws the form centred over base (width × height cells).

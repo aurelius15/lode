@@ -27,4 +27,4 @@
 │                                                                     │                                                │
 │                                                                     │ enter open · c check · e edit config           │
 └─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────┘
- checked 8 · 6 ok · 2 failed                                            / filter · c check · r reload · ? help · q quit 
+ checked 8 · 6 ok · 2 failed                                    / filter · a add · c check · r reload · ? help · q quit 

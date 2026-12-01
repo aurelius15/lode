@@ -470,6 +470,10 @@ func TestViewFitsTerminal(t *testing.T) {
 			"brokers+help":      drive(t, openByFilter(t, m, "events-stage"), keyMsg("4"), keyMsg("?")),
 			"switcher":          drive(t, tables, ctrlO),
 			"switcher+query":    drive(t, tables, ctrlO, keyMsg("r"), keyMsg("e")),
+			// The add-connection form, with its tallest layout (Kafka SASL)
+			// and a wrapped error.
+			"add":       drive(t, m, keyMsg("a")),
+			"add+kafka": drive(t, m, keyMsg("a"), right, right, right, right, keyMsg("tab"), keyMsg("tab"), keyMsg("tab"), keyMsg("tab"), right, ctrlS),
 		}
 		for name, s := range screens {
 			checkFits(t, fmt.Sprintf("%dx%d %s", w, h, name), s, w, h)

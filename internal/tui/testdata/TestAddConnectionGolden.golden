@@ -1,0 +1,30 @@
+ lode                                                                                  8 connections · 1 config warning 
+┌ Connections ────────────────────────────────────────────────────────┬ orders-prod ───────────────────────────────────┐
+│ / filter                                                            │ type      postgres                             │
+│ SQL                                                                 │ host      localhost:5432                       │
+│ ▸ ● orders-prod   postgres  PROD  RO                                │ database  orders                               │
+│   ● billing-dev   mariadb   DEV                                     │ user      app                                  │
+│   ✕ local-mysql   mysql     LOCAL                                   │ env       prod (read-only)                     │
+│   ● legacy-db     postgres  DEV                                     │ status    ● ok  16.4  23 ms                    │
+│ REDIS            ╭────────────────────────────────────────────────────────────────────────────────╮SWORD             │
+│   ● cache-prod   │  Add connection                                                                │                  │
+│   ● redis-local  │  appends to testdata/config.yaml                                               │                  │
+│ KAFKA            │                                                                                │                  │
+│   ● events-stage │  type       ◂ postgres ▸                                                       │                  │
+│   ✕ kafka-local  │  name       orders-dev                                                         │                  │
+│                  │  url        postgres://app@localhost:5432/orders                               │                  │
+│                  │  password   optional: env:VAR, cmd:<command> or keychain:<service>/<account>   │                  │
+│                  │  env        ◂ none ▸                                                           │                  │
+│                  │  read-only  ◂ auto (no) ▸                                                      │                  │
+│                  │                                                                                │                  │
+│                  │                                                                                │                  │
+│                  │  ctrl+s save · ctrl+t test · ←→ choose · tab next field · esc close            │                  │
+│                  ╰────────────────────────────────────────────────────────────────────────────────╯                  │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │ enter open · c check · e edit config           │
+└─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────┘
+ checked 8 · 6 ok · 2 failed                                                      ctrl+s save · ctrl+t test · esc close 
