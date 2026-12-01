@@ -7,7 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
+
 	"github.com/aurelius15/lode/internal/backend/redis"
+	"github.com/aurelius15/lode/internal/tui/theme"
 )
 
 func str(s string) redis.Reply { return redis.Reply{Kind: redis.ReplyString, Str: s} }
@@ -92,5 +96,18 @@ func TestTTLText(t *testing.T) {
 	}
 	if got := commas(1234567); got != "1,234,567" {
 		t.Errorf("commas = %q", got)
+	}
+}
+
+// Review finding: `y` in a stream's value view copied the screen's
+// colour codes.
+func TestValueTextIsPlain(t *testing.T) {
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() { lipgloss.SetColorProfile(termenv.Ascii) })
+	v := redis.Value{Type: redis.TypeStream, Total: 1, Groups: []redis.StreamGroup{{Name: "g", Lag: -1}}}
+	items := []redis.Item{{Field: "1-0", Entry: []string{"k", "v"}}}
+	s, ok := valueText(theme.New(), v, items)
+	if !ok || strings.Contains(s, "\x1b") || !strings.Contains(s, "1-0") || !strings.Contains(s, "k  v") {
+		t.Fatalf("copied %q", s)
 	}
 }

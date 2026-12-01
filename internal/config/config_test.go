@@ -184,6 +184,10 @@ func TestRedisDefaults(t *testing.T) {
 	if c.Defaults.RedisScanLimit != 500 || c.Defaults.RedisSeparator != "/" {
 		t.Fatalf("defaults = %+v", c.Defaults)
 	}
+	// Review finding: the limit counts characters, not bytes.
+	if u := parse(t, "defaults:\n  redis_separator: \"→→→\"\n"); u.Defaults.RedisSeparator != "→→→" {
+		t.Fatalf("multi-byte separator: %q", u.Defaults.RedisSeparator)
+	}
 	d := parse(t, "connections:\n  - name: r\n    type: redis\n    url: redis://localhost:6379\n")
 	if d.Defaults.RedisScanLimit != DefaultRedisScanLimit || d.Defaults.RedisSeparator != ":" {
 		t.Fatalf("defaults = %+v", d.Defaults)

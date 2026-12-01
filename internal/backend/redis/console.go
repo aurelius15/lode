@@ -71,6 +71,9 @@ func parseCommandInfo(e any) (CommandFlags, []any, bool) {
 	if len(parts) > 6 {
 		f.ACL = stringList(parts[6])
 	}
+	if len(parts) > 7 {
+		f.Tips = stringList(parts[7])
+	}
 	var subs []any
 	if len(parts) > 9 {
 		subs, _ = parts[9].([]any)
@@ -155,7 +158,35 @@ func (c *Client) Check(ctx context.Context, args []string) (Plan, error) {
 	if NeedsConfirm(args) {
 		p.Kind = PlanConfirm
 	}
+	if c.cluster {
+		p.AllNodes = c.fanOut(ctx, args)
+	}
 	return p, nil
+}
+
+// allNodes are commands that act on the whole keyspace: in cluster mode
+// they run on every master (Redis 7 also says so in its command tips).
+var allNodes = map[string]bool{
+	"FLUSHDB": true, "FLUSHALL": true, "DBSIZE": true, "SCRIPT FLUSH": true, "FUNCTION FLUSH": true,
+}
+
+// fanOut reports whether args must run on every master: the command's
+// request_policy tip is all_shards / all_nodes, or it is in allNodes.
+// go-redis sends keyless commands to one random node.
+func (c *Client) fanOut(ctx context.Context, args []string) bool {
+	if allNodes[CommandName(args)] {
+		return true
+	}
+	f, err := c.Flags(ctx, args)
+	if err != nil {
+		return false
+	}
+	for _, t := range f.Tips {
+		if t == "request_policy:all_shards" || t == "request_policy:all_nodes" {
+			return true
+		}
+	}
+	return false
 }
 
 // selectDB parses SELECT's database number.
@@ -205,11 +236,18 @@ func (c *Client) Exec(ctx context.Context, args []string) (Reply, error) {
 		}
 		return Reply{Kind: ReplyStatus, Str: "OK"}, nil
 	}
+	if p.AllNodes {
+		return c.execAll(ctx, args)
+	}
+	return do(ctx, c.client(), args)
+}
+
+func do(ctx context.Context, cl goredis.UniversalClient, args []string) (Reply, error) {
 	xs := make([]any, len(args))
 	for i, a := range args {
 		xs[i] = a
 	}
-	v, err := c.client().Do(ctx, xs...).Result()
+	v, err := cl.Do(ctx, xs...).Result()
 	switch {
 	case errors.Is(err, goredis.Nil):
 		return Reply{Kind: ReplyNil}, nil
@@ -219,6 +257,63 @@ func (c *Client) Exec(ctx context.Context, args []string) (Reply, error) {
 		return Reply{}, err
 	}
 	return toReply(v, args), nil
+}
+
+// execAll runs args on every master and merges the replies: integers are
+// summed (DBSIZE), all-OK statuses are one OK, the first error wins;
+// anything else is a map of node address to reply.
+func (c *Client) execAll(ctx context.Context, args []string) (Reply, error) {
+	nodes, err := c.scanNodes(ctx)
+	if err != nil {
+		return Reply{}, err
+	}
+	type result struct {
+		addr string
+		r    Reply
+		err  error
+	}
+	var (
+		wg  sync.WaitGroup
+		mu  sync.Mutex
+		res []result
+	)
+	for addr, node := range nodes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r, err := do(ctx, node, args)
+			mu.Lock()
+			res = append(res, result{addr, r, err})
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	sort.Slice(res, func(i, j int) bool { return res[i].addr < res[j].addr })
+	sum, ints, oks := int64(0), 0, 0
+	for _, r := range res {
+		switch {
+		case r.err != nil:
+			return Reply{}, fmt.Errorf("%s: %w", r.addr, r.err)
+		case r.r.Kind == ReplyError:
+			return Reply{Kind: ReplyError, Str: r.addr + ": " + r.r.Str}, nil
+		case r.r.Kind == ReplyInt:
+			sum += r.r.Int
+			ints++
+		case r.r.Kind == ReplyStatus && r.r.Str == "OK":
+			oks++
+		}
+	}
+	switch len(res) {
+	case ints:
+		return Reply{Kind: ReplyInt, Int: sum}, nil
+	case oks:
+		return Reply{Kind: ReplyStatus, Str: "OK"}, nil
+	}
+	m := Reply{Kind: ReplyMap}
+	for _, r := range res {
+		m.Elems = append(m.Elems, Reply{Kind: ReplyString, Str: r.addr}, r.r)
+	}
+	return m, nil
 }
 
 // ReplyKind is the RESP type of a reply.
@@ -259,6 +354,14 @@ var setReplies = map[string]bool{"smembers": true, "sinter": true, "sunion": tru
 // decodes like a bulk string.
 var statusReplies = map[string]bool{"type": true, "ping": true}
 
+// bulkReads return stored values: an "OK" from them is data, not a status.
+var bulkReads = map[string]bool{
+	"get": true, "getdel": true, "getex": true, "getrange": true, "getset": true, "substr": true,
+	"hget": true, "hrandfield": true, "lindex": true, "lpop": true, "rpop": true, "lmove": true,
+	"blmove": true, "rpoplpush": true, "brpoplpush": true, "spop": true, "srandmember": true,
+	"zrandmember": true, "echo": true, "randomkey": true, "json.get": true,
+}
+
 // toReply converts a go-redis Do result.
 func toReply(v any, args []string) Reply {
 	cmd := strings.ToLower(args[0])
@@ -266,10 +369,29 @@ func toReply(v any, args []string) Reply {
 	switch {
 	case r.Kind == ReplyArray && setReplies[cmd] || cmd == "spop" && len(args) > 2 && r.Kind == ReplyArray:
 		r.Kind = ReplySet
-	case r.Kind == ReplyString && (r.Str == "OK" || statusReplies[cmd] && (cmd != "ping" || len(args) == 1)):
+	case r.Kind == ReplyString && (r.Str == "OK" && returnsStatus(cmd, args) ||
+		statusReplies[cmd] && (cmd != "ping" || len(args) == 1)):
 		r.Kind = ReplyStatus
 	}
 	return r
+}
+
+// returnsStatus reports whether an "OK" from cmd is a status, not a
+// stored value.
+func returnsStatus(cmd string, args []string) bool {
+	if bulkReads[cmd] {
+		return false
+	}
+	return cmd != "set" || !hasArg(args, "get")
+}
+
+func hasArg(args []string, a string) bool {
+	for _, x := range args[1:] {
+		if strings.EqualFold(x, a) {
+			return true
+		}
+	}
+	return false
 }
 
 func convert(v any) Reply {

@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/aurelius15/lode/internal/backend/redis"
 	"github.com/aurelius15/lode/internal/decode"
@@ -209,7 +210,8 @@ func valueText(th *theme.Theme, v redis.Value, items []redis.Item) (string, bool
 	if len(lines) <= 1 {
 		return "", false
 	}
-	return strings.Join(lines[1:], "\n"), true
+	// The lines are styled for the screen; the clipboard gets plain text.
+	return ansi.Strip(strings.Join(lines[1:], "\n")), true
 }
 
 // valueView is the full-screen value of a key (SPEC §6.5 `enter`): pages

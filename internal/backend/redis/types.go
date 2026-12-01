@@ -232,6 +232,8 @@ type CommandFlags struct {
 	Flags []string
 	// ACL are the ACL categories (@write, @dangerous, …; Redis 6+).
 	ACL []string
+	// Tips are the command tips (request_policy:all_shards, …; Redis 7+).
+	Tips []string
 }
 
 // Has reports whether the command has a flag or ACL category.
@@ -277,4 +279,6 @@ type Plan struct {
 	Sub      SubKind
 	Channels []string
 	DB       int
+	// AllNodes says the command runs on every master (cluster mode).
+	AllNodes bool
 }

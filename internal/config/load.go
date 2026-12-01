@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
@@ -176,7 +177,7 @@ func (c *Config) parseDefaults(raw any) {
 		}
 	}
 	if _, set := m["redis_separator"]; set {
-		if d.RedisSeparator == "" || len(d.RedisSeparator) > 8 {
+		if d.RedisSeparator == "" || utf8.RuneCountInString(d.RedisSeparator) > 8 {
 			c.addFile(SeverityError, "defaults: redis_separator must be 1 to 8 characters")
 		} else {
 			c.Defaults.RedisSeparator = d.RedisSeparator

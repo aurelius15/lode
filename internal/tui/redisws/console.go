@@ -177,7 +177,9 @@ func NewConsole(o Options, sess *Session, sh *shared) *Console {
 	}
 }
 
-func (c *Console) setNote(s string, isErr bool) { c.note, c.noteErr = s, isErr }
+// setNote sets the status-bar message, made safe for the terminal (it may
+// quote command words).
+func (c *Console) setNote(s string, isErr bool) { c.note, c.noteErr = decode.SingleLine(s), isErr }
 
 // HeaderLabel implements workspace.Labeled.
 func (c *Console) HeaderLabel() string { return c.sh.label() }
@@ -581,7 +583,7 @@ func (c *Console) onExec(msg execMsg) tea.Cmd {
 	p := msg.plan
 	switch {
 	case p.Kind == redis.PlanBlocked || p.Kind == redis.PlanReadOnly:
-		e.reply, e.isErr = []string{"(refused) " + p.Reason}, true
+		e.reply, e.isErr = []string{"(refused) " + decode.SingleLine(p.Reason)}, true
 		c.setNote("refused: "+p.Reason, true)
 		return nil
 	case p.Kind == redis.PlanConfirm && !msg.ran:
@@ -604,6 +606,9 @@ func (c *Console) openConfirm(p redis.Plan, e *entry) tea.Cmd {
 		Body:   []string{e.line, "This cannot be undone."},
 		Verb:   "run",
 		Danger: true,
+	}
+	if p.AllNodes {
+		o.Body = append(o.Body, "Cluster: it runs on every master.")
 	}
 	if c.conn.Env == config.EnvProd {
 		o.Kind, o.Expect = confirm.Typed, c.conn.Name

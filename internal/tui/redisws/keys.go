@@ -188,7 +188,9 @@ func NewKeys(o Options, sess *Session, sh *shared) *Keys {
 	}
 }
 
-func (k *Keys) setNote(s string, isErr bool) { k.note, k.noteErr = s, isErr }
+// setNote sets the status-bar message, made safe for the terminal (notes
+// quote key names, which may hold control bytes).
+func (k *Keys) setNote(s string, isErr bool) { k.note, k.noteErr = decode.SingleLine(s), isErr }
 
 // HeaderLabel implements workspace.Labeled: db0 or cluster.
 func (k *Keys) HeaderLabel() string { return k.sh.label() }
@@ -708,9 +710,9 @@ func (k *Keys) selectedBranch() (string, bool) {
 
 func (k *Keys) title() string {
 	if !k.loaded && len(k.keys) == 0 {
-		return "keys · match " + k.pattern
+		return "keys · match " + decode.SingleLine(k.pattern)
 	}
-	t := fmt.Sprintf("keys · match %s · %s scanned", k.pattern, commas(int64(len(k.keys))))
+	t := fmt.Sprintf("keys · match %s · %s scanned", decode.SingleLine(k.pattern), commas(int64(len(k.keys))))
 	switch {
 	case k.capped():
 		t += " · limit"

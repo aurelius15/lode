@@ -50,7 +50,7 @@ func (c *Client) Scan(ctx context.Context, cur ScanCursor, match string, count i
 			next.next[addr] = 0 // a node that joined (or the first call)
 		}
 		wg.Add(1)
-		go func(addr string, node goredis.Cmdable, from uint64) {
+		go func(addr string, node goredis.UniversalClient, from uint64) {
 			defer wg.Done()
 			keys, to, err := node.Scan(ctx, from, match, int64(count)).Result()
 			mu.Lock()
@@ -82,14 +82,14 @@ func (c *Client) Scan(ctx context.Context, cur ScanCursor, match string, count i
 
 // scanNodes returns the clients to scan, by address: the masters in
 // cluster mode, the client itself ("") otherwise.
-func (c *Client) scanNodes(ctx context.Context) (map[string]goredis.Cmdable, error) {
+func (c *Client) scanNodes(ctx context.Context) (map[string]goredis.UniversalClient, error) {
 	cl := c.client()
 	cc, ok := cl.(*goredis.ClusterClient)
 	if !ok {
-		return map[string]goredis.Cmdable{"": cl}, nil
+		return map[string]goredis.UniversalClient{"": cl}, nil
 	}
 	var mu sync.Mutex
-	out := map[string]goredis.Cmdable{}
+	out := map[string]goredis.UniversalClient{}
 	err := cc.ForEachMaster(ctx, func(_ context.Context, node *goredis.Client) error {
 		mu.Lock()
 		out[node.Options().Addr] = node
@@ -331,15 +331,15 @@ func (c *Client) readStream(ctx context.Context, cl goredis.UniversalClient, v *
 		}
 	}
 	if first {
-		groups, err := cl.XInfoGroups(ctx, v.Key).Result()
-		if err != nil {
+		// Read raw: before Redis 7 there is no lag field, which the typed
+		// go-redis reply would show as 0 ("caught up").
+		cmd := goredis.NewCmd(ctx, "xinfo", "groups", v.Key)
+		cmd.SetFirstKeyPos(2)
+		_ = cl.Process(ctx, cmd)
+		if raw, err := cmd.Result(); err != nil {
 			v.GroupsErr = err
-		}
-		for _, g := range groups {
-			v.Groups = append(v.Groups, StreamGroup{
-				Name: g.Name, Consumers: g.Consumers, Pending: g.Pending,
-				LastDelivered: g.LastDeliveredID, Lag: g.Lag,
-			})
+		} else {
+			v.Groups = parseGroups(raw)
 		}
 	}
 	next := page
@@ -348,6 +348,39 @@ func (c *Client) readStream(ctx context.Context, cl goredis.UniversalClient, v *
 		next.Before = v.Items[len(v.Items)-1].Field
 	}
 	return next, nil
+}
+
+// parseGroups reads XINFO GROUPS: a list of maps (RESP3) or of flat
+// field / value lists (RESP2).
+func parseGroups(raw any) []StreamGroup {
+	list, _ := raw.([]any)
+	out := make([]StreamGroup, 0, len(list))
+	for _, g := range list {
+		fields := map[string]any{}
+		switch x := g.(type) {
+		case map[any]any:
+			for k, val := range x {
+				fields[fmt.Sprint(k)] = val
+			}
+		case []any:
+			for i := 0; i+1 < len(x); i += 2 {
+				fields[fmt.Sprint(x[i])] = x[i+1]
+			}
+		}
+		num := func(k string) int64 {
+			n, _ := fields[k].(int64)
+			return n
+		}
+		sg := StreamGroup{
+			Name: fmt.Sprint(fields["name"]), Consumers: num("consumers"), Pending: num("pending"),
+			LastDelivered: fmt.Sprint(fields["last-delivered-id"]), Lag: -1,
+		}
+		if n, ok := fields["lag"].(int64); ok {
+			sg.Lag = n
+		}
+		out = append(out, sg)
+	}
+	return out
 }
 
 // streamEntry converts one XRANGE element: [id, [field, value, …]].
@@ -408,16 +441,37 @@ func (c *Client) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
+// MaxTTL bounds TTLs typed in the UI (and keeps them far from overflow).
+const MaxTTL = 100 * 365 * 24 * time.Hour
+
 // ParseTTL parses a TTL as typed in the UI: a Go duration (90s, 15m, 2h),
-// days (1d, 1d12h), or whole seconds. "0" means no expiry.
+// days (1d, 1d12h), or whole seconds. "0" means no expiry. TTLs below a
+// millisecond (PEXPIRE's unit) or above MaxTTL are refused.
 func ParseTTL(s string) (time.Duration, error) {
-	s = strings.TrimSpace(strings.ToLower(s))
-	if s == "" {
+	in := strings.TrimSpace(strings.ToLower(s))
+	if in == "" {
 		return 0, errors.New("enter a TTL such as 30s, 15m, 2h or 1d (0 removes it)")
 	}
+	d, err := parseTTL(in)
+	switch {
+	case err != nil:
+		return 0, err
+	case d > 0 && d < time.Millisecond:
+		return 0, fmt.Errorf("TTL %q is below a millisecond", in)
+	case d > MaxTTL:
+		return 0, fmt.Errorf("TTL %q is longer than 100 years", in)
+	}
+	return d, nil
+}
+
+func parseTTL(s string) (time.Duration, error) {
+	const maxDays = int64(MaxTTL/(24*time.Hour)) + 1
 	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
 		if n < 0 {
 			return 0, errors.New("the TTL must not be negative")
+		}
+		if n > maxDays*86400 {
+			return MaxTTL + 1, nil
 		}
 		return time.Duration(n) * time.Second, nil
 	}
@@ -426,6 +480,9 @@ func ParseTTL(s string) (time.Duration, error) {
 		n, err := strconv.ParseInt(d, 10, 64)
 		if err != nil || n < 0 {
 			return 0, fmt.Errorf("invalid TTL %q", s)
+		}
+		if n > maxDays {
+			return MaxTTL + 1, nil
 		}
 		days = time.Duration(n) * 24 * time.Hour
 		s = rest

@@ -398,6 +398,30 @@ func TestRedisTTLDeleteAndDB(t *testing.T) {
 	requireView(t, m, "console · db3")
 }
 
+// Review finding: status notes quoted key names raw, so deleting a key
+// whose name holds an escape sequence cleared the screen.
+func TestRedisKeyNamesNeverReachTheTerminalRaw(t *testing.T) {
+	s := newMiniRedis(t)
+	if err := s.Set("bin:\x1b[2Jx", "v"); err != nil {
+		t.Fatal(err)
+	}
+	m := redisModel(t, Options{OpenRedis: miniOpener(s)}, "redis-local", 120, 30)
+	// ESC sorts before "blob": the key is the first row.
+	requireView(t, m, "▸ bin:�[2Jx")
+	m = drive(t, m, keyMsg("T"), paste("1h"), keyMsg("enter"))
+	if strings.Contains(m.View(), "\x1b") {
+		t.Fatalf("raw escape after T:\n%q", m.View())
+	}
+	m = drive(t, m, keyMsg("x"), keyMsg("y"))
+	if s.Exists("bin:\x1b[2Jx") {
+		t.Fatal("not deleted")
+	}
+	requireView(t, m, "deleted bin:�[2Jx")
+	if strings.Contains(m.View(), "\x1b") {
+		t.Fatalf("raw escape after delete:\n%q", m.View())
+	}
+}
+
 func TestRedisReadOnlyKeys(t *testing.T) {
 	s := newMiniRedis(t)
 	m := redisModel(t, Options{Config: prodRedis(t, false), OpenRedis: miniOpener(s)}, "cache-prod", 120, 30)

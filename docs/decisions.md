@@ -874,7 +874,8 @@ from it. Newest milestone last.
   `ZRANGE … WITHSCORES` windows (in score order, instead of the `ZSCAN`
   cursor the spec names: same cost, ordered pages), streams newest first
   with `XREVRANGE` and an exclusive `(id` bound for the next page (Redis
-  6.2+), plus `XINFO GROUPS` on the first page (lag `–` before Redis 7),
+  6.2+), plus `XINFO GROUPS` on the first page, read raw so a missing lag
+  (before Redis 7) shows `–` rather than go-redis's 0,
   RedisJSON documents with `JSON.GET` (type `ReJSON-RL`, shown as `json`).
   Stream entries are read with `Do` so field order survives. Other types
   (time series, vector sets, module types) say "use the Console".
@@ -890,15 +891,16 @@ from it. Newest milestone last.
   list). Subcommands (Redis 7: `config|set`) are looked up first, so
   `CONFIG GET` and `CONFIG SET` are judged on their own flags. A failed
   read is not cached.
-- **Read-only refusal** (SPEC §6.5): flags `write`, `admin`,
-  `may_replicate` or ACL categories `@write`, `@admin`, `@dangerous`;
+- **Read-only refusal** (SPEC §6.5): flags `write`, `admin` or ACL
+  categories `@write`, `@admin`, `@dangerous` (not `may_replicate`, which
+  some read commands such as `PFCOUNT` carry on some versions);
   `EVAL`, `EVALSHA`, `FCALL` always (use the `_RO` variants); every
   command of the confirmation list (`SCRIPT FLUSH` carries no write flag);
   unknown commands and commands whose flags cannot be read (an ACL user
   without `COMMAND`) — the README's read-only ACL example includes
   `+@connection` for that. `CLIENT LIST`, `CONFIG GET` and `INFO` are
-  `admin` / `dangerous`, so they are refused too; `PUBLISH` is allowed (no
-  write flag).
+  `admin` / `dangerous`, so they are refused too; `PUBLISH` and `PFCOUNT`
+  are allowed (no write flag).
 - **Blocked always**: `MONITOR`, `SHUTDOWN`, `DEBUG`, `KEYS` (pointing to
   the Keys tab), `SYNC`, `PSYNC`. The console runs each command on a
   pooled connection, so commands that change one connection's state are
@@ -910,8 +912,18 @@ from it. Newest milestone last.
 - **Replies** keep RESP3 types (go-redis negotiates RESP3): maps, doubles,
   booleans, big numbers, nulls. go-redis decodes sets like arrays and
   status replies like bulk strings, so `SMEMBERS` / `SINTER` / `SUNION` /
-  `SDIFF` / `SPOP n` are shown as sets and `OK`, `TYPE` and a bare `PING`
-  as statuses; go-redis maps have no order, so map keys are sorted.
+  `SDIFF` / `SPOP n` are shown as sets, and `OK` (except from commands
+  that return stored values: `GET`, `LPOP`, `SET … GET`, …), `TYPE` and a
+  bare `PING` as statuses; go-redis maps have no order, so map keys are
+  sorted.
+- **Cluster mode:** go-redis sends keyless commands to one random master,
+  so commands whose `COMMAND` tips say `request_policy:all_shards` /
+  `all_nodes` (Redis 7: `DBSIZE`, `INFO`, `CONFIG SET`, `SCRIPT FLUSH`, …)
+  and `FLUSHDB`, `FLUSHALL`, `DBSIZE`, `SCRIPT FLUSH`, `FUNCTION FLUSH`
+  (any version) run on every master: integers are summed, all-`OK` is one
+  `OK`, the first error wins, anything else is a map of node address to
+  reply. The confirmation says it runs on every master. Other keyless
+  commands (`RANDOMKEY`, `SCAN`) still answer from one node.
   Blocking commands are limited by `defaults.timeout` (go-redis read
   timeout); a timed-out `BLPOP 0` reports a timeout.
 - **`Subscribe`** waits for the server's confirmation (so a refusal is an
@@ -920,7 +932,9 @@ from it. Newest milestone last.
   integration tests check that no goroutine is left and that `SUBSCRIBE`,
   `PSUBSCRIBE` and `SSUBSCRIBE` (cluster: routed by slot) deliver.
 - `ParseTTL` accepts `90s`, `15m`, `2h`, `1d`, `1d12h` or whole seconds;
-  `0` removes the TTL (`PERSIST`).
+  `0` removes the TTL (`PERSIST`); values below a millisecond (PEXPIRE's
+  unit) or above 100 years are refused, so nothing rounds to "expire now"
+  or overflows.
 - No new dependencies.
 
 ### Keys tab (`internal/tui/redisws`)
@@ -964,6 +978,9 @@ from it. Newest milestone last.
   screens of the end, up to 20,000 items (each page re-renders the
   loaded text; the Console reads beyond that). `y` copies a string (binary as
   `0x…`), a JSON document or the loaded items as shown.
+- **Terminal safety:** key names, patterns and command words reach the
+  screen only through `decode.SingleLine` (titles, rows, notes, refusals);
+  `y` copies plain text (styles stripped).
 - **`T`** sets a TTL (`components/confirm` input, prefilled with the
   current one; `0` removes it), **`x`** deletes with `UNLINK` after a
   yes / no dialog — typing the key name on `env: prod` connections that

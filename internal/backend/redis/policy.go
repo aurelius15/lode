@@ -223,9 +223,10 @@ func blockedReason(args []string, cluster bool) string {
 var scripts = map[string]string{"eval": "EVAL_RO", "evalsha": "EVALSHA_RO", "fcall": "FCALL_RO"}
 
 // writeMarks are the flags and ACL categories refused on read-only
-// connections (SPEC §6.5): writes, administration, dangerous commands and
-// commands that may replicate (PUBLISH, scripts).
-var writeMarks = []string{"write", "admin", "may_replicate", "@write", "@admin", "@dangerous"}
+// connections (SPEC §6.5): writes, administration and dangerous commands.
+// Scripts, which may write whatever their flags say, are refused through
+// scripts.
+var writeMarks = []string{"write", "admin", "@write", "@admin", "@dangerous"}
 
 // readOnlyReason returns why f must not run on a read-only connection, or
 // "".

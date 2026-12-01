@@ -389,3 +389,28 @@ func TestIntegrationPubSub(t *testing.T) {
 		})
 	}
 }
+
+// Review finding: keyless commands ran on one random master in cluster
+// mode (FLUSHDB flushed a third of the keys, DBSIZE varied).
+func TestIntegrationClusterFanOut(t *testing.T) {
+	cl := itOpen(t, targets[2], false)
+	ctx := context.Background()
+	p, err := cl.Check(ctx, []string{"FLUSHDB"})
+	if err != nil || p.Kind != PlanConfirm || !p.AllNodes {
+		t.Fatalf("FLUSHDB plan: %+v %v", p, err)
+	}
+	if p, _ := cl.Check(ctx, []string{"GET", "views"}); p.AllNodes {
+		t.Fatalf("GET fans out: %+v", p)
+	}
+	for range 3 {
+		r, err := cl.Exec(ctx, []string{"DBSIZE"})
+		if err != nil || r.Kind != ReplyInt || r.Int < seedKeys {
+			t.Fatalf("DBSIZE over the masters: %+v %v", r, err)
+		}
+	}
+	// A reply that cannot be merged comes back per node.
+	r, err := cl.Exec(ctx, []string{"INFO", "keyspace"})
+	if err != nil || r.Kind != ReplyMap || len(r.Elems) != 6 {
+		t.Fatalf("INFO per node: %+v %v", r, err)
+	}
+}
