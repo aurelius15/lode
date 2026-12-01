@@ -1,0 +1,30 @@
+ ● events-stage  kafka 3.9  STAGE                                             1 Topics  2 Messages  3 Groups  4 Brokers 
+┌ brokers · 3 · cluster MkU3OEVBNTcwNTJENDM2Qk · 1 under-replicated ──┬ broker 2 · controller ─────────────────────────┐
+│ / filter                                                            │ host              localhost                    │
+│   id ▲  host:port       rack    version      leaders    replicas    │ port              9094                         │
+│   1     localhost:9093  rack-a  3.9               23          64    │ rack              rack-b                       │
+│ ▸ 2 *   localhost:9094  rack-b  3.9               21          63    │ version           3.9                          │
+│   3     localhost:9095  rack-c  3.9               20          63    │ leaders           21                           │
+│                                                                     │ replicas          63                           │
+│                                                                     │ out of sync       0                            │
+│                                                                     │ CLUSTER                                        │
+│                                                                     │ id                MkU3OEVBNTcwNTJENDM2Qk       │
+│                                                                     │ controller        broker 2                     │
+│                                                                     │ version           3.9                          │
+│                                                                     │ brokers           3                            │
+│                                                                     │ topics            6                            │
+│                                                                     │ partitions        64                           │
+│                                                                     │ under-replicated  1                            │
+│                                                                     │ offline           0                            │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+└─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────┘
+                                                                                  r refresh · y copy host:port · ? help 
