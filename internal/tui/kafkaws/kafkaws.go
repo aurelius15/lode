@@ -70,6 +70,7 @@ func New(o Options) ([]workspace.Tab, workspace.Closer) {
 	sess := session.New(o.Conn, o.Open, o.Timeout)
 	msgs := NewMessages(o, sess)
 	topics := NewTopics(o, sess, msgs)
+	msgs.onProduced = topics.produced
 	return []workspace.Tab{
 		topics,
 		msgs,

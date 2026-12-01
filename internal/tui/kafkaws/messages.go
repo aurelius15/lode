@@ -102,6 +102,9 @@ type Messages struct {
 	opts  Options
 	prod  *producer
 
+	// onProduced tells the Topics tab that a record was produced.
+	onProduced func(topic string)
+
 	topic     kafka.Topic // Name "" before a topic is chosen
 	start     kafka.Start
 	partition int32
@@ -325,6 +328,9 @@ func (m *Messages) Update(msg tea.Msg) tea.Cmd {
 	case producedMsg:
 		if text, isErr := m.prod.done(msg); text != "" {
 			m.setNote(text, isErr)
+			if !isErr && m.onProduced != nil {
+				m.onProduced(msg.rec.Topic)
+			}
 		}
 		return nil
 	case exportDoneMsg:

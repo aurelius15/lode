@@ -57,6 +57,7 @@ type Topics struct {
 
 	showInternal bool
 	loaded       bool
+	stale        bool // a record was produced elsewhere: reload when shown
 	topics       map[string]kafka.Topic
 	list         splitlist.Model
 	listSlot     session.Slot
@@ -119,7 +120,7 @@ func (t *Topics) setNote(s string, isErr bool) { t.note, t.noteErr = s, isErr }
 func (t *Topics) Activate() tea.Cmd {
 	t.active = true
 	var cmds []tea.Cmd
-	if !t.loaded && !t.listSlot.Busy || t.listSlot.Interrupted {
+	if !t.loaded && !t.listSlot.Busy || t.listSlot.Interrupted || t.stale {
 		cmds = append(cmds, t.loadList())
 	}
 	t.descSlot.Interrupted = false
@@ -243,11 +244,10 @@ func (t *Topics) Update(msg tea.Msg) tea.Cmd {
 		if isErr {
 			return nil
 		}
-		delete(t.details, msg.rec.Topic) // watermarks changed
-		if t.list.SelectedKey() == msg.rec.Topic {
-			return t.scheduleDetail()
-		}
-		return nil
+		// Watermarks changed: reload the list (messages≈); its result
+		// reloads the selected topic's details.
+		delete(t.details, msg.rec.Topic)
+		return t.withSpinner(t.loadList())
 	case tea.MouseMsg:
 		if t.prod.isOpen() {
 			return nil
@@ -346,7 +346,15 @@ func (t *Topics) withSpinner(cmd tea.Cmd) tea.Cmd {
 	return tea.Batch(cmd, t.spin.Tick)
 }
 
+// produced marks the list stale after a record was produced from another
+// tab: it reloads when the tab is shown again.
+func (t *Topics) produced(topic string) {
+	t.stale = true
+	delete(t.details, topic)
+}
+
 func (t *Topics) loadList() tea.Cmd {
+	t.stale = false
 	ctx, gen := t.listSlot.Start()
 	sess, internal := t.sess, t.showInternal
 	return t.withSpinner(func() tea.Msg {

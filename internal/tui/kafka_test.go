@@ -473,6 +473,41 @@ func TestKafkaProduce(t *testing.T) {
 	}
 }
 
+// topicMessages returns the messages≈ column of a topic's row.
+func topicMessages(t *testing.T, m Model, topic string) string {
+	t.Helper()
+	for _, l := range strings.Split(view(m), "\n") {
+		left := strings.Split(l, "│")
+		if len(left) < 2 {
+			continue
+		}
+		f := strings.Fields(strings.TrimPrefix(strings.TrimSpace(left[1]), "▸"))
+		if len(f) >= 4 && f[0] == topic {
+			return f[3]
+		}
+	}
+	t.Fatalf("no row for %s:\n%s", topic, view(m))
+	return ""
+}
+
+// M5 Part A: messages≈ follows a produce — from the Topics tab at once,
+// from the Messages tab when Topics is shown again.
+func TestKafkaTopicsRefreshAfterProduce(t *testing.T) {
+	m := kafkaModel(t, Options{}, "events-stage", 120, 30)
+	if got := topicMessages(t, m, "orders.events"); got != "12" {
+		t.Fatalf("messages≈ = %s, want 12", got)
+	}
+	m = drive(t, m, keyMsg("p"), paste("x"), tea.KeyMsg{Type: tea.KeyCtrlS}, keyMsg("esc"))
+	if got := topicMessages(t, m, "orders.events"); got != "13" {
+		t.Fatalf("after produce from Topics: messages≈ = %s, want 13", got)
+	}
+	m = drive(t, m, keyMsg("enter"), keyMsg("p"), keyMsg("tab"), paste("y"), tea.KeyMsg{Type: tea.KeyCtrlS}, keyMsg("esc"))
+	m = drive(t, m, keyMsg("1"))
+	if got := topicMessages(t, m, "orders.events"); got != "14" {
+		t.Fatalf("after produce from Messages: messages≈ = %s, want 14", got)
+	}
+}
+
 // SPEC §7.1: no produce on read-only connections, and no hint for it.
 func TestKafkaReadOnlyRefusesProduce(t *testing.T) {
 	kf := newKafkaFakes()

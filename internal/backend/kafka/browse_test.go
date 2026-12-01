@@ -537,3 +537,49 @@ func TestConsumeNoGoroutineLeak(t *testing.T) {
 		t.Fatalf("goroutines: %d before, %d after\n%s", base, n, buf[:runtime.Stack(buf, true)])
 	}
 }
+
+// M5 Part A: a bounded read ends as soon as every partition reached its
+// end offset, also when the last offsets are transaction markers (which
+// are never delivered), instead of waiting for an idle timeout.
+func TestConsumeBoundedEndsAtTransactionMarkers(t *testing.T) {
+	tc := newTestCluster(t)
+	tc.createTopic("txn", 2, 1, nil)
+	tc.produceN("txn", 1, 2) // plain records on partition 1
+	txp, err := kgo.NewClient(kgo.SeedBrokers(tc.kc.ListenAddrs()...), kgo.TransactionalID("lode-test-txn"),
+		kgo.RecordPartitioner(kgo.ManualPartitioner()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer txp.Close()
+	ctx := ctxT(t)
+	if err := txp.BeginTransaction(); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		if err := txp.ProduceSync(ctx, &kgo.Record{Topic: "txn", Partition: 0, Value: fmt.Appendf(nil, "tx-%d", i)}).FirstErr(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := txp.EndTransaction(ctx, kgo.TryCommit); err != nil {
+		t.Fatal(err)
+	}
+	ends, err := tc.adm.ListEndOffsets(ctx, "txn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := ends.Lookup("txn", 0); o.Offset != 4 {
+		t.Fatalf("partition 0 ends at %d, want 4 (3 records + commit marker)", o.Offset)
+	}
+
+	start := time.Now()
+	recs, err := consumeAll(t, tc.c, ctx, ConsumeSpec{Topic: "txn", Partition: AllPartitions, Start: Start{Kind: StartOldest}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := offsetsByPartition(recs); !slices.Equal(got[0], []int64{0, 1, 2}) || !slices.Equal(got[1], []int64{0, 1}) {
+		t.Fatalf("read %v (markers must not be delivered)", got)
+	}
+	if took := time.Since(start); took > 1500*time.Millisecond {
+		t.Fatalf("bounded read took %s: it waited for a timeout instead of ending at the marker", took)
+	}
+}

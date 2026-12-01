@@ -18,13 +18,13 @@ const (
 	consumeBuffer = 512
 	// pollMax caps the records taken from one poll.
 	pollMax = 500
-	// idleEnd ends a bounded read (Follow off) that has received nothing
-	// for this long after its first record: a partition whose last offsets
-	// are transaction markers never delivers its last offset.
-	idleEnd = 2 * time.Second
-	// minIdleFirst is the least a bounded read waits for its first record;
-	// the new client dials, authenticates and loads metadata first.
-	minIdleFirst = 10 * time.Second
+	// minIdle is the least a bounded read (Follow off) waits for the next
+	// record before it gives up. Bounded reads normally end exactly, when
+	// every partition reached its end offset (transaction markers count,
+	// see consume); this only ends reads whose end can no longer be
+	// reached, such as a log truncated below it. The first poll also
+	// dials, authenticates and loads metadata on a new client.
+	minIdle = 10 * time.Second
 )
 
 // Resolve implements Browser: it turns start into the first offset to read
@@ -173,6 +173,10 @@ func (c *Client) consume(ctx context.Context, spec ConsumeSpec, out chan<- Recor
 		kgo.ConsumePartitions(map[string]map[int32]kgo.Offset{spec.Topic: assign}),
 		// An offset deleted by retention meanwhile restarts at the log start.
 		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
+		// Transaction markers occupy offsets too: seeing them lets a
+		// bounded read end exactly at its end offsets. They are never
+		// passed on.
+		kgo.KeepControlRecords(),
 	)
 	cl, err := kgo.NewClient(opts...)
 	if err != nil {
@@ -182,7 +186,7 @@ func (c *Client) consume(ctx context.Context, spec ConsumeSpec, out chan<- Recor
 
 	open := len(assign) // partitions not at their end yet (bounded reads)
 	done := map[int32]bool{}
-	idle := max(minIdleFirst, 3*c.timeout) // until the first record
+	idle := max(minIdle, 3*c.timeout)
 	for {
 		pctx, cancel := ctx, context.CancelFunc(func() {})
 		if until != nil {
@@ -217,10 +221,12 @@ func (c *Client) consume(ctx context.Context, spec ConsumeSpec, out chan<- Recor
 					continue
 				}
 			}
-			select {
-			case out <- convert(r):
-			case <-ctx.Done():
-				return nil
+			if !r.Attrs.IsControl() {
+				select {
+				case out <- convert(r):
+				case <-ctx.Done():
+					return nil
+				}
 			}
 			if until != nil && r.Offset+1 >= until[r.Partition] {
 				done[r.Partition] = true
@@ -229,9 +235,6 @@ func (c *Client) consume(ctx context.Context, spec ConsumeSpec, out chan<- Recor
 		}
 		if until != nil && (open <= 0 || n == 0 && timedOut) {
 			return nil
-		}
-		if n > 0 {
-			idle = idleEnd
 		}
 	}
 }
