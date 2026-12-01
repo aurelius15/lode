@@ -65,6 +65,13 @@ type Tab interface {
 	Cancel() bool
 }
 
+// Labeled is implemented by tabs that add a label to the header after the
+// connection type (the Redis workspace's "db0" or "cluster"); the first
+// tab with a non-empty label wins.
+type Labeled interface {
+	HeaderLabel() string
+}
+
 // Closer releases a workspace's resources (backend connections). It may
 // block briefly, so it runs in a tea.Cmd.
 type Closer func() error
@@ -347,6 +354,14 @@ func (m *Model) header() string {
 		typ += " " + v
 	}
 	parts = append(parts, typ)
+	for _, tab := range m.tabs {
+		if l, ok := tab.(Labeled); ok {
+			if s := l.HeaderLabel(); s != "" {
+				parts = append(parts, s)
+				break
+			}
+		}
+	}
 	if m.conn.Env != config.EnvNone {
 		parts = append(parts, st.Bold(true).Render(strings.ToUpper(string(m.conn.Env))))
 	}

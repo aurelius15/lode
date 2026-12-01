@@ -1,0 +1,30 @@
+ ● cache-prod  redis 7.4.1  db0  PROD   READ-ONLY                                 1 Keys  2 Console  3 Activity  4 Info 
+┌ console · db0 · read-only ───────────────────────────────────────────────────────────────────────────────────────────┐
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│ > SET user:1:cart x                                                                                                  │
+│ (refused) SET is flagged write: refused on a read-only connection (set readonly: false to allow it)                  │
+│ > redis command, e.g. HGETALL user:1 — tab completes                                                                 │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ refused: SET is flagged write: refused on a read-only connection (set readonly: false to allow it)           enter run 

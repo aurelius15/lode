@@ -112,6 +112,9 @@ func newModel(t *testing.T, opts Options, w, h int) Model {
 	if opts.OpenKafka == nil {
 		opts.OpenKafka = newKafkaFakes().open
 	}
+	if opts.OpenRedis == nil {
+		opts.OpenRedis = miniOpener(newMiniRedis(t))
+	}
 	m := New(opts)
 	// Run the initial checks.
 	for _, msg := range runCmd(m.Init()) {
@@ -138,7 +141,7 @@ func TestOpenWorkspaceTabsPerKind(t *testing.T) {
 		"orders-prod":  {[]string{"Tables", "Query", "Activity", "Info"}, "public · 5 tables"},
 		"local-mysql":  {[]string{"Tables", "Query", "Activity", "Info"}, "app · 5 tables"},
 		"billing-dev":  {[]string{"Tables", "Query", "Activity", "Info"}, "app · 5 tables"},
-		"redis-local":  {[]string{"Keys", "Console", "Activity", "Info"}, "coming in M6"},
+		"redis-local":  {[]string{"Keys", "Console", "Activity", "Info"}, "keys · match * · 12 scanned"},
 		"events-stage": {[]string{"Topics", "Messages", "Groups", "Brokers"}, "topics · 4"},
 	}
 	for name, tc := range cases {

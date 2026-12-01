@@ -1,0 +1,30 @@
+ ● redis-local  redis valkey 8.0.1  db0  LOCAL                                    1 Keys  2 Console  3 Activity  4 Info 
+┌ console · db0 ───────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│ > HGETALL user:1:session                                                                                             │
+│ 1# "created" => "2026-11-30T17:58:02Z"                                                                               │
+│ 2# "device" => "ios"                                                                                                 │
+│ 3# "ip" => "10.0.4.17"                                                                                               │
+│ 4# "user_id" => "1"                                                                                                  │
+│ > TTL user:1:session                                                                                                 │
+│ (integer) 1380                                                                                                       │
+│ > ZRANGE user:1:feed 0 1 WITHSCORES                                                                                  │
+│ 1) 1) "post:000"                                                                                                     │
+│    2) (double) 0                                                                                                     │
+│ 2) 1) "post:001"                                                                                                     │
+│    2) (double) 1.5                                                                                                   │
+│ > GET nope                                                                                                           │
+│ (nil)                                                                                                                │
+│ > KEYS *                                                                                                             │
+│ (refused) KEYS is blocked: it blocks the server while it walks every key — the Keys tab browses with SCAN            │
+│ > redis command, e.g. HGETALL user:1 — tab completes                                                                 │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ refused: KEYS is blocked: it blocks the server while it walks every key — the Keys tab browses with SCAN     enter run 

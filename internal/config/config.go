@@ -76,6 +76,14 @@ const (
 	// MaxKafkaBuffer bounds kafka_buffer: every message is kept in memory
 	// and the list is rebuilt as messages arrive.
 	MaxKafkaBuffer = 100_000
+	// DefaultRedisScanLimit caps the keys one Redis Keys search loads
+	// before asking to scan more (SPEC §6.5).
+	DefaultRedisScanLimit = 10_000
+	// MaxRedisScanLimit bounds redis_scan_limit: loaded keys stay in
+	// memory.
+	MaxRedisScanLimit = 1_000_000
+	// DefaultRedisSeparator groups keys in the Keys tab's tree view.
+	DefaultRedisSeparator = ":"
 )
 
 // Defaults holds global settings.
@@ -85,6 +93,10 @@ type Defaults struct {
 	Refresh       time.Duration `yaml:"refresh"`
 	// KafkaBuffer is how many messages the Kafka Messages tab keeps.
 	KafkaBuffer int `yaml:"kafka_buffer"`
+	// RedisScanLimit caps the keys one Redis Keys search loads.
+	RedisScanLimit int `yaml:"redis_scan_limit"`
+	// RedisSeparator groups keys in the Redis Keys tree view.
+	RedisSeparator string `yaml:"redis_separator"`
 }
 
 // SASL configures Kafka authentication.

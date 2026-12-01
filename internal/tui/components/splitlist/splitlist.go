@@ -96,6 +96,8 @@ type Model struct {
 
 	// external: the owner filters the rows itself (see SetExternalFilter).
 	external bool
+	// fixed: the rows keep their order; sorting is off (SetSortable).
+	fixed bool
 
 	sel    string
 	offset int
@@ -164,6 +166,51 @@ func (m *Model) SetExternalFilter(on bool) {
 	m.external = on
 	m.SetRows(m.rows)
 }
+
+// SetSortable turns column sorting (keys and header clicks) on or off;
+// off shows the rows in the order given (a tree view).
+func (m *Model) SetSortable(on bool) {
+	m.fixed = !on
+	if m.fixed {
+		m.sortCol = -1
+	}
+	m.apply()
+}
+
+// SetFilterHint replaces "filter" in the filter row (see
+// filterbar.SetHint).
+func (m *Model) SetFilterHint(s string) { m.filter.SetHint(s) }
+
+// SetFilterValue replaces the filter text without changing the focus.
+func (m *Model) SetFilterValue(s string) {
+	m.filter.SetValue(s)
+	m.apply()
+}
+
+// Visible returns the keys of the rows currently on screen.
+func (m *Model) Visible() []string {
+	end := min(m.offset+m.listHeight(), len(m.view))
+	out := make([]string, 0, max(end-m.offset, 0))
+	for _, i := range m.view[m.offset:end] {
+		out = append(out, m.rows[i].Key)
+	}
+	return out
+}
+
+// Position returns the index of the highlighted row among the shown rows
+// (-1 when none) and how many rows are shown.
+func (m *Model) Position() (int, int) { return m.indexOfSelected(), len(m.view) }
+
+// KeyAt returns the key of the i-th shown row ("" when out of range).
+func (m *Model) KeyAt(i int) string {
+	if i < 0 || i >= len(m.view) {
+		return ""
+	}
+	return m.rows[m.view[i]].Key
+}
+
+// PageSize is the number of rows on screen.
+func (m *Model) PageSize() int { return m.listHeight() }
 
 // SetEmpty sets the text shown when there are no rows at all.
 func (m *Model) SetEmpty(s string) { m.empty = decode.SingleLine(s) }
@@ -290,6 +337,8 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		}
 		m.filter.Clear()
 		m.apply()
+	case m.fixed && (key.Matches(msg, keys.SortNext) || key.Matches(msg, keys.SortPrev) || key.Matches(msg, keys.SortDir)):
+		return nil, false
 	case key.Matches(msg, keys.SortNext):
 		m.cycleSort(1)
 	case key.Matches(msg, keys.SortPrev):
@@ -344,6 +393,8 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Cmd, bool) {
 	switch {
 	case msg.Y == filterRow:
 		return m.filter.Focus(), true
+	case msg.Y == headerRow && m.fixed:
+		return nil, false
 	case msg.Y == headerRow:
 		x := msg.X - leftEdge
 		for i, z := range m.zones {

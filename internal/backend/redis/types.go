@@ -2,6 +2,7 @@ package redis
 
 import (
 	"context"
+	"maps"
 	"time"
 )
 
@@ -188,6 +189,21 @@ func (c ScanCursor) Done() bool {
 		}
 	}
 	return true
+}
+
+// Position returns where node's scan continues (0 before it started).
+// Fakes use it with Advance to page.
+func (c ScanCursor) Position(node string) uint64 { return c.next[node] }
+
+// Advance returns c with node's scan continuing at next; 0 finishes it.
+func (c ScanCursor) Advance(node string, next uint64) ScanCursor {
+	out := ScanCursor{started: true, next: maps.Clone(c.next), done: maps.Clone(c.done)}
+	if out.next == nil {
+		out.next, out.done = map[string]uint64{}, map[string]bool{}
+	}
+	out.next[node] = next
+	out.done[node] = next == 0
+	return out
 }
 
 // SubKind is the kind of subscription.

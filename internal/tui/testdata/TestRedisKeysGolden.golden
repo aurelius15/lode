@@ -1,0 +1,30 @@
+ ● redis-local  redis valkey 8.0.1  db0  LOCAL                                    1 Keys  2 Console  3 Activity  4 Info 
+┌ keys · match * · 12 scanned ────────────────────────────────────────┬ user:1:session ────────────────────────────────┐
+│ / match pattern (glob), e.g. user:*                                 │ hash · 4 fields · TTL 23m · mem 384 B          │
+│   key             type      TTL    size                             │ field    value                                 │
+│   bin:blob        string      –   240 B                             │ created  2026-11-30T17:58:02Z                  │
+│   config:flags    string      –   336 B                             │ device   ios                                   │
+│   events:orders   stream      –   360 B                             │ ip       10.0.4.17                             │
+│   queue:jobs      list        –   288 B                             │ user_id  1                                     │
+│   tags:popular    set         –   336 B                             │                                                │
+│   user:1:cart     string      –   312 B                             │                                                │
+│   user:1:feed     zset        –   312 B                             │                                                │
+│ ▸ user:1:session  hash      23m   384 B                             │                                                │
+│   user:2:cart     string      –   312 B                             │                                                │
+│   user:2:session  hash       2h   384 B                             │                                                │
+│   user:3:session  hash        –   384 B                             │                                                │
+│   views           string      –   168 B                             │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+└─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────┘
+ match * · 12 keys scanned · complete            enter value · t tree/flat · T TTL · x delete · D db · / match · ? help 

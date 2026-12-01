@@ -179,6 +179,17 @@ func TestDefaultsApplied(t *testing.T) {
 	}
 }
 
+func TestRedisDefaults(t *testing.T) {
+	c := parse(t, "defaults:\n  redis_scan_limit: 500\n  redis_separator: /\nconnections:\n  - name: r\n    type: redis\n    url: redis://localhost:6379\n")
+	if c.Defaults.RedisScanLimit != 500 || c.Defaults.RedisSeparator != "/" {
+		t.Fatalf("defaults = %+v", c.Defaults)
+	}
+	d := parse(t, "connections:\n  - name: r\n    type: redis\n    url: redis://localhost:6379\n")
+	if d.Defaults.RedisScanLimit != DefaultRedisScanLimit || d.Defaults.RedisSeparator != ":" {
+		t.Fatalf("defaults = %+v", d.Defaults)
+	}
+}
+
 func TestKafkaBuffer(t *testing.T) {
 	c := parse(t, "defaults:\n  kafka_buffer: 200\nconnections:\n  - name: k\n    type: kafka\n    brokers: [localhost:9092]\n")
 	requireNoProblems(t, c)
@@ -206,6 +217,8 @@ func TestValidationErrors(t *testing.T) {
 		{"bad mode", "connections:\n  - name: a\n    type: redis\n    url: redis://localhost\n    mode: sentinel\n", `mode "sentinel"`},
 		{"kafka no brokers", "connections:\n  - name: a\n    type: kafka\n", "brokers is required"},
 		{"bad kafka_buffer", "defaults:\n  kafka_buffer: 0\n", "kafka_buffer must be between 1 and"},
+		{"bad redis_scan_limit", "defaults:\n  redis_scan_limit: 0\n", "redis_scan_limit must be between 1 and"},
+		{"bad redis_separator", "defaults:\n  redis_separator: \"\"\n", "redis_separator must be 1 to 8"},
 		{"kafka bad broker", "connections:\n  - name: a\n    type: kafka\n    brokers: [localhost]\n", `broker "localhost" must be host:port`},
 		{"kafka sasl user", "connections:\n  - name: a\n    type: kafka\n    brokers: [localhost:9092]\n    tls: true\n    sasl:\n      mechanism: scram-sha-256\n      password: env:X\n", "scram-sha-256 needs a username"},
 		{"kafka bad mech", "connections:\n  - name: a\n    type: kafka\n    brokers: [localhost:9092]\n    sasl:\n      mechanism: gssapi\n", `mechanism "gssapi"`},

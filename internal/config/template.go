@@ -21,6 +21,8 @@ defaults:
   timeout: 5s
   refresh: 3s
   kafka_buffer: 5000              # messages kept by the Kafka Messages tab
+  redis_scan_limit: 10000         # keys one Redis Keys search loads before asking
+  redis_separator: ":"            # groups Redis keys in the tree view
 
 connections:
   # - name: local-postgres

@@ -36,6 +36,8 @@ const (
 type Model struct {
 	theme *theme.Theme
 	input textinput.Model
+	// hint names what the input does ("filter", "match pattern (glob)").
+	hint string
 }
 
 // New returns an empty filter.
@@ -44,8 +46,18 @@ func New(t *theme.Theme) Model {
 	ti.Prompt = "/ "
 	ti.Placeholder = "filter"
 	ti.CharLimit = 128
-	return Model{theme: t, input: ti}
+	return Model{theme: t, input: ti, hint: "filter"}
 }
+
+// SetHint replaces "filter" in the placeholder and the idle row (the Redis
+// Keys tab's "/" sets a MATCH pattern instead).
+func (m *Model) SetHint(s string) {
+	m.hint = s
+	m.input.Placeholder = s
+}
+
+// SetValue replaces the text without changing the focus.
+func (m *Model) SetValue(s string) { m.input.SetValue(s) }
 
 // Focus gives the input focus.
 func (m *Model) Focus() tea.Cmd { return m.input.Focus() }
@@ -100,7 +112,7 @@ func (m *Model) View() string {
 	case m.input.Value() != "":
 		return t.Accent.Render("/ ") + t.Text.Render(m.input.Value()) + t.Dim.Render("  esc clears")
 	default:
-		return t.Dim.Render("/ filter")
+		return t.Dim.Render("/ " + m.hint)
 	}
 }
 

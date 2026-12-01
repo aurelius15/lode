@@ -19,6 +19,7 @@ import (
 
 	"github.com/aurelius15/lode/internal/backend"
 	"github.com/aurelius15/lode/internal/backend/kafka"
+	"github.com/aurelius15/lode/internal/backend/redis"
 	"github.com/aurelius15/lode/internal/backend/sqldb"
 	"github.com/aurelius15/lode/internal/cli"
 	"github.com/aurelius15/lode/internal/clipboard"
@@ -26,6 +27,7 @@ import (
 	"github.com/aurelius15/lode/internal/secret"
 	"github.com/aurelius15/lode/internal/tui"
 	"github.com/aurelius15/lode/internal/tui/kafkaws"
+	"github.com/aurelius15/lode/internal/tui/redisws"
 	"github.com/aurelius15/lode/internal/tui/sqlws"
 	"github.com/aurelius15/lode/internal/tui/workspace"
 )
@@ -134,6 +136,7 @@ func runTUI(inv cli.Invocation, cfg *config.Config, log *slog.Logger, stderr io.
 		Checker:   loggedCheck(log, checker),
 		OpenSQL:   loggedOpenSQL(log, secrets),
 		OpenKafka: loggedOpenKafka(log, secrets),
+		OpenRedis: loggedOpenRedis(log, secrets),
 		Editor:    cli.EditorCommand,
 		Copy:      clipboard.Copy,
 		Open:      inv.Open,
@@ -185,6 +188,20 @@ func loggedOpenKafka(log *slog.Logger, secrets *secret.Resolver) kafkaws.OpenFun
 			log.Debug("open kafka backend", "conn", c.Name)
 		}
 		return cl, err
+	}
+}
+
+// loggedOpenRedis opens Redis workspace backends, logging like
+// loggedOpenSQL.
+func loggedOpenRedis(log *slog.Logger, secrets *secret.Resolver) redisws.OpenFunc {
+	return func(ctx context.Context, c config.Connection, timeout time.Duration) (redis.Redis, error) {
+		cl, err := backend.OpenRedis(ctx, secrets, &c, timeout)
+		if err != nil {
+			log.Debug("open redis backend failed", "conn", c.Name, "err", err)
+			return nil, err
+		}
+		log.Debug("open redis backend", "conn", c.Name)
+		return cl, nil
 	}
 }
 

@@ -1,0 +1,30 @@
+ ● redis-local  redis valkey 8.0.1  db0  LOCAL                                    1 Keys  2 Console  3 Activity  4 Info 
+┌ keys · match * · 12 scanned · tree ─────────────────────────────────┬ events:orders ─────────────────────────────────┐
+│ / match pattern (glob), e.g. user:*                                 │ stream · 60 entries · TTL – · mem 360 B        │
+│   key             type      TTL    size                             │ GROUPS                                         │
+│   + bin:  (1)                                                       │ group    consumers  pending  lag               │
+│   + config:  (1)                                                    │ billing          1        5   60               │
+│   − events:  (1)                                                    │ ENTRIES (newest first)                         │
+│ ▸     orders      stream      –   360 B                             │ 1764525482000-59  type=paid order=88059        │
+│   + queue:  (1)                                                     │ 1764525482000-58  type=paid order=88058        │
+│   + tags:  (1)                                                      │ 1764525482000-57  type=paid order=88057        │
+│   + user:  (6)                                                      │ 1764525482000-56  type=paid order=88056        │
+│     views         string      –   168 B                             │ 1764525482000-55  type=paid order=88055        │
+│                                                                     │ 1764525482000-54  type=paid order=88054        │
+│                                                                     │ 1764525482000-53  type=paid order=88053        │
+│                                                                     │ 1764525482000-52  type=paid order=88052        │
+│                                                                     │ 1764525482000-51  type=paid order=88051        │
+│                                                                     │ 1764525482000-50  type=paid order=88050        │
+│                                                                     │ 1764525482000-49  type=paid order=88049        │
+│                                                                     │ 1764525482000-48  type=paid order=88048        │
+│                                                                     │ 1764525482000-47  type=paid order=88047        │
+│                                                                     │ 1764525482000-46  type=paid order=88046        │
+│                                                                     │ 1764525482000-45  type=paid order=88045        │
+│                                                                     │ 1764525482000-44  type=paid order=88044        │
+│                                                                     │ 1764525482000-43  type=paid order=88043        │
+│                                                                     │ 1764525482000-42  type=paid order=88042        │
+│                                                                     │ 1764525482000-41  type=paid order=88041        │
+│                                                                     │ … 31 more lines · enter shows all              │
+│                                                                     │                                                │
+└─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────┘
+ match * · 12 keys scanned · complete            enter value · t tree/flat · T TTL · x delete · D db · / match · ? help 

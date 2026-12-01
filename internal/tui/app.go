@@ -20,6 +20,7 @@ import (
 	"github.com/aurelius15/lode/internal/tui/home"
 	"github.com/aurelius15/lode/internal/tui/kafkaws"
 	"github.com/aurelius15/lode/internal/tui/keys"
+	"github.com/aurelius15/lode/internal/tui/redisws"
 	"github.com/aurelius15/lode/internal/tui/sqlws"
 	"github.com/aurelius15/lode/internal/tui/theme"
 	"github.com/aurelius15/lode/internal/tui/workspace"
@@ -46,6 +47,9 @@ type Options struct {
 	// OpenKafka opens the backend of a Kafka workspace, like OpenSQL.
 	// Nil: Kafka workspaces report that no backend is available.
 	OpenKafka kafkaws.OpenFunc
+	// OpenRedis opens the backend of a Redis workspace, like OpenSQL.
+	// Nil: Redis workspaces report that no backend is available.
+	OpenRedis redisws.OpenFunc
 	// Reload re-reads the config file. Defaults to config.Load.
 	Reload func(path string) *config.Config
 	// Editor returns the command that edits the config file. Nil disables
@@ -64,7 +68,8 @@ type Options struct {
 	// HomeDir is the user's home directory: ~ in export paths, the
 	// default export directory ~/Downloads. "" leaves paths relative.
 	HomeDir string
-	// StateDir holds query history (<StateDir>/history/<conn>.sql),
+	// StateDir holds query and console history
+	// (<StateDir>/history/<conn>.sql, <conn>.redis),
 	// normally ~/.local/state/lode. "" keeps history in memory only.
 	StateDir string
 	// Now is the clock for default export file names; time.Now when nil.
@@ -395,6 +400,22 @@ func (m *Model) content(c config.Connection) ([]workspace.Tab, workspace.Closer)
 			Now:        m.opts.Now,
 		})
 	}
+	if k == backend.KindRedis {
+		o := redisws.Options{
+			Theme:     m.theme,
+			Conn:      c,
+			Open:      m.opts.OpenRedis,
+			Timeout:   m.home.Config().Defaults.Timeout,
+			ScanLimit: m.home.Config().Defaults.RedisScanLimit,
+			Separator: m.home.Config().Defaults.RedisSeparator,
+			Log:       m.log,
+			Now:       m.opts.Now,
+		}
+		if m.opts.StateDir != "" {
+			o.HistoryDir = filepath.Join(m.opts.StateDir, "history")
+		}
+		return redisws.New(o)
+	}
 	if k == backend.KindSQL {
 		q := sqlws.QueryOptions{
 			RowLimit: m.home.Config().Defaults.QueryRowLimit,
@@ -443,7 +464,8 @@ func (m *Model) reload(cfg *config.Config, msg string) tea.Cmd {
 			}
 		case !sameConn(ws.Conn(), *c) || cfg.Defaults.Timeout != old.Timeout ||
 			c.Type.IsSQL() && cfg.Defaults.QueryRowLimit != old.QueryRowLimit ||
-			c.Type == config.TypeKafka && (cfg.Defaults.KafkaBuffer != old.KafkaBuffer || cfg.Defaults.Refresh != old.Refresh):
+			c.Type == config.TypeKafka && (cfg.Defaults.KafkaBuffer != old.KafkaBuffer || cfg.Defaults.Refresh != old.Refresh) ||
+			c.Type == config.TypeRedis && (cfg.Defaults.RedisScanLimit != old.RedisScanLimit || cfg.Defaults.RedisSeparator != old.RedisSeparator):
 			// Changed (URL, password source, env, request timeout, row
 			// limit, …): fresh tabs that reconnect lazily; the old backend
 			// is closed.
