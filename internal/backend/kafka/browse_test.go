@@ -365,7 +365,9 @@ func TestConsumeFollow(t *testing.T) {
 	recs, errc := tc.c.Consume(ctx, ConsumeSpec{Topic: "tail", Partition: AllPartitions, Start: Newest, Follow: true})
 
 	// Records produced after the start positions are resolved arrive.
+	produced := make(chan struct{})
 	go func() {
+		defer close(produced)
 		time.Sleep(300 * time.Millisecond)
 		tc.produceN("tail", 0, 2)
 		tc.produceN("tail", 1, 1)
@@ -380,6 +382,9 @@ func TestConsumeFollow(t *testing.T) {
 			t.Fatalf("follow: got %d records", len(got))
 		}
 	}
+	// The consumer can see the last record before the producer has its
+	// ack; returning now would close the producer under ProduceSync.
+	<-produced
 	if m := offsetsByPartition(got); !slices.Equal(m[0], []int64{3, 4}) || !slices.Equal(m[1], []int64{0}) {
 		t.Fatalf("follow: %v", m)
 	}
