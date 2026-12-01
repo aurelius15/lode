@@ -41,7 +41,7 @@ export LODE_TEST_PASSWORD=lode-test
 ./lode --config example.config.yaml check
 ./lode --config example.config.yaml pg-local     # Tables: s schema, enter preview, d DDL
 ./lode --config example.config.yaml pg-local --tab query   # ctrl+r run, ctrl+c cancel, e/E export
-./lode --config example.config.yaml kafka-local  # Topics: enter messages, p produce; Messages: o start, f follow
+./lode --config example.config.yaml kafka-local  # Topics: enter messages, p produce; Messages: t topic, o start, f follow, k kcat
 ./lode --config example.config.yaml kafka-local --tab groups   # lag; enter details; o reset offsets (Empty groups)
 ./lode --config example.config.yaml redis-local  # Keys: / MATCH glob, t tree, enter value, T TTL, x delete, D db
 ./lode --config example.config.yaml redis-cluster --tab console  # HGETALL user:1:session, SUBSCRIBE news
