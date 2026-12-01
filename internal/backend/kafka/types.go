@@ -28,6 +28,7 @@ type Browser interface {
 type Kafka interface {
 	Browser
 	GroupAdmin
+	ClusterAdmin
 	Close() error
 }
 
