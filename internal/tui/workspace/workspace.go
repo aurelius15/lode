@@ -30,6 +30,15 @@ type CopyMsg struct{ Text string }
 // workspace (Topics → Messages).
 type SwitchTabMsg struct{ Tab int }
 
+// TabMsg, returned by a tab's command, hands Msg to another tab of the
+// same workspace as if that tab's own command had returned it (Messages
+// tells Topics that a record was produced); the commands it returns are
+// routed back to that tab.
+type TabMsg struct {
+	Tab int
+	Msg tea.Msg
+}
+
 // Tab is the content of one workspace tab.
 //
 // Commands returned by a tab run like any Bubble Tea command, and their
@@ -276,6 +285,12 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 				return nil
 			}
 			return m.switchTo(sw.Tab)
+		}
+		if tm, ok := msg.msg.(TabMsg); ok {
+			if tm.Tab < 0 || tm.Tab >= len(m.tabs) {
+				return nil
+			}
+			return m.wrap(tm.Tab, m.tabs[tm.Tab].Update(tm.Msg))
 		}
 		return m.wrap(msg.tab, m.tabs[msg.tab].Update(msg.msg))
 	}

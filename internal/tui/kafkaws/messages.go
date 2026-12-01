@@ -104,6 +104,11 @@ type Messages struct {
 
 	// onProduced tells the Topics tab that a record was produced.
 	onProduced func(topic string)
+	// knownTopics returns the Topics tab's list when it has loaded one
+	// (for the topic picker).
+	knownTopics func() ([]kafka.Topic, bool)
+	// topicPick is the topic picker (t); nil when closed.
+	topicPick *topicPicker
 
 	topic     kafka.Topic // Name "" before a topic is chosen
 	start     kafka.Start
@@ -206,7 +211,7 @@ func (m *Messages) SetTopic(tp kafka.Topic) tea.Cmd {
 	m.state, m.err = stateIdle, nil
 	m.buf.clear()
 	m.next, m.until = nil, nil
-	m.detail, m.picker, m.prompt = nil, nil, nil
+	m.detail, m.picker, m.prompt, m.topicPick = nil, nil, nil, nil
 	m.refresh()
 	return nil
 }
@@ -221,28 +226,38 @@ func (m *Messages) Topic() string { return m.topic.Name }
 // offsets, so nothing is skipped while the tab was hidden.
 func (m *Messages) Activate() tea.Cmd {
 	m.active = true
+	var cmds []tea.Cmd
+	if p := m.topicPick; p != nil && p.slot.Interrupted {
+		cmds = append(cmds, p.load(m.sess))
+	}
 	switch {
 	case m.topic.Name == "":
-		return nil
 	case m.consumer.Interrupted:
-		return m.withSpinner(m.startConsume(m.next == nil))
+		cmds = append(cmds, m.startConsume(m.next == nil))
 	case m.state == stateIdle:
-		return m.withSpinner(m.startConsume(true))
+		cmds = append(cmds, m.startConsume(true))
 	}
-	return nil
+	return m.withSpinner(tea.Batch(cmds...))
 }
 
-// Deactivate implements workspace.Tab: it stops the consumer (SPEC §8);
-// Activate resumes it.
+// Deactivate implements workspace.Tab: it stops the consumer (SPEC §8)
+// and a topic list loading for the picker; Activate resumes them.
 func (m *Messages) Deactivate() {
 	m.active = false
 	m.consumer.Interrupt()
+	if m.topicPick != nil {
+		m.topicPick.slot.Interrupt()
+	}
 }
 
-// Cancel implements workspace.Tab: ctrl+c cancels a send, else stops
-// reading.
+// Cancel implements workspace.Tab: ctrl+c cancels a send or the picker's
+// topic list, else stops reading.
 func (m *Messages) Cancel() bool {
 	if m.prod.stop() {
+		return true
+	}
+	if p := m.topicPick; p != nil && p.slot.Stop() {
+		p.list.SetEmpty("cancelled — r retries")
 		return true
 	}
 	if m.consumer.Stop() {
@@ -256,6 +271,9 @@ func (m *Messages) Cancel() bool {
 
 // Capturing implements workspace.Tab.
 func (m *Messages) Capturing() bool {
+	if m.topicPick != nil {
+		return m.topicPick.list.Filtering()
+	}
 	return m.prod.isOpen() || m.picker != nil || m.prompt != nil || m.detail == nil && m.list.Filtering()
 }
 
@@ -269,6 +287,8 @@ func (m *Messages) Key(msg tea.KeyMsg) (tea.Cmd, bool) {
 		return m.pickerKey(msg), true
 	case m.prompt != nil:
 		return m.promptKey(msg), true
+	case m.topicPick != nil:
+		return m.topicPickKey(msg), true
 	case m.detail != nil:
 		return m.keyDetail(msg), true
 	case m.list.Filtering():
@@ -280,6 +300,8 @@ func (m *Messages) Key(msg tea.KeyMsg) (tea.Cmd, bool) {
 	case key.Matches(msg, keys.Enter):
 		m.openDetail()
 		return nil, true
+	case key.Matches(msg, keyTopic):
+		return m.openTopicPicker(), true
 	case key.Matches(msg, keyFollow):
 		return m.withSpinner(m.toggleFollow()), true
 	case key.Matches(msg, keyStart):
@@ -330,11 +352,19 @@ func (m *Messages) Update(msg tea.Msg) tea.Cmd {
 			m.setNote(text, isErr)
 			if !isErr && m.onProduced != nil {
 				m.onProduced(msg.rec.Topic)
+				// The user may have switched to Topics while the record
+				// was sent: it reloads at once then (else when shown).
+				return func() tea.Msg { return workspace.TabMsg{Tab: topicsTab, Msg: topicsStaleMsg{}} }
 			}
 		}
 		return nil
 	case exportDoneMsg:
 		m.onExported(msg)
+		return nil
+	case topicListMsg:
+		if m.topicPick != nil {
+			m.topicPick.loaded(msg)
+		}
 		return nil
 	case refreshTick:
 		m.tickPending = false
@@ -346,6 +376,9 @@ func (m *Messages) Update(msg tea.Msg) tea.Cmd {
 		switch {
 		case m.prod.isOpen() || m.picker != nil || m.prompt != nil:
 			return nil
+		case m.topicPick != nil:
+			cmd, _ := m.topicPick.list.Update(msg)
+			return cmd
 		case m.detail != nil:
 			m.detail.Update(msg)
 			return nil
@@ -363,6 +396,9 @@ func (m *Messages) Update(msg tea.Msg) tea.Cmd {
 	case m.prompt != nil:
 		_, cmd := m.prompt.Update(msg)
 		return cmd
+	case m.topicPick != nil:
+		cmd, _ := m.topicPick.list.Update(msg)
+		return cmd
 	}
 	cmd, _ := m.list.Update(msg)
 	return cmd
@@ -371,9 +407,12 @@ func (m *Messages) Update(msg tea.Msg) tea.Cmd {
 // View implements workspace.Tab.
 func (m *Messages) View(w, h int) string {
 	var base string
-	if m.detail != nil {
+	switch {
+	case m.topicPick != nil:
+		base = m.topicPick.view(w, h)
+	case m.detail != nil:
 		base = m.detailView(w, h)
-	} else {
+	default:
 		m.list.SetSize(w, h)
 		base = m.list.View(m.title(), m.side)
 	}
@@ -390,6 +429,11 @@ func (m *Messages) View(w, h int) string {
 
 // Status implements workspace.Tab.
 func (m *Messages) Status() (string, bool) {
+	if m.topicPick != nil && m.note == "" {
+		if s, isErr := m.topicPickStatus(); s != "" {
+			return s, isErr
+		}
+	}
 	switch {
 	case m.note != "":
 		return m.note, m.noteErr
@@ -414,6 +458,8 @@ func (m *Messages) Hints() []components.Hint {
 		return []components.Hint{{Key: "←→", Desc: "kind"}, {Key: "tab", Desc: "next field"}, {Key: "enter", Desc: "start"}, {Key: "esc", Desc: "cancel"}}
 	case m.prompt != nil:
 		return []components.Hint{{Key: "enter", Desc: "ok"}, {Key: "esc", Desc: "cancel"}}
+	case m.topicPick != nil:
+		return topicPickHints(m.topicPick)
 	case m.detail != nil:
 		return []components.Hint{{Key: "↑↓", Desc: "scroll"}, {Key: "y", Desc: "copy value"}, {Key: "esc", Desc: "back"}}
 	case m.list.Filtering():
@@ -424,6 +470,7 @@ func (m *Messages) Hints() []components.Hint {
 		follow = "stop"
 	}
 	hs := []components.Hint{
+		{Key: "t", Desc: "topic"},
 		{Key: "f", Desc: follow}, {Key: "o", Desc: "start"}, {Key: "P", Desc: "partition"},
 		{Key: "space", Desc: "pause"}, {Key: "e", Desc: "export"}, {Key: "y", Desc: "copy value"},
 	}
@@ -438,6 +485,8 @@ func (m *Messages) Help() []components.HelpSection {
 	switch {
 	case m.prod.isOpen():
 		return []components.HelpSection{produceHelp()}
+	case m.topicPick != nil:
+		return []components.HelpSection{topicPickHelp()}
 	case m.detail != nil:
 		return []components.HelpSection{{Title: "Message", Keys: []components.Hint{
 			{Key: "↑↓ pgup pgdn g G", Desc: "scroll"},
@@ -446,6 +495,7 @@ func (m *Messages) Help() []components.HelpSection {
 		}}}
 	}
 	ks := []components.Hint{
+		{Key: "t", Desc: "choose the topic to read"},
 		{Key: "f", Desc: "follow new messages on / off"},
 		{Key: "o", Desc: "start position (newest, oldest, …)"},
 		{Key: "P", Desc: "partition filter (all or one)"},
@@ -469,7 +519,9 @@ func (m *Messages) Help() []components.HelpSection {
 
 // --- consuming ---
 
-func (m *Messages) busy() bool { return m.state == stateStarting && m.consumer.Busy }
+func (m *Messages) busy() bool {
+	return m.state == stateStarting && m.consumer.Busy || m.topicPick != nil && m.topicPick.slot.Busy
+}
 
 func (m *Messages) withSpinner(cmd tea.Cmd) tea.Cmd {
 	if m.spinning || !m.busy() {
@@ -676,7 +728,7 @@ func (m *Messages) requestRefresh() tea.Cmd {
 // off (stopping the consumer; the buffer stays).
 func (m *Messages) toggleFollow() tea.Cmd {
 	if m.topic.Name == "" {
-		m.setNote("no topic selected — choose one in Topics", false)
+		m.setNote("no topic selected — t chooses one", false)
 		return nil
 	}
 	m.follow = !m.follow
@@ -759,7 +811,7 @@ func (m *Messages) setEmpty() {
 	var s string
 	switch {
 	case m.topic.Name == "":
-		s = "no topic selected — choose one in Topics (1) and press enter"
+		s = "no topic selected — t chooses one (or enter on a topic in Topics)"
 	case m.buf.len() > 0 && m.filterText != "":
 		s = fmt.Sprintf("no messages match %q", m.filterText)
 	case m.state == stateStarting:
@@ -964,7 +1016,7 @@ func startKindIndex(k kafka.StartKind) int {
 
 func (m *Messages) openPicker() tea.Cmd {
 	if m.topic.Name == "" {
-		m.setNote("no topic selected — choose one in Topics", false)
+		m.setNote("no topic selected — t chooses one", false)
 		return nil
 	}
 	opts := make([]string, len(kafka.StartKinds))
@@ -1075,7 +1127,7 @@ func (m *Messages) parsePartition(s string) (int32, error) {
 
 func (m *Messages) openPartitionPrompt() tea.Cmd {
 	if m.topic.Name == "" {
-		m.setNote("no topic selected — choose one in Topics", false)
+		m.setNote("no topic selected — t chooses one", false)
 		return nil
 	}
 	body := "all, or a partition number"

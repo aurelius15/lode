@@ -109,6 +109,25 @@ func TestTabSwitchingActivates(t *testing.T) {
 	}
 }
 
+// TabMsg hands a message to another tab of the workspace, visible or not.
+func TestTabMsgRouting(t *testing.T) {
+	th := theme.New()
+	tabs := recTabs(th)
+	ws := New(th, pg, 1, tabs, nil)
+	ws.Show()
+	ws.Update(ws.wrap(1, func() tea.Msg { return TabMsg{Tab: 0, Msg: "produced"} })())
+	if got := tabs[0].(*recTab).got; len(got) != 1 || got[0] != "produced" {
+		t.Fatalf("tab 0 got %v", got)
+	}
+	if got := tabs[1].(*recTab).got; len(got) != 0 {
+		t.Fatalf("the sender got %v", got)
+	}
+	if ws.Active() != 1 {
+		t.Fatal("TabMsg switched tabs")
+	}
+	ws.Update(ws.wrap(1, func() tea.Msg { return TabMsg{Tab: 9, Msg: "lost"} })())
+}
+
 func TestTabIndex(t *testing.T) {
 	if TabIndex(backend.KindKafka, "groups") != 2 || TabIndex(backend.KindSQL, "2") != 1 || TabIndex(backend.KindRedis, "nope") != -1 {
 		t.Fatal("TabIndex")

@@ -67,16 +67,19 @@ type Groups struct {
 	opts     Options
 	readOnly bool
 
-	showIdle   bool
-	loaded     bool
-	groups     map[string]kafka.GroupSummary
-	prevLag    map[string]int64
-	trend      map[string]string
-	hidden     int
-	list       splitlist.Model
-	listSlot   session.Slot
-	refresh    session.Refresh
-	refreshErr error
+	showIdle bool
+	loaded   bool
+	groups   map[string]kafka.GroupSummary
+	prevLag  map[string]int64
+	trend    map[string]string
+	hidden   int
+	// notDescribed counts the groups beyond the backend's lag limit
+	// (listed only: no members, topics or lag).
+	notDescribed int
+	list         splitlist.Model
+	listSlot     session.Slot
+	refresh      session.Refresh
+	refreshErr   error
 
 	details  map[string]groupDetail
 	descSlot session.Slot
@@ -430,17 +433,20 @@ func (g *Groups) current() string {
 }
 
 // load refreshes the list and the shown group's detail in one request
-// slot; the next auto-refresh is scheduled when it finishes.
+// slot; the next auto-refresh is scheduled when it finishes. The back-off
+// times the list alone: the detail's cost depends on the group shown, not
+// on how often the list can be refreshed.
 func (g *Groups) load() tea.Cmd {
 	g.refresh.Stop()
 	ctx, gen := g.listSlot.Start()
 	sess, id := g.sess, g.current()
 	return func() tea.Msg {
-		start := time.Now()
 		msg := groupsMsg{gen: gen}
 		msg.err = sess.Do(ctx, func(ctx context.Context, b kafka.Kafka) error {
+			start := time.Now()
 			var err error
 			msg.groups, err = b.Groups(ctx)
+			msg.took = time.Since(start)
 			return err
 		})
 		if msg.err == nil && id != "" {
@@ -451,7 +457,6 @@ func (g *Groups) load() tea.Cmd {
 				return err
 			})
 		}
-		msg.took = time.Since(start)
 		return msg
 	}
 }
@@ -543,23 +548,31 @@ func idle(s kafka.GroupSummary) bool {
 
 func (g *Groups) setRows() {
 	rows := make([]splitlist.Row, 0, len(g.groups))
-	g.hidden = 0
+	g.hidden, g.notDescribed = 0, 0
 	for _, id := range slices.Sorted(maps.Keys(g.groups)) {
 		s := g.groups[id]
+		if s.NotDescribed {
+			g.notDescribed++
+		}
 		dim := idle(s)
 		if dim && !g.showIdle {
 			g.hidden++
 			continue
 		}
 		state := splitlist.Cell{Text: s.State, Sort: s.State, Dim: dim}
-		if s.Err != nil {
+		switch {
+		case s.Err != nil:
 			state = splitlist.Cell{Text: "error", Sort: "error"}
+		case s.State == "":
+			state = splitlist.Cell{Text: components.Unknown, Dim: true}
 		}
+		members := intCell(int64(s.Members), s.Err == nil && s.Members >= 0 || s.Members > 0)
+		topics := intCell(int64(len(s.Topics)), !s.NotDescribed)
 		rows = append(rows, splitlist.Row{Key: id, Cells: []splitlist.Cell{
 			{Text: id, Sort: id, Dim: dim},
 			state,
-			intCell(int64(s.Members), s.Err == nil || s.Members > 0),
-			intCell(int64(len(s.Topics)), true),
+			members,
+			topics,
 			lagCell(s.Lag, g.trend[id]),
 		}})
 	}
@@ -628,6 +641,11 @@ func (g *Groups) listTitle() string {
 		title += " · idle shown"
 	case g.hidden > 0:
 		title += fmt.Sprintf(" · %d idle hidden", g.hidden)
+	}
+	if g.notDescribed > 0 {
+		// Large clusters: only the backend's lag limit is described.
+		all := len(g.groups)
+		title += fmt.Sprintf(" · lag of %s of %s", commas64(int64(all-g.notDescribed)), commas64(int64(all)))
 	}
 	if g.refresh.BackedOff() {
 		title += fmt.Sprintf(" · every %s (slow)", g.refresh.Interval())
@@ -973,10 +991,21 @@ func (g *Groups) openWizard() tea.Cmd {
 	if !ok {
 		return nil
 	}
+	if d := g.details[id].det; d != nil && s.NotDescribed {
+		// Beyond the list's lag limit: the shown detail knows more.
+		s = d.GroupSummary
+	}
 	if s.State != kafka.StateEmpty {
+		state := decode.SingleLine(s.State)
+		switch {
+		case state == "":
+			state = "in an unknown state"
+		case s.Members >= 0:
+			state += " with " + plural(s.Members, "member")
+		}
 		// Short enough for the status bar at 120 columns.
-		g.setNote(fmt.Sprintf("%s is %s with %s: Kafka resets only Empty groups — stop its consumers first",
-			decode.SingleLine(id), decode.SingleLine(s.State), plural(s.Members, "member")), true)
+		g.setNote(fmt.Sprintf("%s is %s: Kafka resets only Empty groups — stop its consumers first",
+			decode.SingleLine(id), state), true)
 		return nil
 	}
 	topics := s.Topics

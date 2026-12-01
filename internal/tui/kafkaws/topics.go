@@ -3,6 +3,8 @@ package kafkaws
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -41,7 +43,13 @@ type (
 		err  error
 	}
 	detailTick struct{ seq int }
+	// topicsStaleMsg comes from the Messages tab after it produced a
+	// record (see produced): a shown Topics tab reloads at once.
+	topicsStaleMsg struct{}
 )
+
+// topicsTab is the index of the Topics tab.
+const topicsTab = 0
 
 type topicDetail struct {
 	det *kafka.TopicDetail
@@ -99,7 +107,7 @@ func NewTopics(o Options, sess *Session, msgs *Messages) *Topics {
 	list.SetEmpty("connecting…")
 	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot))
 	sp.Style = t.Accent
-	return &Topics{
+	tt := &Topics{
 		theme:   t,
 		sess:    sess,
 		msgs:    msgs,
@@ -109,6 +117,19 @@ func NewTopics(o Options, sess *Session, msgs *Messages) *Topics {
 		list:    list,
 		spin:    sp,
 	}
+	if msgs != nil {
+		msgs.knownTopics = tt.knownTopics
+	}
+	return tt
+}
+
+// knownTopics returns the loaded list (as shown, internal topics only
+// when `a` shows them) for the Messages tab's topic picker.
+func (t *Topics) knownTopics() ([]kafka.Topic, bool) {
+	if !t.loaded {
+		return nil, false
+	}
+	return slices.Collect(maps.Values(t.topics)), true
 }
 
 func (t *Topics) setNote(s string, isErr bool) { t.note, t.noteErr = s, isErr }
@@ -221,6 +242,11 @@ func (t *Topics) Update(msg tea.Msg) tea.Cmd {
 		return cmd
 	case topicsMsg:
 		return t.onList(msg)
+	case topicsStaleMsg:
+		if !t.active || !t.stale {
+			return nil // reloads when shown (Activate)
+		}
+		return t.withSpinner(t.loadList())
 	case detailTick:
 		if msg.seq != t.descSeq {
 			return nil
@@ -347,7 +373,8 @@ func (t *Topics) withSpinner(cmd tea.Cmd) tea.Cmd {
 }
 
 // produced marks the list stale after a record was produced from another
-// tab: it reloads when the tab is shown again.
+// tab: it reloads when the tab is shown again, or at once when it is
+// shown already (topicsStaleMsg).
 func (t *Topics) produced(topic string) {
 	t.stale = true
 	delete(t.details, topic)

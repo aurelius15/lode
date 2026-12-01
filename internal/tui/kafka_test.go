@@ -508,6 +508,62 @@ func TestKafkaTopicsRefreshAfterProduce(t *testing.T) {
 	}
 }
 
+// M7 follow-up: a produce from Messages that finishes after the user
+// switched to Topics reloads messages≈ (and the side panel) at once.
+func TestKafkaProduceFinishesOnTopics(t *testing.T) {
+	m := kafkaModel(t, Options{}, "events-stage", 120, 30)
+	m = drive(t, m, keyMsg("enter"), keyMsg("p"), keyMsg("tab"), paste("late"))
+	nm, send := m.Update(tea.KeyMsg{Type: tea.KeyCtrlS}) // the send is still running…
+	m = nm.(Model)
+	m = drive(t, m, keyMsg("esc"), keyMsg("1")) // …while the user shows Topics
+	if got := topicMessages(t, m, "orders.events"); got != "12" {
+		t.Fatalf("before the send finished: messages≈ = %s", got)
+	}
+	for _, msg := range runCmd(send) {
+		m = apply(t, m, msg, 0)
+	}
+	if got := topicMessages(t, m, "orders.events"); got != "13" {
+		t.Fatalf("after the send finished on Topics: messages≈ = %s, want 13\n%s", got, view(m))
+	}
+	if v := view(m); !strings.Contains(v, "partitions 3 · RF 3") || strings.Contains(v, "loading…") {
+		t.Fatalf("side panel after the send:\n%s", v)
+	}
+}
+
+// M7 follow-up: t in the Messages tab picks a topic from the Topics tab's
+// list.
+func TestKafkaTopicPicker(t *testing.T) {
+	m := kafkaModel(t, Options{}, "events-stage", 120, 30)
+	m = drive(t, m, keyMsg("2"))
+	if v := view(m); !strings.Contains(v, "t chooses one") || !strings.Contains(v, "t topic") {
+		t.Fatalf("no topic:\n%s", v)
+	}
+	m = drive(t, m, keyMsg("t"))
+	if v := view(m); !strings.Contains(v, "choose a topic · 4") || !strings.Contains(v, "enter read") {
+		t.Fatalf("picker:\n%s", v)
+	}
+	m = drive(t, m, keyMsg("?"))
+	if v := view(m); !strings.Contains(v, "CHOOSE A TOPIC") || !strings.Contains(v, "reload the topics") {
+		t.Fatalf("help:\n%s", v)
+	}
+	m = drive(t, m, keyMsg("esc"), keyMsg("j"), keyMsg("enter"))
+	if v := view(m); !strings.Contains(v, "payments.events · from: newest · following ●") {
+		t.Fatalf("chosen:\n%s", v)
+	}
+}
+
+func TestKafkaTopicPickerGolden(t *testing.T) {
+	tm := openKafkaGolden(t, Options{}, "events-stage", "under-replicated")
+	sendKeys(tm, "enter")
+	waitFor(t, tm, "following ●")
+	sendKeys(tm, "t")
+	waitFor(t, tm, "choose a topic · 4")
+	sendKeys(tm, "j")
+	waitFor(t, tm, "enter reads it")
+	_, view := finalView(t, tm)
+	golden.RequireEqual(t, []byte(view))
+}
+
 // SPEC §7.1: no produce on read-only connections, and no hint for it.
 func TestKafkaReadOnlyRefusesProduce(t *testing.T) {
 	kf := newKafkaFakes()
@@ -588,6 +644,9 @@ func TestKafkaViewFitsTerminal(t *testing.T) {
 		check("message+help", drive(t, m, keyMsg("enter"), keyMsg("?")))
 		check("filter", drive(t, m, keyMsg("/"), keyMsg("x")))
 		check("paused", drive(t, m, keyMsg(" ")))
+		tp := check("topic picker", drive(t, m, keyMsg("t")))
+		check("topic picker+help", drive(t, tp, keyMsg("?")))
+		check("topic picker+filter", drive(t, tp, keyMsg("/"), keyMsg("u")))
 		check("groups", drive(t, m, keyMsg("3")))
 		ro := kafkaModel(t, Options{Config: prodKafka(t, "")}, "events-prod", w, h)
 		check("read-only", drive(t, ro, keyMsg("p")))

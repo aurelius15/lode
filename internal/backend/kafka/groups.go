@@ -91,6 +91,11 @@ type GroupSummary struct {
 	// Err is set when the group could not be described or its offsets
 	// could not be fetched.
 	Err error
+	// NotDescribed is set for a group beyond Groups' lag limit: it was
+	// listed, not described, so only ID, State (empty before Kafka 2.6),
+	// Kind and ProtocolType are known; Members is Unknown, Lag Unknown
+	// and Topics nil. GroupDetail describes it in full.
+	NotDescribed bool
 }
 
 // GroupMember is a member of a group.
@@ -130,17 +135,73 @@ type GroupDetail struct {
 	Partitions []GroupPartition
 }
 
+// groupLagLimit caps the groups one Groups call describes and computes
+// lag for. Describing a group, fetching its commits and the end offsets
+// of its topics costs requests and memory per group; on a cluster with
+// thousands of groups a refresh every few seconds would describe them all.
+// A var so tests can lower it.
+var groupLagLimit = 500
+
 // Groups implements GroupAdmin. Share and streams groups are not listed.
+// With more than groupLagLimit groups, that many are described and get
+// their lag — groups with members or rebalancing first, then Empty, then
+// Dead ones, by id within each — and the rest are returned from
+// ListGroups alone, marked NotDescribed.
 func (c *Client) Groups(ctx context.Context) ([]GroupSummary, error) {
-	ds, err := c.loadGroups(ctx, nil)
+	listed, err := c.listGroups(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]GroupSummary, 0, len(ds))
-	for _, id := range slices.Sorted(maps.Keys(ds)) {
-		out = append(out, ds[id].GroupSummary)
+	ds, err := c.loadListed(ctx, lagSubset(listed, groupLagLimit))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]GroupSummary, 0, len(listed))
+	for _, id := range slices.Sorted(maps.Keys(listed)) {
+		if d, ok := ds[id]; ok {
+			out = append(out, d.GroupSummary)
+			continue
+		}
+		l := listed[id]
+		out = append(out, GroupSummary{
+			ID: id, State: l.state, Kind: l.kind, ProtocolType: l.protocolType,
+			Members: Unknown, Lag: Unknown, NotDescribed: true,
+		})
 	}
 	return out, nil
+}
+
+// lagRank orders groups for the lag limit: groups with members (or
+// rebalancing, or of unknown state) first — their lag moves between
+// refreshes —, then Empty ones (stopped consumers, possibly lagging),
+// then Dead ones.
+func lagRank(state string) int {
+	switch state {
+	case StateEmpty:
+		return 1
+	case StateDead:
+		return 2
+	}
+	return 0
+}
+
+// lagSubset returns the groups to describe: all of listed when they are
+// at most limit, else the limit first by lagRank, then id.
+func lagSubset(listed map[string]listedGroup, limit int) map[string]listedGroup {
+	if len(listed) <= limit {
+		return listed
+	}
+	ids := slices.SortedFunc(maps.Keys(listed), func(a, b string) int {
+		if c := lagRank(listed[a].state) - lagRank(listed[b].state); c != 0 {
+			return c
+		}
+		return strings.Compare(a, b)
+	})
+	out := make(map[string]listedGroup, limit)
+	for _, id := range ids[:limit] {
+		out[id] = listed[id]
+	}
+	return out
 }
 
 // GroupDetail implements GroupAdmin.
@@ -171,33 +232,46 @@ func partial(err error) bool {
 	return err == nil || errors.As(err, &se) && !se.AllFailed
 }
 
-// listGroups lists the groups to show (classic and consumer protocol) by
-// kind; only ids when given.
-func (c *Client) listGroups(ctx context.Context, ids []string) (map[string]string, error) {
+// listedGroup is what ListGroups tells about a group.
+type listedGroup struct {
+	// kind is KindClassic or KindConsumer.
+	kind string
+	// state is empty before Kafka 2.6 (ListGroups v4).
+	state, protocolType string
+}
+
+// listGroups lists the groups to show (classic and consumer protocol);
+// only ids when given.
+func (c *Client) listGroups(ctx context.Context, ids []string) (map[string]listedGroup, error) {
 	listed, err := c.adm.ListGroups(ctx)
 	if !partial(err) {
 		return nil, err
 	}
-	kinds := map[string]string{}
+	out := map[string]listedGroup{}
 	for _, g := range listed {
 		if ids != nil && !slices.Contains(ids, g.Group) {
 			continue
 		}
+		l := listedGroup{state: g.State, protocolType: g.ProtocolType}
 		switch g.GroupType {
 		case "", KindClassic:
-			kinds[g.Group] = KindClassic
+			l.kind = KindClassic
 		case KindConsumer:
-			kinds[g.Group] = KindConsumer
+			l.kind = KindConsumer
+		default:
+			continue
 		}
+		out[g.Group] = l
 	}
-	return kinds, nil
+	return out, nil
 }
 
 // describe describes groups with the API of their kind.
-func (c *Client) describe(ctx context.Context, kinds map[string]string) map[string]*groupInfo {
+func (c *Client) describe(ctx context.Context, listed map[string]listedGroup) map[string]*groupInfo {
 	var classic, consumer []string
-	out := make(map[string]*groupInfo, len(kinds))
-	for id, k := range kinds {
+	out := make(map[string]*groupInfo, len(listed))
+	for id, l := range listed {
+		k := l.kind
 		out[id] = &groupInfo{kind: k, state: "Unknown"}
 		if k == KindConsumer {
 			consumer = append(consumer, id)
@@ -278,19 +352,23 @@ func cmpErr(err error, fallback string) error {
 	return errors.New(fallback)
 }
 
-// loadGroups describes groups (all when ids is nil), fetches their
-// committed offsets and the end offsets of their topics, and computes the
-// lag per partition.
+// loadGroups lists and loads groups (all when ids is nil; see loadListed).
 func (c *Client) loadGroups(ctx context.Context, ids []string) (map[string]*GroupDetail, error) {
-	kinds, err := c.listGroups(ctx, ids)
+	listed, err := c.listGroups(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	if len(kinds) == 0 {
+	return c.loadListed(ctx, listed)
+}
+
+// loadListed describes listed groups, fetches their committed offsets and
+// the end offsets of their topics, and computes the lag per partition.
+func (c *Client) loadListed(ctx context.Context, listed map[string]listedGroup) (map[string]*GroupDetail, error) {
+	if len(listed) == 0 {
 		return map[string]*GroupDetail{}, nil
 	}
-	infos := c.describe(ctx, kinds)
-	names := slices.Sorted(maps.Keys(kinds))
+	infos := c.describe(ctx, listed)
+	names := slices.Sorted(maps.Keys(listed))
 	fetched := c.adm.FetchManyOffsets(ctx, names...)
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -434,14 +512,14 @@ func groupPartitions(gi *groupInfo, commits kadm.OffsetResponses, ends kadm.List
 
 // groupState describes one group right now (for ApplyReset's re-check).
 func (c *Client) groupState(ctx context.Context, id string) (state string, members int, err error) {
-	kinds, err := c.listGroups(ctx, []string{id})
+	listed, err := c.listGroups(ctx, []string{id})
 	if err != nil {
 		return "", 0, err
 	}
-	if _, ok := kinds[id]; !ok {
+	if _, ok := listed[id]; !ok {
 		return StateDead, 0, nil
 	}
-	gi := c.describe(ctx, kinds)[id]
+	gi := c.describe(ctx, listed)[id]
 	if gi.err != nil {
 		if errors.Is(gi.err, kerr.GroupIDNotFound) {
 			return StateDead, 0, nil

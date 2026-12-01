@@ -1,0 +1,30 @@
+ ● events-stage  kafka 3.9  STAGE                                             1 Topics  2 Messages  3 Groups  4 Brokers 
+┌ choose a topic · 4 ─────────────────────────────────────────────────┬ payments.events ───────────────────────────────┐
+│ / filter                                                            │ partitions 6 · RF 3                            │
+│   name ▲             parts    messages≈                             │ messages≈ 4                                    │
+│   orders.events          3           12                             │ retention 7d                                   │
+│ ▸ payments.events        6            4                             │                                                │
+│   users.audit            1            1                             │ enter reads it from newest, following          │
+│   users.cdc              3            1                             │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+└─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────┘
+                                                                   enter read · / filter · r reload · esc back · ? help 
