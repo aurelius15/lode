@@ -1358,3 +1358,113 @@ from it. Newest milestone last.
   `x` in Activity while Activity and Info still read; Kafka refuses
   produce and offset reset. Each also checks that the backend refuses on
   its own (`ErrReadOnly`).
+
+## M8 — goreleaser, Homebrew tap, README with GIF, man page
+
+### Carried-over follow-ups
+
+- **Narrow lists keep their important column.** `splitlist.Column` has
+  `Min` (the Flex column keeps that width while others give way) and
+  `Drop` (hidden — no header, gap or click zone — when the columns do not
+  fit, lowest first). Order: Flex down to `Min`, then Drop columns, then
+  Shrink columns, then Flex down to 4; a drop that frees more than needed
+  gives the rest back to the Flex column. Hiding a column beats cutting
+  every row's value. SQL Activity: the query keeps 16 cells and `client`
+  (in the side panel anyway) goes first; Redis Activity: the client name
+  is the Flex column (10 cells) and `lib` goes first.
+- **The hand-off names the tool it starts.** The tool is looked up in its
+  own command first (`handoffFoundMsg`), then the status bar says
+  `starting valkey-cli…` when only valkey-cli is installed, and only then
+  is the password resolved and the launch prepared;
+  `handoff.Installed` returns the tool it found.
+- **Brokers refresh: not changed.** The tab shows per-broker leader /
+  replica / out-of-sync counts and the cluster's under-replicated
+  partitions, which need every partition's leader and ISR on every
+  refresh. A cached topic list would still have to ask Metadata for each
+  of those topics — the same response — so it saves nothing. The cheap
+  alternative (full metadata every Nth refresh, brokers only in between)
+  makes the counts stale and is left for later; the tab only refreshes
+  while shown and backs off on slow clusters.
+
+### Release
+
+- **goreleaser v2** (latest, 2.20 at the time), config `.goreleaser.yaml`:
+  `goos` darwin / linux × `goarch` arm64 / amd64 (SPEC §3),
+  `CGO_ENABLED=0`, `-trimpath`, the Makefile's `-s -w -X main.version
+  -X main.commit -X main.date` with the short commit and the **commit's
+  date** (`mod_timestamp` too), so rebuilding a tag gives the same
+  binary. Archives are `tar.gz` with `README.md`, `LICENSE*` and
+  `manpages/lode.1.gz`; SHA-256 `checksums.txt`; changelog from `git`
+  (merge commits excluded); `prerelease: auto`. Snapshot versions are
+  `<next patch>-snapshot-<commit>` (no `+`, which some URL handling turns
+  into a space).
+- **Homebrew cask, not formula.** goreleaser deprecated `brews` in v2.10
+  (and `goreleaser check` flags it) in favour of `homebrew_casks` for
+  pre-built binaries, so lode ships a cask in `aurelius15/homebrew-tap`
+  (`Casks/lode.rb`; `brew install aurelius15/tap/lode` still works).
+  Consequences: no `test do` block (the brief asked for a formula test
+  `lode --version`; the release checklist and M8's local install run it
+  instead), the man page is the cask's `manpage` stanza instead of
+  `man1.install`, and the macOS binary — unsigned — is un-quarantined by a
+  `postflight_steps` `xattr -dr com.apple.quarantine` (goreleaser's
+  `hooks.post.install_steps`; the old Ruby `postflight` hook is
+  deprecated too). The cask also has Linux URLs; Homebrew on Linux may or
+  may not install casks, so Linux users are pointed at the archives and
+  `go install`.
+- **Tap token is optional.** `repository.token` is
+  `{{ index .Env "HOMEBREW_TAP_GITHUB_TOKEN" }}` and `skip_upload` is
+  `true` when it is empty (`index` instead of `.Env.X`, which fails on a
+  missing variable) and `auto` (skip pre-releases) otherwise, so a release
+  without the secret publishes everything except the tap.
+- **Release workflow** (`release.yml`): `v*` tags only; job 1 checks the
+  tagged commit is on `main`, job 2 calls `ci.yml` (now also
+  `workflow_call`) so the full CI — integration and macOS included — must
+  pass on the tag, job 3 runs goreleaser with `contents: write`; the
+  workflow default is `contents: read`. No `${{ }}` expression reaches a
+  `run:` line (the only one uses `$GITHUB_SHA` from the environment).
+- **Snapshot on every PR.** The CI `cross` job also runs `goreleaser
+  check` and `goreleaser release --snapshot --clean` after `make cross`:
+  with the warm build cache it takes seconds, runs in parallel with the
+  slower jobs, and catches a broken release config, man page or cask
+  before a tag does. Path filtering was not worth a new action.
+- **`lode --version`** existed since M1 (`version`, `--version`); the
+  release build fills version, short commit and date (`lode 0.1.0
+  (abc1234, 2026-12-01) go1.27.4 darwin/arm64`). `go install` builds fall
+  back to the module version.
+
+### Man page
+
+- **Generated, not committed.** lode has no CLI framework, so the
+  commands and flags became data (`cli.Commands`, `cli.Flags`, each with
+  a one-line summary and a man page paragraph); `lode help` (`cli.Usage`)
+  and `cli.ManPage` both render them. The page adds the config template
+  (`config.Template`, the same text `lode config edit` writes), the
+  config types and workspace tabs (`config.Types`, `backend.Kind.Tabs`),
+  the global key bindings (`internal/tui/keys`), password sources,
+  safety, hand-off, environment, files and exit status.
+  `tools/genman` writes `manpages/lode.1.gz` (gzip without name or time,
+  reproducible); `make man` and goreleaser's `before` hook run it (dated
+  with the commit). Because nothing is committed, nothing can go stale;
+  `TestManPage` checks that every command, flag, tab and section is in
+  the page, that text is escaped (no stray control lines, `\-` in
+  options, non-ASCII as `\[uXXXX]`), and lints it with `mandoc -T lint`
+  where mandoc exists (macOS).
+
+### README and demo
+
+- **The GIF is recorded by vhs** (0.12) from `docs/demo.tape` with
+  `make demo` (build, seed, `./lode` on `PATH`): picker → `pg-local`
+  Tables and a table preview → a Query → `ctrl+o` to `redis-local`, key
+  tree → `ctrl+o` to `kafka-local`, `lode.orders` from newest−20,
+  following. 1280×720 at 10 fps, Catppuccin Mocha, ≈1.8 MB. Only the
+  `example.config.yaml` connections (localhost) and the compose test
+  password through `env:LODE_TEST_PASSWORD` (exported by make, not in the
+  tape); no secret appears on screen.
+- **README** is for users now: features, install (Homebrew once
+  published, `go install`, archives), quick start, a config example with
+  placeholder hosts (`*.example.com`), keys per workspace, production
+  safety, hand-off, files, troubleshooting, local try-out, status,
+  development. The detailed per-tab behaviour moved to `man lode` and
+  `?` in the app.
+- **SPEC §11 terminals / themes** cannot be checked by an agent: the
+  manual steps are in `docs/tasks/M8.md`.

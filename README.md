@@ -2,13 +2,149 @@
 
 [![CI](https://github.com/aurelius15/lode/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/aurelius15/lode/actions/workflows/ci.yml)
 
-Terminal UI for MySQL, MariaDB, PostgreSQL, Redis/Valkey and Apache Kafka — one connection picker, a workspace built for each connection type.
+Terminal UI for MySQL, MariaDB, PostgreSQL, Redis/Valkey and Apache Kafka — pick a connection, get a workspace built for its type.
 
-See [SPEC.md](SPEC.md) for the product spec and [docs/decisions.md](docs/decisions.md) for choices made along the way.
+![lode: connection picker, Postgres tables and query, Redis key tree, Kafka messages](docs/demo.gif)
+
+- **SQL** (PostgreSQL, MySQL, MariaDB): browse schemas and tables, preview data, run and cancel queries, export CSV / JSON, watch and cancel sessions.
+- **Redis / Valkey** (standalone and cluster): browse keys with `SCAN` (never `KEYS`) as a list or a tree, inspect every type, a console with `redis-cli` quoting and pub/sub, clients, slowlog, memory and big keys.
+- **Kafka**: topics and partitions, read messages from newest / oldest / an offset / a time and follow them — without a consumer group — produce, consumer-group lag and safe offset resets, brokers.
+- **Safe with production**: read-only mode (on by default for `env: prod`), a red header, confirmations, passwords from the keychain / environment / a command, never in argv or logs.
+- One binary, macOS and Linux; `usql`, `redis-cli` and `kcat` one key away when installed.
+
+## Install
+
+**Homebrew** (macOS; once the tap is published):
+
+```sh
+brew install aurelius15/tap/lode
+```
+
+**Go** 1.27.4+:
+
+```sh
+go install github.com/aurelius15/lode/cmd/lode@latest
+```
+
+(While the repository is private, `go install` needs `GOPRIVATE=github.com/aurelius15/*` and git access to it.)
+
+**Release archives**: download `lode_<version>_<os>_<arch>.tar.gz` for darwin / linux × arm64 / amd64 from the [releases](https://github.com/aurelius15/lode/releases) page, check it against `checksums.txt`, and put `lode` on your `PATH` (`manpages/lode.1.gz` goes to a `man1` directory). On macOS, a binary downloaded with a browser is quarantined: `xattr -d com.apple.quarantine lode`.
+
+**From source**: `make build` (needs Go; `CGO_ENABLED=0`).
+
+`lode --version` prints the version, commit and build date; `man lode` has the full reference.
+
+## Quick start
+
+```sh
+lode config edit        # create ~/.config/lode/config.yaml from a template, open $EDITOR
+lode ls                 # list connections
+lode check              # connect + ping all, exit 1 on any failure
+lode                    # connection picker
+lode orders-prod --tab query    # open a connection directly, on a tab
+```
+
+The config path is `--config`, else `$LODE_CONFIG`, else `~/.config/lode/config.yaml`:
+
+```yaml
+defaults:
+  query_row_limit: 1000
+  timeout: 5s             # every network call
+  refresh: 3s             # Activity / Groups / Brokers auto-refresh
+
+connections:
+  - name: orders-prod
+    type: postgres                    # postgres | mysql | mariadb | redis | kafka
+    url: postgres://app@orders.db.example.com:5432/orders?sslmode=require
+    password: keychain:lode/orders-prod
+    env: prod                         # local | dev | stage | prod: header colour; prod is read-only
+
+  - name: billing-dev
+    type: mariadb
+    url: mariadb://billing@10.0.3.12:3306/billing
+    password: env:BILLING_DB_PASSWORD
+    env: dev
+
+  - name: cache
+    type: redis
+    url: rediss://default@cache.example.com:6379/0   # rediss:// = TLS; path = DB
+    password: cmd:op read op://dev/cache/password
+    mode: cluster                     # standalone (default) | cluster
+
+  - name: events
+    type: kafka
+    brokers: [kafka-1.example.com:9092]
+    tls: true
+    sasl:
+      mechanism: scram-sha-512        # none | plain | scram-sha-256 | scram-sha-512 | aws-msk-iam
+      username: lode
+      password: env:KAFKA_PASSWORD
+```
+
+Passwords come from `keychain:<service>/<account>` (macOS keychain), `env:<VAR>` or `cmd:<shell command>` (its standard output); they are resolved on connect and never logged, shown, stored in history or passed in another program's arguments. A plain-text password works but `lode check` and the home screen warn about it. Invalid connections show their problems on the home screen; the others still open.
+
+## Keys
+
+Everywhere: `↑↓` / `jk` move, `enter` open, `esc` back, `/` filter, `<` `>` `S` sort, `v` side panel, `1`–`4` / `tab` tabs, `y` copy, `r` refresh, `ctrl+o` switch connection (open workspaces keep their state), `h` home, `?` help, `q` quit. Each tab shows its keys in the status bar; `?` lists them all.
+
+| Workspace | Tabs and their main keys |
+|---|---|
+| SQL | **Tables**: `enter` preview (`n`/`N` page, `enter` record), `d` DDL, `s` schema · **Query**: `i` edit, `ctrl+r` run, `ctrl+c` cancel, `ctrl+p`/`ctrl+n` history, `e`/`E` export · **Activity**: `a` idle sessions, `x` cancel query, `X` terminate · **Info** · `u` usql |
+| Redis | **Keys**: `/` MATCH glob, `t` tree, `enter` value, `T` TTL, `x` delete, `D` db, `m` scan more · **Console**: `tab` complete, `↑↓` history, `SUBSCRIBE` until `esc` · **Activity**: `a` idle clients, `s` slowlog, `L` latency, `n` node, `x` kill · **Info**: `b` big keys · `u` redis-cli |
+| Kafka | **Topics**: `enter` messages, `p` produce, `a` internal topics · **Messages**: `o` start position, `f` follow / stop, `P` partition, `t` topic, `e` export · **Groups**: `enter` details, `o` reset offsets · **Brokers** · `k` kcat |
+
+## Production safety
+
+- Connections with `env: prod` are **read-only** unless `readonly: false` is set; `readonly: true` makes any connection read-only. The header is red on prod and shows `READ-ONLY`.
+- Read-only SQL connections set the session read-only on the server (Postgres `default_transaction_read_only`, MySQL `transaction_read_only`, MariaDB `tx_read_only`), so writes are refused by the database itself — also in `usql`.
+- Redis has no read-only session: lode checks each console command's `COMMAND` flags and refuses writes, admin and dangerous commands before sending them. `MONITOR`, `SHUTDOWN`, `DEBUG` and `KEYS` are always blocked.
+- Write actions — cancelling / terminating sessions, killing clients, deleting keys, setting TTLs, producing, resetting offsets — are hidden and refused on read-only connections; destructive ones ask first, on prod by typing the target's name. On a prod connection that is not read-only, statements other than `SELECT` ask for confirmation.
+- Kafka messages are read with direct partition assignment: browsing never joins a consumer group or commits offsets. Offset resets need an Empty group, a dry run and the group's name typed.
+
+lode's read-only mode is a guardrail. **The real protection is a read-only database user, Redis ACL user or Kafka ACL**, e.g. for Redis:
+
+```
+ACL SETUSER lode-ro on >choose-a-password ~* &* +@read +@connection -@write -@dangerous
+```
+
+(`+@connection` lets lode read `COMMAND` for the flag checks and completion.)
+
+## Hand-off to usql, redis-cli and kcat
+
+`u` hands the terminal to [usql](https://github.com/xo/usql) on SQL connections and to `redis-cli` (or `valkey-cli`) on Redis connections; `k` opens [kcat](https://github.com/edenhill/kcat) on the Kafka Topics and Messages tabs at the current topic, partition and start position. lode resumes when the tool exits. They are optional (`brew install xo/xo/usql redis kcat`); lode says how to install a missing one. Passwords reach them through a temporary file (0600, removed when the tool exits) or one environment variable (`USQL_DSN`, `REDISCLI_AUTH`), never their arguments. Read-only connections stay read-only in usql; redis-cli cannot be made read-only, so lode warns first.
+
+## Files
+
+| Path | What |
+|---|---|
+| `~/.config/lode/config.yaml` | Config (or `$LODE_CONFIG`, `--config`) |
+| `~/.local/state/lode/history/<conn>.sql`, `<conn>.redis` | Query and console history (0600, without statements that carry secrets) |
+| `~/.local/state/lode/debug.log` | Debug log with `--debug` (secrets never logged) |
+
+## Troubleshooting
+
+- **A connection fails**: `lode check <name>` prints the error, server version and latency; the home screen shows config problems next to the connection.
+- **Something hangs or looks wrong**: run with `--debug` and read `~/.local/state/lode/debug.log` (connections, requests, timings, errors; no secrets).
+- **Timeouts on slow networks**: raise `defaults.timeout` (default 5s).
+- **Keychain prompts**: macOS asks once per `keychain:` source per run; allow `security` to read the item to stop the prompts.
+- **Colours**: lode adapts to light and dark terminals; it needs at least 80×24.
+- **`u` / `k` say "not installed"**: install the tool (`brew install xo/xo/usql`, `redis`, `kcat`) or put it on `PATH`.
+- **MSK IAM**: `aws-msk-iam` uses the AWS profile in `sasl.profile`; kcat hand-off does not support it.
+
+## Try it locally
+
+With Docker, the compose services in `testdata/` and their sample data:
+
+```sh
+make build seed                    # build ./lode, start the services, load sample data
+export LODE_TEST_PASSWORD=lode-test
+./lode --config example.config.yaml               # every engine, all on localhost
+./lode --config example.config.yaml pg-prod-sim   # the same Postgres, labelled prod: read-only
+```
 
 ## Status
 
-In development. Milestones (SPEC §10):
+v1 is feature-complete (SPEC §10):
 
 | # | Scope | Status |
 |---|---|---|
@@ -19,65 +155,17 @@ In development. Milestones (SPEC §10):
 | M5 | Kafka Groups with lag, offset reset wizard | done |
 | M6 | Redis Keys tab and Console | done |
 | M7 | Activity / Info / Brokers tabs, `ctrl+o` switcher, hand-off, read-only end to end | done |
-| M8 | Releases, Homebrew tap, docs | planned |
-
-## Try it
-
-```sh
-make build
-./lode config path                 # where the config lives
-./lode config edit                 # create it from a template and open $EDITOR
-./lode ls                          # list connections
-./lode check                       # connect + ping all, exit 1 on any failure
-./lode                             # connection picker
-./lode <name> --tab query          # open a connection directly
-```
-
-With the local test services and their sample data (needs Docker):
-
-```sh
-make seed                          # start the services, load sample schemas
-export LODE_TEST_PASSWORD=lode-test
-./lode --config example.config.yaml check
-./lode --config example.config.yaml pg-local     # Tables: s schema, enter preview, d DDL
-./lode --config example.config.yaml pg-local --tab query   # ctrl+r run, ctrl+c cancel, e/E export
-./lode --config example.config.yaml kafka-local  # Topics: enter messages, p produce; Messages: t topic, o start, f follow, k kcat
-./lode --config example.config.yaml kafka-local --tab groups   # lag; enter details; o reset offsets (Empty groups)
-./lode --config example.config.yaml redis-local  # Keys: / MATCH glob, t tree, enter value, T TTL, x delete, D db
-./lode --config example.config.yaml redis-cluster --tab console  # HGETALL user:1:session, SUBSCRIBE news
-./lode --config example.config.yaml pg-local --tab activity      # sessions; a idle, x cancel, X terminate
-./lode --config example.config.yaml redis-local --tab info       # memory, keyspace; b big keys
-./lode --config example.config.yaml kafka-local --tab brokers    # brokers, controller, under-replicated
-```
-
-Anywhere, `ctrl+o` opens a fuzzy switcher over all connections; open workspaces keep their state, and `ctrl+o enter` goes back to the previous one.
-
-Query history is kept per connection in `~/.local/state/lode/history/<conn>.sql` (mode 0600). On `env: prod` connections that are not read-only, statements other than `SELECT` ask for confirmation first; read-only connections are enforced by the server.
-
-Kafka messages are read with direct partition assignment: browsing never joins a consumer group and never commits offsets. The Messages tab keeps the newest `defaults.kafka_buffer` messages (default 5,000, at most 100,000) in memory; `e` exports the filtered buffer as JSON lines. The Groups tab shows consumer-group lag (end − committed per partition; partitions without a commit show `–`), refreshed every `defaults.refresh` and backing off up to 30 s when the cluster is slow. `o` resets a group's offsets — earliest, latest, a timestamp, an exact offset or a shift — after a dry run and typing the group's name; Kafka only allows this while the group is Empty, so lode refuses groups with members. Producing and offset resets are refused on read-only connections — lode's read-only mode is a guardrail; the real protection is a Kafka ACL without write permissions.
-
-Redis keys are browsed with `SCAN … COUNT 500` (on every master in cluster mode), page by page as you scroll, up to `defaults.redis_scan_limit` keys per search (default 10,000; `m` scans more) — lode never sends `KEYS`. `/` in the Keys tab sets the server-side `MATCH` glob, `t` groups keys into a tree by `defaults.redis_separator` (`:`), and the side panel and `enter` show every type (strings as JSON / text / hex, hashes, lists, sets, sorted sets, streams with their consumer groups, RedisJSON documents). The Console works like `redis-cli` (quotes, RESP3 replies, `tab` completion, `SUBSCRIBE` streaming until `esc`); its history is kept per connection in `~/.local/state/lode/history/<conn>.redis` (mode 0600) without commands that carry secrets (`AUTH`, `CONFIG SET requirepass`, `ACL SETUSER`, …). `MONITOR`, `SHUTDOWN`, `DEBUG` and `KEYS` are blocked; `FLUSHDB`, `FLUSHALL`, `CONFIG SET`, `CLIENT KILL`, `SCRIPT FLUSH` and `FUNCTION FLUSH` ask for confirmation (typing the connection name on `env: prod`).
-
-Redis has no read-only session, so on read-only connections lode checks each console command's `COMMAND` flags and refuses writes, admin and dangerous commands before sending them, and hides `T` / `x` in the Keys tab. That is a guardrail; the real protection is an ACL user that cannot write, for example:
-
-```
-ACL SETUSER lode-ro on >choose-a-password ~* &* +@read +@connection -@write -@dangerous
-```
-
-(`+@connection` lets lode read `COMMAND` for the flag checks and completion.)
-
-The SQL Activity tab lists sessions (`pg_stat_activity`, `PROCESSLIST`), refreshed every `defaults.refresh`; `x` cancels a session's query and `X` terminates it after a confirmation (typing the session id on `env: prod`). Info shows the version, uptime, connections, the largest databases and key settings. The Redis Activity tab lists clients (`a` hides idle ones), `s` the slowlog and `L` latency events, with a node selector (`n`) in cluster mode; `x` kills a client. Redis Info shows memory, throughput, keyspace and persistence (and the cluster's nodes and slots); `b` finds the biggest keys by sampling up to 50,000 keys with `SCAN` and `MEMORY USAGE`, at most 5,000 keys a second. The Kafka Brokers tab shows the cluster id, controller, version and under-replicated partitions. These tabs only read, so they work on read-only connections too (an ACL user without `+@admin` / `+@dangerous` sees which command it may not run); cancel / terminate / kill are refused there.
-
-`u` hands the terminal to [usql](https://github.com/xo/usql) on SQL connections and to `redis-cli` (or `valkey-cli`) on Redis connections; `k` opens [kcat](https://github.com/edenhill/kcat) on the Kafka Topics and Messages tabs at the current topic, partition and start position. lode resumes when the tool exits. They are optional (`brew install xo/xo/usql redis kcat`); lode says how to install a missing one. Passwords never appear in the tools' arguments: usql gets a temporary pgpass file (Postgres) or the `USQL_DSN` variable (MySQL / MariaDB), redis-cli `REDISCLI_AUTH`, kcat a temporary `-F` config file; temporary files are private (0600) and removed when the tool exits. Read-only connections stay read-only in usql (the same session settings); redis-cli cannot be made read-only, so lode prints a warning first.
-
-Passwords are never stored in the config: use `keychain:<service>/<account>`, `env:<VAR>` or `cmd:<shell command>`.
+| M8 | Releases (goreleaser, Homebrew tap), man page, README | done |
 
 ## Development
 
 ```sh
-make ci      # tidy, vet, lint, test, race, build, cross-compile, govulncheck
-make it      # seed testdata/docker-compose.yml and run the integration tests
+make ci                # tidy, vet, lint, test, race, build, cross-compile, govulncheck
+make it                # seed testdata/docker-compose.yml and run the integration tests
+make man               # manpages/lode.1.gz, generated from the CLI's own definitions
+make release-snapshot  # goreleaser: archives, checksums, Homebrew cask in dist/ (no publishing)
+make demo              # re-record docs/demo.gif with vhs
 go test ./internal/tui/... -run Golden -update   # refresh golden files
 ```
 
-CI runs the same targets on every pull request; the `ci-ok` check gates merges. Workflow, CI jobs and conventions: [docs/development.md](docs/development.md).
+CI runs the same targets on every pull request; the `ci-ok` check gates merges. Workflow, CI jobs and conventions: [docs/development.md](docs/development.md); releasing: [docs/releasing.md](docs/releasing.md). The product spec is [SPEC.md](SPEC.md) and the choices made along the way are in [docs/decisions.md](docs/decisions.md).

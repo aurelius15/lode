@@ -10,6 +10,8 @@ How lode is built, tested and shipped. The product spec is
 - `golangci-lint` v2.15+ (`brew install golangci-lint`).
 - Docker for integration tests (Docker Desktop or Colima with ≥ 2 GiB).
 - Optional, for the hand-off keys: `usql`, `redis-cli` / `valkey-cli`, `kcat`.
+- Optional, for releases and the README GIF: `goreleaser` v2 and `vhs`
+  (`brew install goreleaser vhs`).
 
 ## Make targets
 
@@ -26,6 +28,9 @@ How lode is built, tested and shipped. The product spec is
 | `make it` | Start `testdata/docker-compose.yml`, seed it and run `-tags integration` tests |
 | `make seed` | Start the services and (re)load the sample data: `testdata/seed` for SQL, `tools/kafkaseed` for Kafka, `tools/redisseed` for Redis, Valkey and the cluster (idempotent) |
 | `make it-down` / `make it-logs` | Stop the services / show their logs |
+| `make man` | Generate `manpages/lode.1.gz` from the CLI's own definitions (`tools/genman`; not committed) |
+| `make release-check` / `make release-snapshot` | `goreleaser check` / build every archive, checksums and the Homebrew cask into `dist/` without publishing |
+| `make demo` | Re-record `docs/demo.gif` from `docs/demo.tape` with vhs against the seeded services |
 
 Refresh golden files after an intended UI change, then read the diff:
 
@@ -44,11 +49,15 @@ command.
 |---|---|---|
 | `lint` | every PR and `main` | `make tidy`, golangci-lint, `make vuln` |
 | `test` | every PR and `main` | `make vet test build` |
-| `cross` | every PR and `main` | `make cross` (own job so it runs in parallel) |
+| `cross` | every PR and `main` | `make cross`, then `make release-check release-snapshot` (goreleaser; own job so it runs in parallel) |
 | `race` | every PR and `main` | `make race` (own job so it runs in parallel) |
 | `integration` | every PR and `main` | `make it` against the compose stack (Postgres 17, MySQL 8.4, MariaDB 11.4, Redis 7.4, Valkey 8, Redis cluster, Kafka 3.9) |
 | `macos` | `main` and manual runs | `make vet test build` on macOS (10× runner cost, so not per PR) |
 | `ci-ok` | always | Gate: fails unless every job above passed or was skipped |
+
+Releases run [.github/workflows/release.yml](../.github/workflows/release.yml)
+on a pushed `v*` tag: the tag must be on `main`, the whole CI above runs
+on it, then goreleaser publishes. See [releasing.md](releasing.md).
 
 **`ci-ok` is the merge gate.** The repository's plan has no branch
 protection, so nothing enforces it: never merge a PR whose `ci-ok` is not

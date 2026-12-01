@@ -12,7 +12,7 @@ COMPOSE  := $(shell docker compose version >/dev/null 2>&1 && echo "docker compo
 export CGO_ENABLED := 0
 export LODE_TEST_PASSWORD ?= lode-test
 
-.PHONY: build test lint it it-up it-down it-logs seed clean ci tidy vet race cross vuln man release-check release-snapshot
+.PHONY: build test lint it it-up it-down it-logs seed clean ci tidy vet race cross vuln man release-check release-snapshot demo
 
 build:
 	go build -trimpath -ldflags '$(LDFLAGS)' -o $(BINARY) $(PKG)
@@ -60,6 +60,11 @@ release-check:
 
 release-snapshot:
 	goreleaser release --snapshot --clean
+
+# The README's GIF (docs/demo.gif) from docs/demo.tape: needs vhs
+# (brew install vhs) and the seeded services; ./lode runs on PATH.
+demo: build seed
+	PATH="$(CURDIR):$$PATH" vhs docs/demo.tape
 
 # Integration tests against the seeded services in testdata/docker-compose.yml.
 it: seed
