@@ -1,0 +1,30 @@
+ ● redis-local  redis valkey 8.0.1  db0  LOCAL                                    1 Keys  2 Console  3 Activity  4 Info 
+┌ server info · valkey 8.0.1 · lines 1–26 of 27 ───────────────────────────────────────────────────────────────────────┐
+│ SERVER                                                                                                               │
+│ version        valkey 8.0.1                                                                                          │
+│ mode           standalone                                                                                            │
+│ role           master · 1 replica                                                                                    │
+│                10.0.4.21:6379  online · offset 4,242 · lag 0s                                                        │
+│ uptime         3d4h                                                                                                  │
+│                                                                                                                      │
+│ MEMORY                                                                                                               │
+│ used           5.37M                                                                                                 │
+│ max            1 GB · policy allkeys-lru                                                                             │
+│ usage          5.4 MB of 1 GB  █░░░░░░░░░░░░░░░░░░░  1%                                                              │
+│ fragmentation  1.23                                                                                                  │
+│                                                                                                                      │
+│ THROUGHPUT                                                                                                           │
+│ ops/s          1,532                                                                                                 │
+│ clients        12 connected · 2 blocked                                                                              │
+│ hit ratio      99.6% · 5,185 hits · 21 misses                                                                        │
+│ evicted        7 keys                                                                                                │
+│ expired        169 keys                                                                                              │
+│                                                                                                                      │
+│ KEYSPACE                                                                                                             │
+│ ▸ db0          2,146 keys · 492 with a TTL · avg TTL 20h13m                                                          │
+│   db3          7 keys · 0 with a TTL                                                                                 │
+│                                                                                                                      │
+│ PERSISTENCE                                                                                                          │
+│ RDB            last save 2026-11-30 16:24:51 · ok · 463,360 changes since                                            │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+                                                           r refresh · b big keys · y copy version · ↑↓ scroll · ? help 

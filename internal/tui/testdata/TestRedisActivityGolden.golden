@@ -1,0 +1,30 @@
+ ● redis-local  redis valkey 8.0.1  db0  LOCAL                                    1 Keys  2 Console  3 Activity  4 Info 
+┌ clients · 5 ────────────────────────────────────────────────────────┬ client 12530 · lode ───────────────────────────┐
+│ / filter                                                            │ id          12530                              │
+│      id  addr       name     lib     db    age  idle ▲  cmd         │ addr        10.0.4.5:40592                     │
+│ ▸ 12530  10.0.4.5   lode     go-…     0     7s      0s  client|list │ laddr       10.0.4.2:6379                      │
+│       8  10.0.4.17  worker…  red…     0  1h00m      1s  hgetall     │ fd          12                                 │
+│       7  10.0.4.17  worker…  red…     0  1h00m      2s  blpop       │ name        lode                               │
+│      42  10.0.4.30  –        –        3   2d2h   2m05s  get         │ age         7                                  │
+│      99  10.0.4.31  cron     jed…     0  1h30m  15m00s  set         │ idle        0                                  │
+│                                                                     │ flags       N                                  │
+│                                                                     │ db          0                                  │
+│                                                                     │ sub         0                                  │
+│                                                                     │ psub        0                                  │
+│                                                                     │ multi       -1                                 │
+│                                                                     │ watch       0                                  │
+│                                                                     │ qbuf        0                                  │
+│                                                                     │ obl         0                                  │
+│                                                                     │ oll         0                                  │
+│                                                                     │ omem        0                                  │
+│                                                                     │ tot-mem     22400                              │
+│                                                                     │ events      r                                  │
+│                                                                     │ cmd         client|list                        │
+│                                                                     │ user        default                            │
+│                                                                     │ redir       -1                                 │
+│                                                                     │ resp        3                                  │
+│                                                                     │ lib-name    go-redis(,go1.25.4)                │
+│                                                                     │ lib-ver     9.24.1                             │
+│                                                                     │                                                │
+└─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────┘
+                                                         x kill · a hide idle · s slowlog · L latency · y copy · ? help 
