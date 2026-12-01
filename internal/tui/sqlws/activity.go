@@ -281,6 +281,8 @@ func (a *Activity) Status() (string, bool) {
 		return a.note, a.noteErr
 	case a.listSlot.Busy && !a.loaded:
 		return fmt.Sprintf("%s loading sessions… %s", a.spin.View(), a.listSlot.Elapsed().Round(100*time.Millisecond)), false
+	case a.refreshErr != nil && !a.loaded:
+		return "could not load sessions: " + errText(a.refreshErr), true
 	case a.refreshErr != nil:
 		return "refresh failed: " + errText(a.refreshErr), true
 	}
@@ -365,6 +367,14 @@ func (a *Activity) onActivity(msg activityMsg) tea.Cmd {
 	if !a.listSlot.Finish(msg.gen) {
 		return nil
 	}
+	if msg.err != nil && !a.loaded {
+		// Not connected yet (or the first read failed): no auto-refresh,
+		// so a failing password source is not asked every few seconds.
+		a.log.Debug("sql activity load failed", "conn", a.conn.Name, "err", msg.err)
+		a.refreshErr = msg.err
+		a.list.SetEmpty("could not load sessions — r retries")
+		return nil
+	}
 	var next tea.Cmd
 	if a.active {
 		wasBackedOff := a.refresh.BackedOff()
@@ -378,9 +388,6 @@ func (a *Activity) onActivity(msg activityMsg) tea.Cmd {
 			a.log.Debug("sql activity refresh failed", "conn", a.conn.Name, "err", msg.err)
 		}
 		a.refreshErr = msg.err
-		if !a.loaded {
-			a.list.SetEmpty("could not load sessions — r retries")
-		}
 		return next
 	}
 	a.refreshErr = nil

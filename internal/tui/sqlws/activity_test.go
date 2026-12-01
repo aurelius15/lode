@@ -2,6 +2,7 @@ package sqlws
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -131,8 +132,8 @@ func TestActivityTicks(t *testing.T) {
 	}
 }
 
-// A refresh slower than the interval backs off (title and one note); the
-// back-off ignores the time spent connecting.
+// A refresh slower than the interval backs off (title and one note); a
+// fast one returns to the interval.
 func TestActivityBackOff(t *testing.T) {
 	a, _ := activityHarness(t, time.Second)
 	a.Update(result(t, a.Activate()))
@@ -152,5 +153,23 @@ func TestActivityBackOff(t *testing.T) {
 	}
 	if v := ansi.Strip(a.View(120, 20)); !strings.Contains(v, "sessions · 1") {
 		t.Fatalf("view:\n%s", v)
+	}
+}
+
+// A first load that fails schedules no auto-refresh (a failing password
+// source would be asked every few seconds); r retries.
+func TestActivityFirstLoadFailure(t *testing.T) {
+	a, fake := activityHarness(t, 5*time.Millisecond)
+	fake.SetErr(errors.New("password authentication failed"))
+	if next := a.Update(result(t, a.Activate())); next != nil {
+		t.Fatal("scheduled a refresh after a failed first load")
+	}
+	if s, isErr := a.Status(); !isErr || s != "could not load sessions: password authentication failed" {
+		t.Fatalf("status %q", s)
+	}
+	fake.SetErr(nil)
+	cmd, _ := a.Key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	if next := a.Update(result(t, cmd)); next == nil || !a.loaded {
+		t.Fatal("r did not load and start the auto-refresh")
 	}
 }
