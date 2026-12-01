@@ -293,7 +293,7 @@ func (b *Brokers) setRows() {
 		unknown := splitlist.Cell{Text: components.Unknown, Dim: true}
 		addr, version := cell(br.Addr(), br.Addr()), cell(br.Version, br.Version)
 		if br.Unavailable {
-			addr = splitlist.Cell{Text: "unavailable", Sort: "￿", Dim: true}
+			addr = splitlist.Cell{Text: "unavailable", Dim: true} // sorts last
 		}
 		if br.Version == "" {
 			version = unknown
