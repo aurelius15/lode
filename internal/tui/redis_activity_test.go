@@ -714,39 +714,50 @@ func TestRedisActivityViewFitsTerminal(t *testing.T) {
 	lipgloss.SetColorProfile(termenv.TrueColor)
 	t.Cleanup(func() { lipgloss.SetColorProfile(termenv.Ascii) })
 
+	// Models share their workspaces: each script drives one model through
+	// its screens in order, checking each ("" keys only move on).
+	type step struct{ name, keys, want string }
+	scripts := []struct {
+		conn, tab string
+		cfg       func(*testing.T) *config.Config
+		steps     []step
+	}{
+		{"redis-local", "3", nil, []step{
+			{"clients", "", ""}, {"clients+hidden", "a", ""}, {"", "a", ""}, {"clients+nopanel", "v", ""}, {"", "v", ""},
+			{"clients+help", "?", ""}, {"", "?", ""}, {"clients+kill", "jx", "Kill client 8?"}, {"", "n", ""},
+			{"slowlog", "s", "slowlog · 3"}, {"slowlog+eval", "G", ""}, {"slowlog+help", "?", ""}, {"", "?", ""},
+			{"latency", "L", "latency · 2"}, {"", "L", ""}, {"clients+filter", "/w", ""},
+		}},
+		{"cache-prod", "3", nil, []step{
+			{"cluster clients", "", ""}, {"cluster refusal", "x", "killing clients is disabled"}, {"cluster help", "?", ""}, {"", "?", ""},
+			{"cluster slowlog", "s", ""}, {"", "s", ""}, {"cluster latency", "L", ""}, {"", "L", ""}, {"cluster node", "n", "(master)"},
+		}},
+		{"redis-local", "4", nil, []step{
+			{"info", "", ""}, {"info+help", "?", ""}, {"", "?", ""}, {"info+bottom", "G", "AOF"},
+			{"big keys", "b", "big keys · db0"}, {"big keys+help", "?", ""}, {"", "?", ""}, {"big keys+nopanel", "v", ""}, {"", "v", ""}, {"big keys+filter", "/u", ""},
+		}},
+		{"cache-prod", "4", nil, []step{
+			{"cluster info", "", ""}, {"cluster info+help", "?", ""}, {"", "?", ""}, {"cluster info+end", "G", ""}, {"cluster info+node", "n", "127.0.0.1:7001"},
+		}},
+		{"cache-prod", "3", func(t *testing.T) *config.Config { return prodRedis(t, true) }, []step{{"typed kill", "x12", "Kill client 12530?"}}},
+	}
 	for _, sz := range [][2]int{{80, 24}, {99, 30}, {120, 30}, {200, 50}} {
 		w, h := sz[0], sz[1]
-		act, _ := redisTabModel(t, Options{}, "redis-local", "3", w, h)
-		cl, _ := redisTabModel(t, Options{}, "cache-prod", "3", w, h)
-		info, _ := redisTabModel(t, Options{}, "redis-local", "4", w, h)
-		cinfo, _ := redisTabModel(t, Options{}, "cache-prod", "4", w, h)
-		screens := map[string]Model{
-			"clients":          act,
-			"clients+hidden":   drive(t, act, keyMsg("a")),
-			"clients+nopanel":  drive(t, act, keyMsg("v")),
-			"clients+help":     drive(t, act, keyMsg("?")),
-			"clients+filter":   drive(t, act, keyMsg("/"), keyMsg("w")),
-			"clients+kill":     drive(t, act, keyMsg("x")),
-			"slowlog":          drive(t, act, keyMsg("s")),
-			"slowlog+eval":     drive(t, act, keyMsg("s"), keyMsg("G")),
-			"slowlog+help":     drive(t, act, keyMsg("s"), keyMsg("?")),
-			"latency":          drive(t, act, keyMsg("L")),
-			"cluster clients":  cl,
-			"cluster refusal":  drive(t, cl, keyMsg("x")),
-			"cluster node":     drive(t, cl, keyMsg("n")),
-			"cluster slowlog":  drive(t, cl, keyMsg("s")),
-			"cluster help":     drive(t, cl, keyMsg("?")),
-			"info":             info,
-			"info+help":        drive(t, info, keyMsg("?")),
-			"info+bottom":      drive(t, info, keyMsg("G")),
-			"cluster info":     cinfo,
-			"cluster info+end": drive(t, cinfo, keyMsg("G")),
-			"big keys":         drive(t, info, keyMsg("b")),
-			"big keys+help":    drive(t, info, keyMsg("b"), keyMsg("?")),
-			"big keys+nopanel": drive(t, info, keyMsg("b"), keyMsg("v")),
-		}
-		for name, s := range screens {
-			checkFits(t, fmt.Sprintf("%dx%d %s", w, h, name), s, w, h)
+		for _, sc := range scripts {
+			var opts Options
+			if sc.cfg != nil {
+				opts.Config = sc.cfg(t)
+			}
+			m, _ := redisTabModel(t, opts, sc.conn, sc.tab, w, h)
+			for _, st := range sc.steps {
+				m = drive(t, m, typeKeys(st.keys)...)
+				if st.name != "" {
+					checkFits(t, fmt.Sprintf("%dx%d %s", w, h, st.name), m, w, h)
+				}
+				if st.want != "" {
+					mustContain(t, m, fmt.Sprintf("%dx%d %s", w, h, st.name), st.want)
+				}
+			}
 		}
 	}
 }
