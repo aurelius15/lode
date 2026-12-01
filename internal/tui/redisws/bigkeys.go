@@ -91,7 +91,6 @@ func (p *Info) startBigKeys() tea.Cmd {
 		close(ch)
 		return bigKeysDoneMsg{gen: gen, rep: rep, err: err}
 	}
-	p.spinning = false // a new spinner tick for the run
 	return p.withSpinner(tea.Batch(run, waitBigKeys(ch, gen)))
 }
 
@@ -162,7 +161,7 @@ func (p *Info) setBigRows() {
 	rows := make([]splitlist.Row, len(bv.rep.Top))
 	for i, k := range bv.rep.Top {
 		name := decode.SingleLine(k.Key)
-		t := typeText(k.Type)
+		t := decode.SingleLine(typeText(k.Type))
 		rows[i] = splitlist.Row{Key: k.Key, Cells: []splitlist.Cell{
 			{Text: strconv.Itoa(i + 1), Sort: int64(i + 1)},
 			{Text: name, Sort: name},
@@ -294,7 +293,7 @@ func (p *Info) bigSide(w, h int) (string, []string) {
 		lines = append(lines, components.Fit(th.Dim.Render(components.PadRight(l, 7))+v, w))
 	}
 	add("rank", fmt.Sprintf("%d of %d", i+1, len(bv.rep.Top)))
-	add("type", orDash(typeText(b.Type)))
+	add("type", orDash(decode.SingleLine(typeText(b.Type))))
 	add("size", components.HumanBytes(b.Size)+" ("+commas(b.Size)+" bytes)")
 	lines = append(lines, th.Group.Render("KEY"))
 	lines = append(lines, components.Wrap(decode.SingleLine(b.Key), w)...)

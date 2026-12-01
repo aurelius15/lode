@@ -524,7 +524,7 @@ func (a *Activity) onLoad(msg activityMsg) tea.Cmd {
 		// Not connected yet, refused (NOPERM) or unsupported: no
 		// auto-refresh, so a failing password source is not asked every
 		// few seconds.
-		a.log.Debug("redis activity load failed", "conn", a.conn.Name, "view", msg.view.noun())
+		a.log.Debug("redis activity load failed", "conn", a.conn.Name, "action", "load "+msg.view.noun())
 		st.err = msg.err
 		a.list().SetEmpty(emptyAfterError(msg.view, msg.err))
 		a.list().SetRows(nil)
@@ -540,7 +540,7 @@ func (a *Activity) onLoad(msg activityMsg) tea.Cmd {
 	}
 	if msg.err != nil {
 		if st.err == nil {
-			a.log.Debug("redis activity refresh failed", "conn", a.conn.Name, "view", msg.view.noun())
+			a.log.Debug("redis activity refresh failed", "conn", a.conn.Name, "action", "refresh "+msg.view.noun())
 		}
 		st.err = msg.err
 		return next
@@ -843,7 +843,7 @@ func (a *Activity) side(w, h int) (string, []string) {
 		vw := max(w-sideLabel, 1)
 		for i, part := range components.Wrap(decode.SingleLine(v), vw) {
 			if i == 0 {
-				lines = append(lines, th.Dim.Render(components.PadRight(components.Fit(l, sideLabel-1), sideLabel))+part)
+				lines = append(lines, th.Dim.Render(components.PadRight(components.Fit(decode.SingleLine(l), sideLabel-1), sideLabel))+part)
 			} else {
 				lines = append(lines, strings.Repeat(" ", sideLabel)+part)
 			}
