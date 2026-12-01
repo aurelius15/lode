@@ -1,0 +1,30 @@
+ ● redis-local  redis valkey 8.0.1  db0  LOCAL                                    1 Keys  2 Console  3 Activity  4 Info 
+┌ big keys · db0 · 50,000 sampled in 10.2s ───────────────────────────┬ #1 · 3.3 MB ───────────────────────────────────┐
+│ / filter                                                            │ rank   1 of 20                                 │
+│   # ▲  key            type      size                                │ type   list                                    │
+│ ▸   1  big:list       list    3.3 MB                                │ size   3.3 MB (3,412,118 bytes)                │
+│     2  big:hash       hash    1.1 MB                                │ KEY                                            │
+│     3  big:zset       zset    980 kB                                │ big:list                                       │
+│     4  big:set        set     236 kB                                │                                                │
+│     5  events:orders  stream  148 kB                                │ Sizes are MEMORY USAGE estimates (nested       │
+│     6  geo:shops      zset     28 kB                                │ values are sampled); the Keys tab measures     │
+│     7  user:120:feed  zset    9.6 kB                                │ exactly.                                       │
+│     8  user:157:feed  zset    9.4 kB                                │                                                │
+│     9  user:194:feed  zset    9.2 kB                                │                                                │
+│    10  user:231:feed  zset      9 kB                                │                                                │
+│    11  user:268:feed  zset    8.7 kB                                │                                                │
+│    12  user:305:feed  zset    8.5 kB                                │                                                │
+│    13  user:342:feed  zset    8.3 kB                                │                                                │
+│    14  user:379:feed  zset    8.1 kB                                │                                                │
+│    15  user:416:feed  zset    7.9 kB                                │                                                │
+│    16  user:453:feed  zset    7.7 kB                                │                                                │
+│    17  user:490:feed  zset    7.5 kB                                │                                                │
+│    18  user:527:feed  zset    7.3 kB                                │                                                │
+│    19  user:564:feed  zset    7.1 kB                                │                                                │
+│    20  user:601:feed  zset    6.9 kB                                │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+│                                                                     │                                                │
+└─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────┘
+                                                                          y copy key · r run again · esc close · ? help 

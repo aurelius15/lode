@@ -1,0 +1,30 @@
+ ● cache-prod  redis ⎈ 7.4.1  cluster  PROD   READ-ONLY                           1 Keys  2 Console  3 Activity  4 Info 
+┌ server info · 127.0.0.1:7000 · redis 7.4.1 · lines 1–26 of 32 ───────────────────────────────────────────────────────┐
+│ SERVER                                                                                                               │
+│ version        7.4.1                                                                                                 │
+│ mode           cluster · 3 masters · 1 replica                                                                       │
+│ node           127.0.0.1:7000                                                                                        │
+│ role           master · 1 replica                                                                                    │
+│                127.0.0.1:7003  online · offset 90,210 · lag 1s                                                       │
+│ uptime         3d4h                                                                                                  │
+│                                                                                                                      │
+│ CLUSTER                                                                                                              │
+│ ▸ 127.0.0.1:7000  master   0-5460 (5,461 slots)       online                                                         │
+│   127.0.0.1:7003  replica  → 127.0.0.1:7000           online                                                         │
+│   127.0.0.1:7001  master   5461-10922 (5,462 slots)   online                                                         │
+│   127.0.0.1:7002  master   10923-16383 (5,461 slots)  loading                                                        │
+│                                                                                                                      │
+│ MEMORY                                                                                                               │
+│ used           5.37M                                                                                                 │
+│ max            no limit · policy noeviction                                                                          │
+│ fragmentation  1.23                                                                                                  │
+│                                                                                                                      │
+│ THROUGHPUT                                                                                                           │
+│ ops/s          1,532                                                                                                 │
+│ clients        12 connected · 2 blocked                                                                              │
+│ hit ratio      99.6% · 5,185 hits · 21 misses                                                                        │
+│ evicted        7 keys                                                                                                │
+│ expired        169 keys                                                                                              │
+│                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+                                                  r refresh · b big keys · n node · y copy version · ↑↓ scroll · ? help 

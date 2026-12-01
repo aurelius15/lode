@@ -6,12 +6,12 @@ import (
 	"time"
 )
 
-// Redis is what the Redis workspace uses (SPEC §8). M7 adds the Activity
-// and Info pieces (Info, Clients, SlowLog, Latency, KillClient, big keys)
-// as a further embedded interface.
+// Redis is what the Redis workspace uses (SPEC §8): the Keys tab's
+// Browser, the Console and the Activity and Info tabs' Admin.
 type Redis interface {
 	Browser
 	Console
+	Admin
 	// IsCluster reports cluster mode; DB is always 0 there.
 	IsCluster() bool
 	// ReadOnly reports whether the backend refuses writes.
