@@ -539,11 +539,14 @@ func (g *Groups) setDetail(id string, det *kafka.GroupDetail, err error) {
 // idle reports whether a group is hidden by default (`a` shows it): Dead,
 // or Empty without lag. Empty groups with lag stay visible: they are
 // stopped consumers falling behind (SPEC §6.6).
+//
+// An Empty group beyond the lag limit (NotDescribed) is not idle: its lag
+// was never read, and it may be a stopped consumer far behind.
 func idle(s kafka.GroupSummary) bool {
 	if s.Err != nil {
 		return false
 	}
-	return s.State == kafka.StateDead || s.State == kafka.StateEmpty && s.Lag <= 0
+	return s.State == kafka.StateDead || s.State == kafka.StateEmpty && s.Lag <= 0 && !s.NotDescribed
 }
 
 func (g *Groups) setRows() {
@@ -1011,6 +1014,11 @@ func (g *Groups) openWizard() tea.Cmd {
 	topics := s.Topics
 	if d := g.details[id].det; d != nil && len(d.Topics) > 0 {
 		topics = d.Topics
+	} else if s.NotDescribed {
+		// Listed only (beyond the lag limit): its topics come with the
+		// detail, which loads when the group is selected.
+		g.setNote("loading "+decode.SingleLine(id)+"'s details — press o again when they are shown", false)
+		return g.loadDetail()
 	}
 	g.wiz = newResetWizard(g.theme, g.sess, g.opts.Now, id, topics)
 	return g.wiz.openScope()

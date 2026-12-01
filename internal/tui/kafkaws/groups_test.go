@@ -178,8 +178,17 @@ func TestGroupsNotDescribed(t *testing.T) {
 		listed("zz-listed-stable", kafka.StateStable), listed("zz-listed-old", ""), listed("zz-listed-empty", kafka.StateEmpty))
 	g.Update(msg)
 	g.list.SetSize(160, 20)
-	if title := g.listTitle(); !strings.Contains(title, "lag of 4 of 7") || !strings.Contains(title, "2 idle hidden") {
+	// The listed Empty group is not idle: its lag was never read (review).
+	if title := g.listTitle(); !strings.Contains(title, "lag of 4 of 7") || !strings.Contains(title, "1 idle hidden") {
 		t.Fatalf("title %q", title)
+	}
+	g.list.Select("zz-listed-empty")
+	if g.list.SelectedKey() != "zz-listed-empty" {
+		t.Fatal("a listed Empty group is hidden as idle")
+	}
+	// The wizard needs its topics, which come with the detail (review).
+	if cmd := g.openWizard(); g.wiz != nil || cmd == nil || !strings.Contains(g.note, "loading zz-listed-empty's details") {
+		t.Fatalf("wizard opened without topics (note %q)", g.note)
 	}
 	g.list.Select("zz-listed-stable")
 	row, ok := g.list.Selected()

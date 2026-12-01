@@ -14,6 +14,7 @@ import (
 	"github.com/aurelius15/lode/internal/config"
 	"github.com/aurelius15/lode/internal/handoff"
 	"github.com/aurelius15/lode/internal/secret"
+	"github.com/aurelius15/lode/internal/tui/workspace"
 )
 
 const handoffSecret = "s3cret-handoff"
@@ -153,6 +154,49 @@ func TestHandoffUsql(t *testing.T) {
 	_ = drive(t, m, keyMsg("2"), keyMsg("i"), keyMsg("u"))
 	if len(rig.launches) != before {
 		t.Fatal("u in the editor handed off")
+	}
+}
+
+// Review: a launch prepared but not started (its password file written)
+// is removed when lode quits first, and one prepared after quitting is
+// removed at once; a launch for a workspace that was left says so.
+func TestHandoffPendingFilesRemoved(t *testing.T) {
+	rig := &handoffRig{tools: []string{handoff.ToolUsql}}
+	m := openByFilter(t, newModel(t, rig.options(t), 120, 30), "orders-prod")
+	ready := func() handoffReadyMsg {
+		t.Helper()
+		cmd := m.handoff(workspace.HandoffMsg{Conn: "orders-prod"})
+		msg, ok := cmd().(handoffReadyMsg)
+		if !ok || msg.err != nil || msg.launch.TempDir() == "" {
+			t.Fatalf("not prepared: %+v", msg)
+		}
+		return msg
+	}
+	gone := func(dir string) bool {
+		_, err := os.Stat(dir)
+		return os.IsNotExist(err)
+	}
+
+	// Left for home before the launch was ready: dropped with a note.
+	left := ready()
+	m = drive(t, m, keyMsg("h"))
+	m.handoffReady(left)
+	if !gone(left.launch.TempDir()) || len(rig.launches) != 0 {
+		t.Fatal("a launch for a hidden workspace was started or kept its files")
+	}
+	m = openByFilter(t, m, "orders-prod")
+
+	pending := ready()
+	_, _ = m.quit()
+	if !gone(pending.launch.TempDir()) {
+		t.Fatal("quitting left the password file of a pending launch")
+	}
+	cmd := m.handoff(workspace.HandoffMsg{Conn: "orders-prod"})
+	if msg := cmd().(handoffReadyMsg); msg.launch != nil || msg.err == nil {
+		t.Fatalf("a launch prepared while quitting was kept: %+v", msg)
+	}
+	if entries, _ := os.ReadDir(m.opts.Handoff.TempDir); len(entries) != 0 {
+		t.Fatalf("temporary files left: %v", entries)
 	}
 }
 

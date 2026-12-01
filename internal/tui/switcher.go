@@ -89,7 +89,8 @@ func (m *Model) filterSwitcher() {
 			s.matches = append(s.matches, e)
 			continue
 		}
-		if score, hits, ok := fuzzy(q, e.conn.Name); ok {
+		// Positions refer to the name as it is drawn.
+		if score, hits, ok := fuzzy(q, decode.SingleLine(e.conn.Name)); ok {
 			e.score, e.hits = score+1000, hits // name matches first
 			s.matches = append(s.matches, e)
 			continue
@@ -123,7 +124,11 @@ func fuzzy(q, s string) (int, []int, bool) {
 		return 0, nil, true
 	}
 	qr := []rune(q)
-	sr := []rune(strings.ToLower(s))
+	// Lower-case rune by rune so positions stay those of s.
+	sr := []rune(s)
+	for i, r := range sr {
+		sr[i] = unicode.ToLower(r)
+	}
 	hits := make([]int, 0, len(qr))
 	score, qi, prev := 0, 0, -2
 	for i, r := range sr {
@@ -197,6 +202,9 @@ func (m *Model) moveSwitcher(d int) {
 // switchTo shows the workspace of name, hiding the one on screen; a
 // workspace already open keeps its state.
 func (m *Model) switchTo(name string) tea.Cmd {
+	if c, ok := m.home.Config().Lookup(name); !ok || !c.Valid {
+		return nil // removed or broken by a reload meanwhile
+	}
 	if cur := m.current(); cur != nil {
 		if cur.Conn().Name == name {
 			return nil

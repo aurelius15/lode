@@ -2,7 +2,9 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sync"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -39,6 +41,52 @@ type (
 	}
 )
 
+// pendingLaunches are launches prepared (their temporary files written)
+// but not handed the terminal yet. Quitting removes their files; a launch
+// prepared after that is removed at once. Shared by the Model's copies.
+type pendingLaunches struct {
+	mu     sync.Mutex
+	closed bool
+	set    map[*handoff.Launch]struct{}
+}
+
+func newPendingLaunches() *pendingLaunches {
+	return &pendingLaunches{set: map[*handoff.Launch]struct{}{}}
+}
+
+// add registers l; false when lode is quitting (the caller cleans up).
+func (p *pendingLaunches) add(l *handoff.Launch) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return false
+	}
+	p.set[l] = struct{}{}
+	return true
+}
+
+// remove forgets l (it was started or dropped).
+func (p *pendingLaunches) remove(l *handoff.Launch) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.set, l)
+}
+
+// closeAll removes the temporary files of every pending launch and makes
+// later ones clean up at once.
+func (p *pendingLaunches) closeAll() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.closed = true
+	for l := range p.set {
+		_ = l.Cleanup()
+	}
+	clear(p.set)
+}
+
+// errQuitting is returned for a hand-off prepared while lode quits.
+var errQuitting = errors.New("lode is quitting")
+
 // handoffTool names the tool a hand-off request opens.
 func handoffTool(c config.Connection, msg workspace.HandoffMsg) string {
 	switch backend.KindOf(c.Type) {
@@ -69,7 +117,7 @@ func (m *Model) handoff(msg workspace.HandoffMsg) tea.Cmd {
 	}
 	m.log.Debug("handoff requested", "conn", c.Name, "tool", tool)
 	ws.SetMessage("starting "+tool+"…", false)
-	env, resolve := m.opts.Handoff, m.opts.Secret
+	env, resolve, pending := m.opts.Handoff, m.opts.Secret, m.pending
 	return func() tea.Msg {
 		out := handoffReadyMsg{conn: c.Name, tool: tool}
 		if out.err = handoff.Installed(env, c.Type); out.err != nil {
@@ -94,6 +142,10 @@ func (m *Model) handoff(msg workspace.HandoffMsg) tea.Cmd {
 		}
 		if out.launch != nil {
 			out.tool = out.launch.Tool
+			if !pending.add(out.launch) {
+				_ = out.launch.Cleanup()
+				out.launch, out.err = nil, errQuitting
+			}
 		}
 		return out
 	}
@@ -112,8 +164,12 @@ func (m *Model) handoffReady(msg handoffReadyMsg) tea.Cmd {
 		return nil
 	}
 	l := msg.launch
+	m.pending.remove(l)
 	if ws == nil || ws != m.current() || m.switcher != nil {
 		_ = l.Cleanup()
+		if ws != nil {
+			ws.SetMessage(msg.tool+" not started: the workspace was left", false)
+		}
 		return nil
 	}
 	m.log.Debug("handoff", "conn", msg.conn, "launch", l)

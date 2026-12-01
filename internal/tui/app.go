@@ -103,6 +103,8 @@ type Model struct {
 	switcher *switcher
 	// recent lists the workspaces shown, most recent first.
 	recent []string
+	// pending holds hand-offs prepared but not started yet.
+	pending *pendingLaunches
 
 	// initCmd starts the first checks. It is built in New because Init has a
 	// value receiver and cannot keep state changes.
@@ -149,6 +151,7 @@ func New(o Options) Model {
 		log:        log,
 		home:       home.New(t, o.Config, o.Checker),
 		workspaces: map[string]*workspace.Model{},
+		pending:    newPendingLaunches(),
 	}
 	var show tea.Cmd
 	if o.Open != "" {
@@ -345,6 +348,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // closeTimeout) before the program exits.
 func (m Model) quit() (tea.Model, tea.Cmd) {
 	m.home.Stop()
+	m.pending.closeAll()
 	var closers []workspace.Closer
 	for _, ws := range m.workspaces {
 		if c := ws.Closer(); c != nil {

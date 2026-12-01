@@ -374,7 +374,7 @@ func (m *Model) HandoffTool() string {
 	case backend.KindSQL:
 		return "usql"
 	case backend.KindRedis:
-		return "redis-cli"
+		return "redis-cli (or valkey-cli)"
 	}
 	return ""
 }

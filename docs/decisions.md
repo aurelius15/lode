@@ -1065,8 +1065,9 @@ from it. Newest milestone last.
   the Query tab (which now shares the path). Throwing it away first frees
   its pool slot and means no other request can be on that id. Reads cost
   one extra `SELECT CONNECTION_ID()` on MySQL / MariaDB; Postgres already
-  sent a cancel request for every request. `Close` waits for these reads
-  too.
+  sent a cancel request for every request. Only a read that failed because
+  its context ended is killed; one that finished keeps its connection even
+  if the context ends just after. `Close` waits for these reads too.
 - **Partitions keep their own column options.** Reconstructed Postgres DDL
   writes `col WITH OPTIONS DEFAULT … NOT NULL` for a default or NOT NULL
   that differs from the parent's (`DEFAULT NULL` for a dropped one), before
@@ -1099,8 +1100,11 @@ from it. Newest milestone last.
   or of unknown state are described first, then Empty, then Dead, by id
   within each; the rest are listed from ListGroups with their state and
   `–` for members, topics and lag (`NotDescribed`), and the title says
-  `lag of 500 of 3,214`. Listed-only Empty groups count as idle. Their
-  detail still loads in full when selected. Rotating windows were
+  `lag of 500 of 3,214`. Listed-only Empty groups are **not** idle (their
+  lag was never read; they may be stopped consumers far behind), so they
+  stay visible with `–`. Their detail still loads in full when selected,
+  and `o` on one waits for that detail (its topics) before opening the
+  wizard. Rotating windows were
   dropped: rows would show stale lag.
 - **KIP-848 path tested with kfake** (a consumer-protocol member via
   `kgo.ServerSideBalancer` next to a classic group).
@@ -1319,7 +1323,12 @@ from it. Newest milestone last.
 - **Temporary files:** one `MkdirTemp` directory (0700) per launch, files
   created `O_EXCL` 0600, removed when the tool exits (any status, also
   when it cannot start), by an idempotent `Cleanup`, and on every
-  constructor error path. The environment is the user's own plus the
+  constructor error path. A launch prepared but not started yet is
+  removed when lode quits first (and one prepared while quitting at once);
+  one for a workspace the user left meanwhile is dropped with a note.
+- The hand-off unit tests use fake passwords inside config URLs and an IP
+  host on purpose (moving a URL password out of argv; no `--sni` for IPs);
+  everything else follows the localhost / `env:` rule. The environment is the user's own plus the
   documented variable, earlier copies replaced.
 
 ### Quick switcher (`ctrl+o`)

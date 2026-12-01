@@ -122,7 +122,10 @@ func (d *DB) read(ctx context.Context, fn func(ctx context.Context) error) error
 		return err
 	}
 	err = fn(context.WithValue(ctx, pinKey{}, p.conn))
-	d.unpin(p, ctx.Err() != nil, false)
+	// Only a read that failed because its context ended is still running
+	// on the server; one that finished needs no KILL (and keeps its
+	// connection).
+	d.unpin(p, err != nil && ctx.Err() != nil, false)
 	return err
 }
 

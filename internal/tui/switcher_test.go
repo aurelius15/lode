@@ -138,6 +138,20 @@ func TestFuzzy(t *testing.T) {
 	if !slices.Equal(hits, []int{0, 7}) {
 		t.Errorf("hits %v", hits)
 	}
+	// Review: positions are those of the drawn name, also where
+	// strings.ToLower would change the rune count (İ → i̇).
+	if _, hits, _ := fuzzy("x", "İx"); !slices.Equal(hits, []int{1}) {
+		t.Errorf("hits after İ: %v", hits)
+	}
+}
+
+// Review: a connection removed or broken before enter does not hide the
+// workspace on screen.
+func TestSwitcherTargetGone(t *testing.T) {
+	m := openByFilter(t, newModel(t, Options{}, 120, 30), "orders-prod")
+	if cmd := m.switchTo("gone-meanwhile"); cmd != nil || m.ActiveWorkspace() != "orders-prod" || !m.Workspace("orders-prod").Visible() {
+		t.Fatal("switching to a missing connection hid the current workspace")
+	}
 }
 
 func TestSwitcherFits(t *testing.T) {
