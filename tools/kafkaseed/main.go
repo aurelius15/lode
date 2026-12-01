@@ -1,7 +1,8 @@
 // Command kafkaseed loads lode's Kafka sample data (SPEC §9) into the
 // compose Kafka: `make seed` runs it. It is idempotent: topics are created
-// when missing and filled only while empty, and the lagging consumer
-// group's offsets are committed to the same values every time.
+// when missing and filled only while empty, and the consumer groups'
+// offsets are committed to the same values every time (which also undoes
+// offset resets tried on them).
 //
 //	go run ./tools/kafkaseed -brokers localhost:19092
 package main
@@ -19,9 +20,15 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
-// LaggingGroup has committed offsets half-way through lode.orders and no
-// members (state Empty), for M5's Groups tab and offset reset.
-const LaggingGroup = "lode-seed-lagging"
+// Consumer groups without members (state Empty), for the Groups tab and
+// the offset reset wizard (M5).
+const (
+	// LaggingGroup has committed offsets half-way through lode.orders.
+	LaggingGroup = "lode-seed-lagging"
+	// ResetGroup has commits on two topics: a quarter of the way through
+	// lode.orders (lagging) and at the end of lode.logs (caught up).
+	ResetGroup = "lode-seed-reset"
+)
 
 type topic struct {
 	name       string
@@ -184,20 +191,33 @@ func run(ctx context.Context, brokers string) error {
 		fmt.Printf("%-16s %d messages\n", tp.name, len(recs))
 	}
 
-	// The lagging group: offsets half-way through lode.orders.
-	ends, err := adm.ListEndOffsets(ctx, "lode.orders")
+	// The groups' offsets, relative to what the seed produced (the topics
+	// may have grown since, e.g. records produced while trying lode).
+	ends, err := adm.ListEndOffsets(ctx, "lode.orders", "lode.logs")
 	if err != nil {
 		return err
 	}
-	var offs kadm.Offsets
-	ends.Each(func(o kadm.ListedOffset) {
-		offs.AddOffset(o.Topic, o.Partition, o.Offset/2, -1)
-	})
-	if err := adm.CommitAllOffsets(ctx, LaggingGroup, offs); err != nil {
-		return fmt.Errorf("commit %s: %w", LaggingGroup, err)
+	seeded := map[string]int64{}
+	for _, tp := range topics {
+		seeded[tp.name] = int64(len(tp.records(now))) / int64(tp.partitions)
 	}
-	fmt.Printf("%-16s committed half-way through lode.orders\n", LaggingGroup)
-	return nil
+	commit := func(group, what string, frac map[string]float64) error {
+		var offs kadm.Offsets
+		ends.Each(func(o kadm.ListedOffset) {
+			if f, ok := frac[o.Topic]; ok {
+				offs.AddOffset(o.Topic, o.Partition, min(int64(f*float64(seeded[o.Topic])), o.Offset), -1)
+			}
+		})
+		if err := adm.CommitAllOffsets(ctx, group, offs); err != nil {
+			return fmt.Errorf("commit %s: %w", group, err)
+		}
+		fmt.Printf("%-16s committed %s\n", group, what)
+		return nil
+	}
+	if err := commit(LaggingGroup, "half-way through lode.orders", map[string]float64{"lode.orders": 0.5}); err != nil {
+		return err
+	}
+	return commit(ResetGroup, "a quarter of lode.orders, all of lode.logs", map[string]float64{"lode.orders": 0.25, "lode.logs": 1})
 }
 
 // waitForOffsets lists the end offsets of a new topic, retrying while its

@@ -177,10 +177,11 @@ func (c *Client) PlanReset(ctx context.Context, group string, spec ResetSpec) ([
 		return nil, &NotEmptyError{Group: group, State: StateDead}
 	case err != nil:
 		return nil, err
+	case d.Err != nil:
+		// Not described (its state is unknown) or offsets not fetched.
+		return nil, d.Err
 	case d.State != StateEmpty:
 		return nil, &NotEmptyError{Group: group, State: d.State, Members: d.Members}
-	case d.Err != nil:
-		return nil, d.Err
 	}
 	current := map[string]map[int32]int64{}
 	for _, p := range d.Partitions {

@@ -705,3 +705,131 @@ from it. Newest milestone last.
   seeded topics through `example.config.yaml`.
 - Message times render in the local zone; the TUI tests pin `time.Local`
   to UTC for the goldens.
+
+## M5 — Kafka Groups tab and offset reset
+
+### M4 follow-ups
+
+- **Topics list after a produce:** a send from the Topics tab reloads the
+  list at once (`messages≈`, then the topic's side panel); a send from the
+  Messages tab marks the list stale and it reloads when Topics is shown
+  again.
+- **Bounded reads end exactly.** Consumers keep control records
+  (`kgo.KeepControlRecords`, never passed on), so transaction markers
+  advance a partition to its end offset like any record and a read with
+  follow off ends as soon as every partition reached the end captured at
+  its start. The 2 s idle heuristic is gone; only a safety net remains: a
+  read that receives nothing for max(10 s, 3 × `defaults.timeout`) ends
+  (an end that can no longer be reached, such as a log truncated below
+  it).
+
+### Backend (`internal/backend/kafka`)
+
+- **Interface.** `kafka.GroupAdmin` (`Groups`, `GroupDetail`,
+  `PlanReset`, `ApplyReset`) is embedded in `kafka.Kafka`; `kafkatest.Fake`
+  implements it with four sample groups and synthetic offsets.
+- **Group kinds.** `ListGroups` gives each group's type: classic groups
+  are described with DescribeGroups, KIP-848 consumer-protocol groups
+  with ConsumerGroupDescribe (DescribeGroups reports them as missing).
+  Share and streams groups are not listed. Brokers older than 3.8 report
+  no type: classic.
+- **Lag is computed by lode**, not with `kadm.Lag`, which counts a
+  partition without a commit from the log start. The partitions of a
+  group are every partition of each topic it committed to, is assigned or
+  subscribes to; per partition lag = end − committed, at least 0; without
+  a commit it is unknown (`–`) and left out of the total. A group whose
+  lag is unknown everywhere has an unknown total (`–`, sorted last).
+- **Partial failures:** brokers that fail ListGroups / ListOffsets leave
+  their groups or partitions out (or marked with an error) instead of
+  failing the list; a group that cannot be described or whose offsets
+  cannot be fetched carries the error (the row's state says `error`).
+- **Reset scope** follows `kafka-consumer-groups`: all topics = the
+  partitions the group has committed offsets for; one topic = every
+  partition of it, committed or not; one partition needs a topic.
+- **Targets:** earliest = log start, latest = high watermark, timestamp =
+  ListOffsets by time (after the last record: the end), exact offset,
+  shift ±N from the committed offset; every result is clamped to the
+  partition's `[low, high]` at planning time. A shift skips partitions
+  without a commit (listed as skipped in the dry run, never committed);
+  a plan with nothing but skips is an error.
+- **Refusals.** `PlanReset` and `ApplyReset` refuse a group that is not
+  Empty with a `*NotEmptyError` (`errors.Is(err, ErrGroupNotEmpty)`),
+  explaining that Kafka resets only Empty groups; a group that does not
+  exist (Dead) is refused too, since committing would create it.
+  `ApplyReset` describes the group again right before committing — a
+  consumer that joined after the dry run makes it refuse — and refuses on
+  read-only connections (`ErrReadOnly`). Kafka itself also rejects commits
+  from outside a classic group that has members. Commits are simple
+  OffsetCommits (no generation, leader epoch −1, no metadata);
+  per-partition failures are joined into the error.
+- No new dependencies.
+
+### Groups tab (`internal/tui/kafkaws`)
+
+- **List:** group / state / members / topics / lag (exact, with
+  separators) and a trend `↑` `↓` `=` against the previous refresh (blank
+  on the first one and when unknown), sorted by lag descending.
+- **`a` and idle groups.** SPEC §6.6 shows an Empty, lagging group in the
+  default list but hints `a show empty/dead`. Reconciled: Dead groups and
+  Empty groups without lag ("idle") are hidden until `a`; Empty groups
+  with lag stay visible — they are stopped consumers falling behind, and
+  the ones an offset reset is for. The title says `2 idle hidden` /
+  `idle shown`; shown idle rows are dimmed.
+- **Auto-refresh** (`session.Refresh`, reusable for M7's Activity tabs):
+  the next `tea.Tick` is scheduled only when a refresh finished, so two
+  never run at once (`r` during one is ignored). A refresh slower than the
+  interval doubles it, up to 30 s (or the configured interval when
+  longer); one no slower than `defaults.refresh` returns to it. Backing
+  off shows `every 6s (slow)` in the title and a one-time note. A hidden
+  tab gets no ticks; showing it refreshes at once. A changed
+  `defaults.refresh` resets Kafka workspaces on reload.
+- One refresh loads the list and the shown group's detail (side panel or
+  details view); details of other groups are dropped and reloaded
+  (debounced) when selected. A failed refresh keeps the last list and
+  says `refresh failed: …` until one succeeds.
+- **Side panel:** `state Stable · 3 members · range`, `lag 367,500 · 1
+  topic · 6 partitions`, the per-partition table (committed / end / lag
+  in three significant digits — `1.02M`, `60.5K` — and the client when it
+  fits; trailing columns are dropped before the topic is cut below 16
+  cells), and MEMBERS (client, host, assigned partitions).
+- **Details** (`enter`): the partitions with exact committed / end / lag
+  and the client, sortable and filterable; the side panel shows the
+  partition's member: client id, host, member id and instance id. `o`
+  works there too; `esc` returns.
+
+### Reset wizard
+
+- `o` is refused before step 1 on read-only connections (hidden from
+  hints and help, a status-bar note) and for groups that are not Empty
+  (by the last refresh: `billing-consumer is Stable with 3 members: Kafka
+  resets only Empty groups — stop its consumers first`). The backend
+  checks again at the dry run and right before committing.
+- **Steps:** 1 scope (`components/form`: the group's topics or `all
+  topics`, partition `all` or a number), 2 target (earliest, latest,
+  timestamp — M4's time parsing, relative or absolute —, offset, shift
+  `+N` / `-N`; `0` is refused), 3 the dry run as a full-screen table
+  (topic, partition, current → new, delta, skipped rows, total delta;
+  scrolls; `b` returns to the target with the choices kept), 4 typing the
+  group name (`components/confirm` Typed, danger colours), then the
+  commit and a result screen (`✓ committed 6 offsets`, or the error and
+  `nothing was committed` for a refusal). `esc` cancels before the
+  commit (in step 4 it returns to the dry run).
+- The typed confirmation is required on every connection, not only
+  `env: prod`: SPEC §7.2 names offset resets among the actions that need
+  the target's name typed, and a reset is not undoable.
+- `ctrl+c` stops a running dry run or commit (the latter says the offsets
+  may have been committed). Switching tabs interrupts a dry run (it runs
+  again when the tab is shown) but never a commit. The tab refreshes after
+  a commit.
+
+### Seed and tests
+
+- `tools/kafkaseed` adds `lode-seed-reset` (Empty; a quarter through
+  `lode.orders`, caught up on `lode.logs`). Both seeded groups' offsets
+  are computed from the seeded record counts, not the current ends, so
+  re-seeding commits the same values and undoes resets tried on them.
+- Integration tests reset and refuse on their own uniquely named groups
+  (deleted afterwards), never the seeded ones; the non-Empty refusal uses
+  a short-lived franz-go group member.
+- Goldens set `defaults.refresh` to an hour so no refresh (and no trend
+  arrow) can land in them.

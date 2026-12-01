@@ -77,9 +77,7 @@ func (g *fakeGroup) detail() *kafka.GroupDetail {
 			Members: len(g.members), Lag: kafka.Unknown},
 		Protocol: g.protocol,
 	}
-	for _, m := range g.members {
-		d.MemberList = append(d.MemberList, m)
-	}
+	d.MemberList = append(d.MemberList, g.members...)
 	for _, p := range g.parts {
 		gp := kafka.GroupPartition{Topic: p.topic, Partition: p.partition, Committed: p.committed, End: p.end, Lag: kafka.Unknown}
 		if p.committed >= 0 {

@@ -278,8 +278,9 @@ func (g *Groups) Update(msg tea.Msg) tea.Cmd {
 			return nil
 		}
 		if g.wiz.result(msg) {
-			// Offsets changed: refresh now.
-			if !g.listSlot.Busy {
+			// Offsets changed: refresh now (when shown; showing the tab
+			// refreshes anyway).
+			if g.active && !g.listSlot.Busy {
 				return g.load()
 			}
 		}
@@ -841,16 +842,6 @@ type groupView struct {
 	det  *kafka.GroupDetail
 	byID map[string]kafka.GroupPartition
 }
-
-// Columns of the details view.
-const (
-	colGVTopic = iota
-	colGVPart
-	colGVCommitted
-	colGVEnd
-	colGVLag
-	colGVClient
-)
 
 func (g *Groups) openView(id string) {
 	list := splitlist.New(g.theme, []splitlist.Column{
