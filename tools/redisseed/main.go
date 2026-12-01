@@ -82,14 +82,14 @@ func run(ctx context.Context, url string, cluster bool, pwEnv string) error {
 	if err := seed(ctx, c); err != nil {
 		return err
 	}
-	json := "with a JSON document"
+	written, json := len(keys), "with a JSON document"
 	if err := c.Do(ctx, "JSON.SET", "json:doc", "$", `{"name":"lode","tags":["tui","redis"],"stars":42,"nested":{"ok":true}}`).Err(); err != nil {
 		if !strings.Contains(strings.ToLower(err.Error()), "unknown command") {
 			return fmt.Errorf("JSON.SET: %w", err)
 		}
-		json = "no JSON module: json:doc skipped"
+		written, json = written-1, "no JSON module: json:doc skipped"
 	}
-	fmt.Printf("redisseed: %s: %d keys in %s (%s)\n", opts.Addr, len(keys), time.Since(start).Round(time.Millisecond), json)
+	fmt.Printf("redisseed: %s: %d keys in %s (%s)\n", opts.Addr, written, time.Since(start).Round(time.Millisecond), json)
 	return nil
 }
 

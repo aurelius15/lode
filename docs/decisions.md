@@ -961,7 +961,8 @@ from it. Newest milestone last.
   until `r`.
 - **Value view** (`enter`): the whole loaded value in a scrollable view
   (long values wrap); the next page loads when the view is within two
-  screens of the end, up to 100,000 items. `y` copies a string (binary as
+  screens of the end, up to 20,000 items (each page re-renders the
+  loaded text; the Console reads beyond that). `y` copies a string (binary as
   `0x…`), a JSON document or the loaded items as shown.
 - **`T`** sets a TTL (`components/confirm` input, prefilled with the
   current one; `0` removes it), **`x`** deletes with `UNLINK` after a
@@ -1000,8 +1001,9 @@ from it. Newest milestone last.
   containing `pass` or `auth`, `MIGRATE … AUTH / AUTH2`, `ACL SETUSER` (and
   the generic `password` rule) stay in memory only and are shown redacted
   (`AUTH …(redacted)`) in the scrollback and the confirmation.
-- **Debug log:** each console command logs its name only (`cmd="CONFIG
-  SET" args=2`), never its arguments.
+- **Debug log:** each console command logs its first word and argument
+  count only (`cmd=CONFIG args=3`), never its arguments (not even a
+  subcommand, which a typo could turn into a secret).
 - **Completion:** `tab` completes the first word from `COMMAND` (read on
   first use): one match completes with a space, several extend to the
   common prefix and list the candidates in the status bar.

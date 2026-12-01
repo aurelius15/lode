@@ -1,5 +1,6 @@
 /lode
 /kafkaseed
+/redisseed
 /dist/
 *.test
 *.out

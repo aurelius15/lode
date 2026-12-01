@@ -19,7 +19,7 @@ import (
 )
 
 // maxViewItems caps the items the value view loads; more stay unread.
-const maxViewItems = 100_000
+const maxViewItems = 20_000
 
 // itemNoun names a type's items: "fields", "elements", …
 func itemNoun(t string, n int64) string {

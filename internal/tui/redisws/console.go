@@ -516,7 +516,7 @@ func (c *Console) submit() tea.Cmd {
 		shown = redis.CommandName(args) + " …(redacted)"
 	}
 	c.hist.AddEntry(line, secret)
-	c.opts.Log.Debug("redis console", "conn", c.conn.Name, "cmd", redis.CommandName(args), "args", len(args)-1)
+	c.opts.Log.Debug("redis console", "conn", c.conn.Name, "cmd", strings.ToUpper(args[0]), "args", len(args)-1)
 	e := &entry{args: args, line: shown, running: true}
 	c.add(e)
 	return tea.Batch(c.saveHistory(), c.exec(args, e, true))
