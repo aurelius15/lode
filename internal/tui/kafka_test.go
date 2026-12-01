@@ -16,6 +16,8 @@ import (
 	"github.com/charmbracelet/x/exp/golden"
 	"github.com/charmbracelet/x/exp/teatest"
 	"github.com/muesli/termenv"
+	"github.com/twmb/franz-go/pkg/kfake"
+	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/aurelius15/lode/internal/backend/kafka"
 	"github.com/aurelius15/lode/internal/backend/kafka/kafkatest"
@@ -170,6 +172,50 @@ func TestKafkaReadOnlyGolden(t *testing.T) {
 	waitFor(t, tm, "producing is disabled")
 	_, view := finalView(t, tm)
 	golden.RequireEqual(t, []byte(view))
+}
+
+// Review finding: the Messages tab drives the real client too (kfake):
+// the default newest + follow tails new records instead of stopping, a
+// bounded read ends, and f after ctrl+c resumes the tail at once.
+func TestKafkaRealClientTail(t *testing.T) {
+	kc := kfake.MustCluster(kfake.NumBrokers(1), kfake.SeedTopics(2, "orders.events"))
+	t.Cleanup(kc.Close)
+	pro, err := kgo.NewClient(kgo.SeedBrokers(kc.ListenAddrs()...), kgo.RecordPartitioner(kgo.ManualPartitioner()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pro.Close)
+	produce := func(p int32, key string) {
+		t.Helper()
+		r := &kgo.Record{Topic: "orders.events", Partition: p, Key: []byte(key), Value: []byte(`{"k":"` + key + `"}`)}
+		if err := pro.ProduceSync(context.Background(), r).FirstErr(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	produce(0, "before-1")
+	produce(1, "before-2")
+	open := func(_ context.Context, c config.Connection, timeout time.Duration) (kafka.Kafka, error) {
+		c.Brokers = kc.ListenAddrs()
+		return kafka.Open(&c, kafka.Options{Timeout: timeout})
+	}
+	tm := openKafkaGolden(t, Options{OpenKafka: open}, "kafka-local", "topics · 1")
+	sendKeys(tm, "enter")
+	waitFor(t, tm, "from: newest · following ● · 0 buffered")
+	produce(1, "live-1")
+	waitForAll(t, tm, "following ● · 1 buffered", "live-1")
+	// ctrl+c stops the tail; one f resumes it from the next offsets.
+	sendKeys(tm, "ctrl+c")
+	waitFor(t, tm, "· stopped ·")
+	produce(0, "while-stopped")
+	sendKeys(tm, "f")
+	waitForAll(t, tm, "following ● · 2 buffered", "while-stopped")
+	// Follow off + oldest: a bounded read that ends.
+	sendKeys(tm, "f")
+	waitFor(t, tm, "· stopped ·")
+	sendKeys(tm, "o", "right", "right", "enter")
+	waitFor(t, tm, "from: oldest · end reached · 4 buffered")
+	sendKeys(tm, "q")
+	tm.WaitFinished(t, teatest.WithFinalTimeout(5*time.Second))
 }
 
 // A live tail shows messages produced after it started.
@@ -414,8 +460,14 @@ func TestKafkaProduce(t *testing.T) {
 	if v := view(m); !strings.Contains(v, "headers line 3: want key=value") || len(fk.Produced()) != 1 {
 		t.Fatalf("bad header:\n%s", v)
 	}
-	// esc closes; p works from the Messages tab too.
-	m = drive(t, m, keyMsg("esc"), keyMsg("enter"), keyMsg("p"))
+	// Review finding: the side panel reloads after a send instead of
+	// staying on "loading…".
+	m = drive(t, m, keyMsg("esc"))
+	if v := view(m); !strings.Contains(v, "partitions 3 · RF 3") || strings.Contains(v, "loading…") {
+		t.Fatalf("side panel after produce:\n%s", v)
+	}
+	// p works from the Messages tab too.
+	m = drive(t, m, keyMsg("enter"), keyMsg("p"))
 	if v := view(m); !strings.Contains(v, "Produce to orders.events") {
 		t.Fatalf("produce from Messages:\n%s", v)
 	}

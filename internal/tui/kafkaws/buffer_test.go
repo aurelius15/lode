@@ -22,7 +22,7 @@ func rec(p int32, off int64, key, val string) kafka.Record {
 func TestRing(t *testing.T) {
 	r := newRing(3)
 	for i := range 5 {
-		dropped := r.push(newEntry(rec(0, int64(i), "", "v")))
+		dropped := r.push(newEntry(rec(0, int64(i), "", "v"), time.Time{}))
 		if dropped != (i >= 3) {
 			t.Fatalf("push %d: dropped = %v", i, dropped)
 		}
@@ -41,7 +41,7 @@ func TestRing(t *testing.T) {
 	if r.len() != 0 || r.dropped != 0 {
 		t.Fatal("clear")
 	}
-	r.push(newEntry(rec(0, 9, "", "v")))
+	r.push(newEntry(rec(0, 9, "", "v"), time.Time{}))
 	if r.at(0).rec.Offset != 9 {
 		t.Fatal("push after clear")
 	}
@@ -112,7 +112,7 @@ func TestWriteJSONL(t *testing.T) {
 	ts := time.Date(2026, 11, 30, 18, 24, 51, 123e6, time.UTC)
 	recs := []kafka.Record{
 		{Topic: "orders", Partition: 3, Offset: 4123987, Timestamp: ts, Key: []byte("order-1"), Value: []byte(`{"a":1}`),
-			Headers: []kafka.Header{{Key: "trace-id", Value: []byte("9f2c")}, {Key: "bin", Value: []byte{0xff, 0}}}},
+			Headers: []kafka.Header{{Key: "trace-id", Value: []byte("9f2c")}, {Key: "bin", Value: []byte{0xff, 0}}, {Key: "\xff\xfe", Value: nil}}},
 		{Topic: "orders", Partition: 0, Offset: 7, Timestamp: ts, Key: nil, Value: []byte{0xff, 0xfe}},
 		{Topic: "orders", Partition: 1, Offset: 8, Timestamp: ts, Key: []byte("tomb"), Value: nil},
 	}
@@ -122,7 +122,7 @@ func TestWriteJSONL(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
 	want := []string{
-		`{"topic":"orders","partition":3,"offset":4123987,"timestamp":"2026-11-30T18:24:51.123Z","key":"order-1","value":"{\"a\":1}","headers":[{"key":"trace-id","value":"9f2c"},{"key":"bin","value":"/wA=","value_encoding":"base64"}]}`,
+		`{"topic":"orders","partition":3,"offset":4123987,"timestamp":"2026-11-30T18:24:51.123Z","key":"order-1","value":"{\"a\":1}","headers":[{"key":"trace-id","value":"9f2c"},{"key":"bin","value":"/wA=","value_encoding":"base64"},{"key":"//4=","key_encoding":"base64","value":null}]}`,
 		`{"topic":"orders","partition":0,"offset":7,"timestamp":"2026-11-30T18:24:51.123Z","key":null,"value":"//4=","value_encoding":"base64","headers":[]}`,
 		`{"topic":"orders","partition":1,"offset":8,"timestamp":"2026-11-30T18:24:51.123Z","key":"tomb","value":null,"headers":[]}`,
 	}

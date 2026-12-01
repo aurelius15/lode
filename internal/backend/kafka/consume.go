@@ -19,9 +19,12 @@ const (
 	// pollMax caps the records taken from one poll.
 	pollMax = 500
 	// idleEnd ends a bounded read (Follow off) that has received nothing
-	// for this long: a partition whose last offsets are transaction
-	// markers never delivers its last offset.
+	// for this long after its first record: a partition whose last offsets
+	// are transaction markers never delivers its last offset.
 	idleEnd = 2 * time.Second
+	// minIdleFirst is the least a bounded read waits for its first record;
+	// the new client dials, authenticates and loads metadata first.
+	minIdleFirst = 10 * time.Second
 )
 
 // Resolve implements Browser: it turns start into the first offset to read
@@ -179,13 +182,14 @@ func (c *Client) consume(ctx context.Context, spec ConsumeSpec, out chan<- Recor
 
 	open := len(assign) // partitions not at their end yet (bounded reads)
 	done := map[int32]bool{}
+	idle := max(minIdleFirst, 3*c.timeout) // until the first record
 	for {
 		pctx, cancel := ctx, context.CancelFunc(func() {})
 		if until != nil {
-			pctx, cancel = context.WithTimeout(ctx, idleEnd)
+			pctx, cancel = context.WithTimeout(ctx, idle)
 		}
 		fs := cl.PollRecords(pctx, pollMax)
-		idle := pctx.Err() != nil
+		timedOut := pctx.Err() != nil
 		cancel()
 		if ctx.Err() != nil {
 			return nil
@@ -223,8 +227,11 @@ func (c *Client) consume(ctx context.Context, spec ConsumeSpec, out chan<- Recor
 				open--
 			}
 		}
-		if until != nil && (open <= 0 || n == 0 && idle) {
+		if until != nil && (open <= 0 || n == 0 && timedOut) {
 			return nil
+		}
+		if n > 0 {
+			idle = idleEnd
 		}
 	}
 }

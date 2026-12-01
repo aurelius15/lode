@@ -573,9 +573,12 @@ from it. Newest milestone last.
   digits) or milliseconds (13 digits). Relative times are resolved once,
   when the position is chosen.
 - **Follow off is a bounded read** up to the high watermarks of when it
-  started. A partition whose last offsets are transaction markers never
-  delivers its last offset, so a bounded read also ends after 2 s without
-  records.
+  started (`ConsumeSpec.Follow` false without `Until`). A partition whose
+  last offsets are transaction markers never delivers its last offset, so
+  a bounded read also ends after 2 s without records — counted from its
+  first record; before that it waits at least 10 s (3 × `defaults.timeout`
+  when longer), since each read dials, authenticates and loads metadata on
+  a new client.
 - `Consume` returns a record channel (buffer 512) and an error channel;
   both close when the context ends, the bounded read is done or an error
   occurs (fetch errors stop the read and are reported). A kfake test checks
@@ -622,17 +625,21 @@ from it. Newest milestone last.
   nothing produced meanwhile is skipped and no consumer runs in the
   background. A different topic starts over. `ctrl+c` stops reading (a
   second one quits); `r` restarts from the start position, dropping the
-  buffer. `f` off stops a live tail and keeps the buffer; `f` on resumes
-  at the next offsets (continuing a bounded read as a tail). A new start
+  buffer. `f` off stops a live tail (or a start still in flight) and keeps
+  the buffer; `f` on restarts whatever runs as a tail from the next
+  offsets. `ctrl+c` turns follow off, so one `f` resumes. A new start
   position or partition filter drops the buffer and resolves again.
 - **Batches:** a command waits for the first record, then collects what
   arrives within 100 ms (at most 1,000 records) and hands that over as one
   message; the next read is issued only after the UI took the batch. A
   busy topic therefore costs about ten UI updates per second, and the
   consumer is back-pressured by its channel instead of flooding the
-  program.
+  program. Each message's list row (previews, widths) is built once when
+  it arrives, and a batch refreshes the list at most every 3 × the cost of
+  the previous refresh (a deferred refresh follows on a tick): about
+  0.7 ms per refresh at 5,000 messages, 11 ms at 100,000.
 - **Buffer:** a ring of `defaults.kafka_buffer` messages (default 5,000,
-  at most 1,000,000; a changed value resets open workspaces on reload).
+  at most 100,000; a changed value resets open workspaces on reload).
   Dropping the oldest shows `buffer full: dropped the oldest N messages
   (kafka_buffer 5,000)` in the status bar. The list is sorted by time,
   newest first (`<` `>` `S` sort as everywhere); while the selection is on
@@ -646,8 +653,8 @@ from it. Newest milestone last.
   messages are matched once as they arrive; editing the filter re-matches
   the buffer. An invalid regex keeps the previous filter and says why.
   `splitlist` gained an external-filter mode for this, a `Flex` column
-  (the value column shrinks instead of the first) and cached column widths
-  so a 5,000-row list renders cheaply.
+  (the value column shrinks instead of the first), cached column widths
+  and trusted cells (`Cell.Width` set: already safe, no per-cell work).
 - **Decoding:** list previews are one line (JSON compacted, text with `↵`,
   binary as `0x…` of the first 24 bytes, `null` dimmed); the side panel
   shows time (local, milliseconds), key, headers and the value pretty
@@ -665,7 +672,8 @@ from it. Newest milestone last.
   `key`, `value`, `headers` (`[{key, value}]`). Keys, values and header
   values are JSON strings when they are valid UTF-8 (JSON values stay text,
   so exact bytes survive), otherwise base64 with `key_encoding` /
-  `value_encoding: "base64"`; null stays null.
+  `value_encoding: "base64"` (header keys too, with `key_encoding`); null
+  stays null.
 - **Produce form** (`p` on Topics and Messages; `components/form`, reusable
   for M5's wizard): key (empty = no key), value and headers (multi-line,
   `key=value` per line, the value after the first `=`), partition (empty =

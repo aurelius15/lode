@@ -2,35 +2,57 @@ package kafkaws
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
+
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/aurelius15/lode/internal/backend/kafka"
 	"github.com/aurelius15/lode/internal/decode"
+	"github.com/aurelius15/lode/internal/tui/components/splitlist"
 )
 
 // previewRunes caps the key and value previews kept per message for the
 // list; the side panel renders the full values.
 const previewRunes = 200
 
-// entry is one buffered message with its list previews.
+// entry is one buffered message with its list row, built once.
 type entry struct {
-	rec      kafka.Record
-	key, val string // one-line previews
-	timeText string // list time column
-	keyNull  bool
-	valNull  bool
-	match    bool // passes the current filter
+	rec   kafka.Record
+	key   string // list row key: "<partition>/<offset>"
+	cells []splitlist.Cell
+	match bool // passes the current filter
 }
 
-func newEntry(r kafka.Record) *entry {
-	e := &entry{rec: r, keyNull: r.Key == nil, valNull: r.Value == nil}
-	e.key, _ = decode.Preview(r.Key, previewRunes)
+// newEntry builds the list row of r: one-line, terminal-safe previews
+// with their widths, so rebuilding the list does no per-cell work.
+func newEntry(r kafka.Record, now time.Time) *entry {
+	key, _ := decode.Preview(r.Key, previewRunes)
 	if r.Key == nil {
-		e.key = ""
+		key = ""
 	}
-	e.val, _ = decode.Preview(r.Value, previewRunes)
-	return e
+	val, _ := decode.Preview(r.Value, previewRunes)
+	part := strconv.Itoa(int(r.Partition))
+	off := strconv.FormatInt(r.Offset, 10)
+	ts := formatTime(r.Timestamp, now)
+	return &entry{
+		rec: r,
+		key: part + "/" + off,
+		cells: []splitlist.Cell{
+			trusted(part, int64(r.Partition), false),
+			trusted(off, r.Offset, false),
+			trusted(ts, r.Timestamp.UnixMilli(), false),
+			trusted(key, key, r.Key == nil),
+			trusted(val, val, r.Value == nil),
+		},
+	}
+}
+
+// trusted is a cell whose text is already safe, with its width.
+func trusted(text string, sortKey any, dim bool) splitlist.Cell {
+	return splitlist.Cell{Text: text, Sort: sortKey, Dim: dim, Width: max(lipgloss.Width(text), 1)}
 }
 
 // ring is the Messages tab's buffer: the newest cap messages in arrival

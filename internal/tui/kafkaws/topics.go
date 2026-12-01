@@ -235,11 +235,17 @@ func (t *Topics) Update(msg tea.Msg) tea.Cmd {
 		}
 		return nil
 	case producedMsg:
-		if text, isErr := t.prod.done(msg); text != "" {
-			t.setNote(text, isErr)
-			if !isErr {
-				delete(t.details, msg.rec.Topic) // watermarks changed
-			}
+		text, isErr := t.prod.done(msg)
+		if text == "" {
+			return nil
+		}
+		t.setNote(text, isErr)
+		if isErr {
+			return nil
+		}
+		delete(t.details, msg.rec.Topic) // watermarks changed
+		if t.list.SelectedKey() == msg.rec.Topic {
+			return t.scheduleDetail()
 		}
 		return nil
 	case tea.MouseMsg:

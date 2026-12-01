@@ -73,8 +73,9 @@ const (
 	DefaultRefresh       = 3 * time.Second
 	// DefaultKafkaBuffer is the Messages tab ring buffer size (SPEC §6.6).
 	DefaultKafkaBuffer = 5000
-	// MaxKafkaBuffer bounds kafka_buffer: every message is kept in memory.
-	MaxKafkaBuffer = 1_000_000
+	// MaxKafkaBuffer bounds kafka_buffer: every message is kept in memory
+	// and the list is rebuilt as messages arrive.
+	MaxKafkaBuffer = 100_000
 )
 
 // Defaults holds global settings.

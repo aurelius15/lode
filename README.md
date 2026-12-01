@@ -46,7 +46,7 @@ export LODE_TEST_PASSWORD=lode-test
 
 Query history is kept per connection in `~/.local/state/lode/history/<conn>.sql` (mode 0600). On `env: prod` connections that are not read-only, statements other than `SELECT` ask for confirmation first; read-only connections are enforced by the server.
 
-Kafka messages are read with direct partition assignment: browsing never joins a consumer group and never commits offsets. The Messages tab keeps the newest `defaults.kafka_buffer` messages (default 5,000) in memory; `e` exports the filtered buffer as JSON lines. Producing is refused on read-only connections — lode's read-only mode is a guardrail; the real protection is a Kafka ACL without write permissions.
+Kafka messages are read with direct partition assignment: browsing never joins a consumer group and never commits offsets. The Messages tab keeps the newest `defaults.kafka_buffer` messages (default 5,000, at most 100,000) in memory; `e` exports the filtered buffer as JSON lines. Producing is refused on read-only connections — lode's read-only mode is a guardrail; the real protection is a Kafka ACL without write permissions.
 
 Passwords are never stored in the config: use `keychain:<service>/<account>`, `env:<VAR>` or `cmd:<shell command>`.
 

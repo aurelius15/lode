@@ -75,6 +75,8 @@ type (
 		n    int
 		err  error
 	}
+	// refreshTick redraws a list whose refresh was deferred.
+	refreshTick struct{}
 )
 
 // Picker fields.
@@ -118,7 +120,13 @@ type Messages struct {
 	filterText string
 	list       splitlist.Model
 	byKey      map[string]*entry
-	unseen     int // messages received while paused
+	// Batches refresh the list at most every refreshGap×(cost of the last
+	// refresh), so a big buffer cannot keep Update busy.
+	dirty       bool
+	tickPending bool
+	lastRefresh time.Time
+	refreshCost time.Duration
+	unseen      int // messages received while paused
 
 	picker    *form.Model
 	prompt    *confirm.Model
@@ -235,7 +243,7 @@ func (m *Messages) Cancel() bool {
 		return true
 	}
 	if m.consumer.Stop() {
-		m.state = stateStopped
+		m.state, m.follow = stateStopped, false
 		m.setNote("stopped — f follows again, r restarts", false)
 		m.setEmpty()
 		return true
@@ -321,6 +329,12 @@ func (m *Messages) Update(msg tea.Msg) tea.Cmd {
 		return nil
 	case exportDoneMsg:
 		m.onExported(msg)
+		return nil
+	case refreshTick:
+		m.tickPending = false
+		if m.dirty && !m.paused {
+			m.refresh()
+		}
 		return nil
 	case tea.MouseMsg:
 		switch {
@@ -508,7 +522,7 @@ func (m *Messages) startConsume(fresh bool) tea.Cmd {
 		cctx, cancel := context.WithCancel(ctx)
 		stop := context.AfterFunc(sess.Context(), cancel)
 		context.AfterFunc(cctx, func() { stop() })
-		msg.recs, msg.errc = b.Consume(cctx, kafka.ConsumeSpec{Topic: topic, Offsets: offsets, Until: until})
+		msg.recs, msg.errc = b.Consume(cctx, kafka.ConsumeSpec{Topic: topic, Offsets: offsets, Until: until, Follow: follow})
 		return msg
 	}
 }
@@ -598,8 +612,7 @@ func (m *Messages) onBatch(msg batchMsg) tea.Cmd {
 	}
 	now := m.opts.Now()
 	for _, r := range msg.recs {
-		e := newEntry(r)
-		e.timeText = formatTime(r.Timestamp, now)
+		e := newEntry(r, now)
 		e.match = m.filter.matches(&e.rec)
 		m.buf.push(e)
 		if m.next == nil {
@@ -607,25 +620,50 @@ func (m *Messages) onBatch(msg batchMsg) tea.Cmd {
 		}
 		m.next[r.Partition] = r.Offset + 1
 	}
+	var tick tea.Cmd
 	if m.paused {
 		m.unseen += len(msg.recs)
 	} else if len(msg.recs) > 0 {
-		m.refresh()
+		tick = m.requestRefresh()
 	}
 	if !msg.done {
-		return readBatch(msg.gen, msg.in, msg.errc)
+		return tea.Batch(tick, readBatch(msg.gen, msg.in, msg.errc))
 	}
 	m.consumer.Finish(msg.gen)
 	switch {
 	case msg.err != nil:
 		m.fail(msg.err)
 	case m.follow:
-		m.state = stateStopped
+		// A tail only ends when stopped; f starts it again.
+		m.state, m.follow = stateStopped, false
 	default:
 		m.state = stateEnded
 	}
+	if m.dirty && !m.paused {
+		m.refresh()
+	}
 	m.setEmpty()
 	return nil
+}
+
+// refreshGap bounds the share of time spent rebuilding the list while
+// messages stream in.
+const refreshGap = 3
+
+// requestRefresh refreshes the list now, or defers it when the last
+// refresh was recent compared with its cost.
+func (m *Messages) requestRefresh() tea.Cmd {
+	wait := refreshGap*m.refreshCost - time.Since(m.lastRefresh)
+	if wait <= 0 {
+		m.refresh()
+		return nil
+	}
+	m.dirty = true
+	if m.tickPending {
+		return nil
+	}
+	m.tickPending = true
+	return tea.Tick(wait, func(time.Time) tea.Msg { return refreshTick{} })
 }
 
 // toggleFollow turns the live tail on (resuming from the next offsets) or
@@ -637,20 +675,18 @@ func (m *Messages) toggleFollow() tea.Cmd {
 	}
 	m.follow = !m.follow
 	if !m.follow {
-		if m.consumer.Busy && m.state == stateFollowing {
-			m.consumer.Stop()
+		// Stop the tail (or a start still in flight, which captured the
+		// old mode); the buffer stays.
+		if m.consumer.Stop() {
 			m.state = stateStopped
 		}
 		m.setEmpty()
 		return nil
 	}
+	// Restart whatever runs (a bounded read, or a start in flight) as a
+	// tail from the next offsets.
 	m.until = nil
-	if m.consumer.Busy && m.state != stateStarting {
-		m.consumer.Stop() // a bounded read: continue it as a tail
-	}
-	if m.consumer.Busy {
-		return nil
-	}
+	m.consumer.Stop()
 	return m.startConsume(m.next == nil)
 }
 
@@ -664,14 +700,16 @@ func (m *Messages) togglePause() {
 
 // --- list ---
 
-func messageKey(p int32, off int64) string {
-	return strconv.Itoa(int(p)) + "/" + strconv.FormatInt(off, 10)
-}
-
 // refresh rebuilds the list from the buffer (newest first unless the user
 // sorts otherwise), keeping the selection on the first row when it was
 // there (tail).
 func (m *Messages) refresh() {
+	start := time.Now()
+	defer func() {
+		m.lastRefresh = time.Now()
+		m.refreshCost = m.lastRefresh.Sub(start)
+		m.dirty = false
+	}()
 	sel := m.list.SelectedKey()
 	atTop := sel == "" || sel == m.list.FirstKey()
 	rows := make([]splitlist.Row, 0, m.buf.len())
@@ -681,15 +719,8 @@ func (m *Messages) refresh() {
 		if !e.match {
 			continue
 		}
-		k := messageKey(e.rec.Partition, e.rec.Offset)
-		m.byKey[k] = e
-		rows = append(rows, splitlist.Row{Key: k, Cells: []splitlist.Cell{
-			{Text: strconv.Itoa(int(e.rec.Partition)), Sort: int64(e.rec.Partition)},
-			{Text: strconv.FormatInt(e.rec.Offset, 10), Sort: e.rec.Offset},
-			{Text: e.timeText, Sort: e.rec.Timestamp.UnixMilli()},
-			{Text: e.key, Sort: e.key, Dim: e.keyNull},
-			{Text: e.val, Sort: e.val, Dim: e.valNull},
-		}})
+		m.byKey[e.key] = e
+		rows = append(rows, splitlist.Row{Key: e.key, Cells: e.cells})
 	}
 	m.list.SetRows(rows)
 	if atTop {

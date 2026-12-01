@@ -279,8 +279,9 @@ func (f *Fake) Resolve(ctx context.Context, topic string, partition int32, start
 	return pos, nil
 }
 
-// Consume implements kafka.Browser: it delivers the stored records from
-// the requested offsets and, when following, waits for Append.
+// Consume implements kafka.Browser with the real backend's semantics: it
+// delivers the stored records from the requested offsets and, with
+// Follow, waits for Append; without Follow it stops at the end (or Until).
 func (f *Fake) Consume(ctx context.Context, spec kafka.ConsumeSpec) (<-chan kafka.Record, <-chan error) {
 	out := make(chan kafka.Record, 64)
 	errc := make(chan error, 1)
@@ -318,6 +319,17 @@ func (f *Fake) consume(ctx context.Context, spec kafka.ConsumeSpec, out chan<- k
 		}
 	}
 	next = maps.Clone(next)
+	if !spec.Follow && until == nil {
+		// Like the real backend: without Follow, read to the current end.
+		f.mu.Lock()
+		until = map[int32]int64{}
+		for p := range next {
+			if int(p) < len(f.records[spec.Topic]) {
+				until[p] = int64(len(f.records[spec.Topic][p]))
+			}
+		}
+		f.mu.Unlock()
+	}
 	for {
 		f.mu.Lock()
 		var batch []kafka.Record

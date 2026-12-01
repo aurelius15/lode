@@ -49,6 +49,7 @@ type Client struct {
 	adm      *kadm.Client
 	opts     []kgo.Opt // connection options, reused by consumers
 	readOnly bool
+	timeout  time.Duration
 }
 
 var _ Kafka = (*Client)(nil)
@@ -84,7 +85,7 @@ func Open(c *config.Connection, o Options) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{cl: cl, adm: kadm.NewClient(cl), opts: kopts, readOnly: o.ReadOnly}, nil
+	return &Client{cl: cl, adm: kadm.NewClient(cl), opts: kopts, readOnly: o.ReadOnly, timeout: o.Timeout}, nil
 }
 
 func mechanism(c *config.Connection, o Options) (sasl.Mechanism, error) {

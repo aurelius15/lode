@@ -12,7 +12,8 @@ import (
 
 // jsonHeader is one header in an exported line.
 type jsonHeader struct {
-	Key           string  `json:"key"`
+	Key           *string `json:"key"`
+	KeyEncoding   string  `json:"key_encoding,omitempty"`
 	Value         *string `json:"value"`
 	ValueEncoding string  `json:"value_encoding,omitempty"`
 }
@@ -46,10 +47,10 @@ func encodeBytes(b []byte) (*string, string) {
 }
 
 // writeJSONL writes one JSON object per message, oldest first. Keys,
-// values and header values are strings when they are valid UTF-8 (JSON
-// values stay text, so the exact bytes survive), otherwise base64 with a
-// *_encoding field; null is null. Timestamps are RFC 3339 in UTC with
-// milliseconds.
+// values, header keys and header values are strings when they are valid
+// UTF-8 (JSON values stay text, so the exact bytes survive), otherwise
+// base64 with a *_encoding field; null is null. Timestamps are RFC 3339 in
+// UTC with milliseconds.
 func writeJSONL(w io.Writer, recs []kafka.Record) error {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
@@ -64,7 +65,9 @@ func writeJSONL(w io.Writer, recs []kafka.Record) error {
 		m.Key, m.KeyEncoding = encodeBytes(r.Key)
 		m.Value, m.ValueEncoding = encodeBytes(r.Value)
 		for _, h := range r.Headers {
-			jh := jsonHeader{Key: h.Key}
+			var jh jsonHeader
+			// Header keys are strings in franz-go but may hold any bytes.
+			jh.Key, jh.KeyEncoding = encodeBytes([]byte(h.Key))
 			jh.Value, jh.ValueEncoding = encodeBytes(h.Value)
 			m.Headers = append(m.Headers, jh)
 		}

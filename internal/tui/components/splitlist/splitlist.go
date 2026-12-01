@@ -65,6 +65,10 @@ type Cell struct {
 	Sort any
 	// Dim renders the cell dimmed.
 	Dim bool
+	// Width, when set, is the display width of Text and says that Text is
+	// already safe for the terminal (decode.SingleLine): SetRows then
+	// takes the cell as is, which matters for lists rebuilt often.
+	Width int
 }
 
 // TextCell returns a cell that sorts by its text.
@@ -119,13 +123,19 @@ func (m *Model) SetRows(rows []Row) {
 	m.cellW = make([]int, len(m.cols))
 	texts := make([]string, len(m.cols))
 	for i, r := range rows {
-		cells := make([]Cell, len(r.Cells))
-		for j, c := range r.Cells {
-			c.Text = decode.SingleLine(c.Text)
-			cells[j] = c
+		cells := r.Cells
+		if !trusted(cells) {
+			cells = make([]Cell, len(r.Cells))
+			for j, c := range r.Cells {
+				c.Text = decode.SingleLine(c.Text)
+				c.Width = lipgloss.Width(c.Text)
+				cells[j] = c
+			}
+		}
+		for j, c := range cells {
 			if j < len(m.cols) {
 				texts[j] = c.Text
-				m.cellW[j] = max(m.cellW[j], lipgloss.Width(c.Text))
+				m.cellW[j] = max(m.cellW[j], c.Width)
 			}
 		}
 		m.rows[i] = Row{Key: r.Key, Cells: cells}
@@ -134,6 +144,16 @@ func (m *Model) SetRows(rows []Row) {
 		}
 	}
 	m.apply()
+}
+
+// trusted reports whether every cell carries its width (see Cell.Width).
+func trusted(cells []Cell) bool {
+	for _, c := range cells {
+		if c.Width <= 0 && c.Text != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // SetExternalFilter hands filtering to the owner: the filter bar still
