@@ -17,7 +17,7 @@
 defaults:
   query_row_limit: 1000
   timeout: 5s
-  refresh: 3s             # auto-refresh of the Kafka Groups tab
+  refresh: 3s             # auto-refresh of the Activity, Groups and Brokers tabs
   kafka_buffer: 5000      # messages kept by the Kafka Messages tab
   redis_scan_limit: 10000 # keys one Redis Keys search loads before asking
   redis_separator: ":"    # groups Redis keys in the tree view
