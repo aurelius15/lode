@@ -11,7 +11,7 @@
 class Lode < Formula
   desc "Terminal UI for MySQL, MariaDB, PostgreSQL, Redis/Valkey and Kafka"
   homepage "https://github.com/aurelius15/lode"
-  url "ssh://git@github.com/aurelius15/lode.git", tag: "v0.1.0", using: :git
+  url "ssh://git@github.com/aurelius15/lode.git", tag: "v0.2.0", using: :git
   head "ssh://git@github.com/aurelius15/lode.git", branch: "main", using: :git
 
   depends_on "go" => :build
