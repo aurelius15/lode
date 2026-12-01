@@ -164,19 +164,21 @@ func (g *Groups) Deactivate() {
 }
 
 // Cancel implements workspace.Tab: ctrl+c cancels the wizard's request,
-// else the loads.
+// the first load or a detail load. A background auto-refresh is not the
+// user's operation: it keeps running, and ctrl+c quits.
 func (g *Groups) Cancel() bool {
 	if g.wiz != nil && g.wiz.cancel() {
 		return true
 	}
-	cancelled := g.listSlot.Stop()
+	cancelled := false
+	if !g.loaded && g.listSlot.Stop() {
+		cancelled = true
+		g.list.SetEmpty("cancelled — r retries")
+	}
 	if g.descSlot.Stop() {
 		cancelled = true
 	}
 	if cancelled {
-		if !g.loaded {
-			g.list.SetEmpty("cancelled — r retries")
-		}
 		g.setNote("cancelled — r refreshes", false)
 	}
 	return cancelled
@@ -227,6 +229,7 @@ func (g *Groups) Key(msg tea.KeyMsg) (tea.Cmd, bool) {
 		case g.view == nil && key.Matches(msg, keys.Enter):
 			if id := g.list.SelectedKey(); id != "" {
 				g.openView(id)
+				return g.loadDetail(), true
 			}
 			return nil, true
 		case g.view == nil && key.Matches(msg, keyIdle):
@@ -338,6 +341,8 @@ func (g *Groups) Status() (string, bool) {
 		return fmt.Sprintf("%s connecting… %s", g.spin.View(), g.listSlot.Elapsed().Round(100*time.Millisecond)), false
 	case g.refreshErr != nil:
 		return "refresh failed: " + errText(g.refreshErr), true
+	case g.view != nil && g.details[g.view.id].err != nil:
+		return errText(g.details[g.view.id].err), true
 	}
 	return "", false
 }
@@ -506,7 +511,7 @@ func (g *Groups) onGroups(msg groupsMsg) tea.Cmd {
 	g.list.SetEmpty("no consumer groups")
 	g.setRows()
 	if g.view != nil {
-		g.view.setRows(g.details[g.view.id].det)
+		g.view.show(g.details[g.view.id])
 	}
 	if first || g.list.SelectedKey() != msg.id && g.view == nil {
 		return tea.Batch(next, g.scheduleDetail())
@@ -522,7 +527,7 @@ func (g *Groups) setDetail(id string, det *kafka.GroupDetail, err error) {
 	}
 	g.details[id] = d
 	if g.view != nil && g.view.id == id {
-		g.view.setRows(d.det)
+		g.view.show(d)
 	}
 }
 
@@ -648,9 +653,11 @@ func (g *Groups) scheduleDetail() tea.Cmd {
 	return tea.Tick(DetailDelay, func(time.Time) tea.Msg { return groupDetailTick{seq: seq} })
 }
 
+// loadDetail loads the shown group's detail (the highlighted row's, or
+// the details view's) unless it is cached.
 func (g *Groups) loadDetail() tea.Cmd {
-	id := g.list.SelectedKey()
-	if id == "" || !g.active || g.view != nil {
+	id := g.current()
+	if id == "" || !g.active {
 		return nil
 	}
 	if d, ok := g.details[id]; ok && d.err == nil {
@@ -854,7 +861,18 @@ func (g *Groups) openView(id string) {
 	})
 	list.SetEmpty("loading…")
 	g.view = &groupView{id: id, list: list}
-	g.view.setRows(g.details[id].det)
+	if d, ok := g.details[id]; ok {
+		g.view.show(d)
+	}
+}
+
+// show renders a loaded detail, or why it could not be loaded.
+func (v *groupView) show(d groupDetail) {
+	if d.det == nil && d.err != nil {
+		v.list.SetEmpty("could not load the group: " + errText(d.err) + " — r retries")
+		return
+	}
+	v.setRows(d.det)
 }
 
 func (v *groupView) setRows(d *kafka.GroupDetail) {

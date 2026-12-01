@@ -103,3 +103,24 @@ func TestGroupsAutoRefreshBackOff(t *testing.T) {
 		t.Fatal("refreshed while hidden")
 	}
 }
+
+// M5 review: ctrl+c during a background auto-refresh is not swallowed
+// (it quits) and does not stop the schedule; it cancels the first load.
+func TestGroupsCancelLeavesAutoRefresh(t *testing.T) {
+	g, _ := newTestGroups(t, time.Hour)
+	g.Activate()
+	if !g.Cancel() || g.listSlot.Busy {
+		t.Fatal("ctrl+c did not cancel the first load")
+	}
+	g.Update(await[groupsMsg](t, g.load()))
+	if !g.loaded {
+		t.Fatal("not loaded")
+	}
+	refresh := g.load()
+	if g.Cancel() || !g.listSlot.Busy {
+		t.Fatal("ctrl+c cancelled a background refresh")
+	}
+	if g.Update(await[groupsMsg](t, refresh)) == nil {
+		t.Fatal("the refresh did not schedule the next one")
+	}
+}

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -355,6 +356,21 @@ func TestKafkaResetReadOnly(t *testing.T) {
 	if fk.Calls("PlanReset")+fk.Calls("ApplyReset") != 0 {
 		t.Fatal("a reset reached the backend")
 	}
+}
+
+// M5 review: the details view loads its group when the side panel had not
+// (or failed to), and shows a failure instead of "loading…".
+func TestKafkaGroupDetailsLoadInView(t *testing.T) {
+	kf := newKafkaFakes()
+	m := groupsModel(t, Options{OpenKafka: kf.open}, "events-stage", 120, 30)
+	fk := kf.last(t, "events-stage")
+	fk.SetErr(errors.New("broker down"))
+	m = drive(t, m, keyMsg("j"), keyMsg("enter"))
+	mustContain(t, m, "failed", "could not load the group: broker down")
+	mustNotContain(t, m, "failed", "loading…")
+	fk.SetErr(nil)
+	m = drive(t, m, keyMsg("esc"), keyMsg("enter"))
+	mustContain(t, m, "loaded", "billing-consumer · Stable · 3 members", "1,020,000")
 }
 
 // Leaving the tab stops the auto-refresh; coming back refreshes.

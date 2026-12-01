@@ -751,7 +751,9 @@ from it. Newest milestone last.
   shift ±N from the committed offset; every result is clamped to the
   partition's `[low, high]` at planning time. A shift skips partitions
   without a commit (listed as skipped in the dry run, never committed);
-  a plan with nothing but skips is an error.
+  a plan with nothing but skips is an error. A partition in scope whose
+  commit or offsets cannot be read makes the plan fail (`cannot read
+  lode.orders p3: …`) instead of being left out.
 - **Refusals.** `PlanReset` and `ApplyReset` refuse a group that is not
   Empty with a `*NotEmptyError` (`errors.Is(err, ErrGroupNotEmpty)`),
   explaining that Kafka resets only Empty groups; a group that does not
@@ -780,9 +782,15 @@ from it. Newest milestone last.
   never run at once (`r` during one is ignored). A refresh slower than the
   interval doubles it, up to 30 s (or the configured interval when
   longer); one no slower than `defaults.refresh` returns to it. Backing
-  off shows `every 6s (slow)` in the title and a one-time note. A hidden
-  tab gets no ticks; showing it refreshes at once. A changed
-  `defaults.refresh` resets Kafka workspaces on reload.
+  off shows `every 6s (slow)` in the title and a one-time note. The time
+  measured is the whole refresh (the list and the shown group's detail).
+  A hidden tab gets no ticks; showing it refreshes at once. `ctrl+c`
+  cancels the first load and detail loads, not a background refresh (it
+  quits instead, and the schedule goes on).
+- **Config reloads** reset only the workspaces a changed default affects:
+  `defaults.refresh` and `kafka_buffer` the Kafka ones,
+  `query_row_limit` the SQL ones, `timeout` all (before, any of them reset
+  every open workspace).
 - One refresh loads the list and the shown group's detail (side panel or
   details view); details of other groups are dropped and reloaded
   (debounced) when selected. A failed refresh keeps the last list and
@@ -794,8 +802,9 @@ from it. Newest milestone last.
   cells), and MEMBERS (client, host, assigned partitions).
 - **Details** (`enter`): the partitions with exact committed / end / lag
   and the client, sortable and filterable; the side panel shows the
-  partition's member: client id, host, member id and instance id. `o`
-  works there too; `esc` returns.
+  partition's member: client id, host, member id and instance id. It loads
+  the group itself when the side panel had not (or failed to) and shows a
+  failure in place of the table. `o` works there too; `esc` returns.
 
 ### Reset wizard
 

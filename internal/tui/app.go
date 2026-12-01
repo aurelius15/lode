@@ -441,8 +441,9 @@ func (m *Model) reload(cfg *config.Config, msg string) tea.Cmd {
 			if m.active == name {
 				m.active = ""
 			}
-		case !sameConn(ws.Conn(), *c) || cfg.Defaults.Timeout != old.Timeout || cfg.Defaults.QueryRowLimit != old.QueryRowLimit ||
-			cfg.Defaults.KafkaBuffer != old.KafkaBuffer || cfg.Defaults.Refresh != old.Refresh:
+		case !sameConn(ws.Conn(), *c) || cfg.Defaults.Timeout != old.Timeout ||
+			c.Type.IsSQL() && cfg.Defaults.QueryRowLimit != old.QueryRowLimit ||
+			c.Type == config.TypeKafka && (cfg.Defaults.KafkaBuffer != old.KafkaBuffer || cfg.Defaults.Refresh != old.Refresh):
 			// Changed (URL, password source, env, request timeout, row
 			// limit, …): fresh tabs that reconnect lazily; the old backend
 			// is closed.

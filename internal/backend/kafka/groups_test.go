@@ -359,6 +359,34 @@ func TestApplyResetRechecksState(t *testing.T) {
 	}
 }
 
+// M5 review: a partition whose offsets cannot be read is never left out
+// of a plan silently; partitions outside the scope do not matter.
+func TestPlanResetRefusesUnreadablePartitions(t *testing.T) {
+	boom := errors.New("NOT_LEADER_OR_FOLLOWER")
+	parts := []GroupPartition{
+		{Topic: "orders", Partition: 0, Committed: 3},
+		{Topic: "orders", Partition: 1, Committed: NoOffset, Err: boom}, // commit not fetched
+		{Topic: "payments", Partition: 0, Committed: 1},
+	}
+	all := ResetSpec{Partition: AllPartitions}
+	if err := unreadable(parts, all, map[string][]int32{"orders": {0}, "payments": {0}}); err == nil ||
+		!strings.Contains(err.Error(), "cannot read orders p1") || !errors.Is(err, boom) {
+		t.Fatalf("all topics: %v", err)
+	}
+	orders := ResetSpec{Topic: "orders", Partition: AllPartitions}
+	if err := unreadable(parts, orders, map[string][]int32{"orders": {0, 1}}); err == nil {
+		t.Fatal("one topic with an unreadable partition accepted")
+	}
+	p0 := ResetSpec{Topic: "orders", Partition: 0}
+	if err := unreadable(parts, p0, map[string][]int32{"orders": {0}}); err != nil {
+		t.Fatalf("a readable partition: %v", err)
+	}
+	payments := ResetSpec{Topic: "payments", Partition: AllPartitions}
+	if err := unreadable(parts, payments, map[string][]int32{"payments": {0}}); err != nil {
+		t.Fatalf("another topic: %v", err)
+	}
+}
+
 func TestApplyResetReadOnly(t *testing.T) {
 	tc := lagCluster(t, func(o *Options) { o.ReadOnly = true })
 	ctx := ctxT(t)

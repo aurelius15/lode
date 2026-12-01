@@ -246,6 +246,41 @@ func TestReloadWithNewTimeoutResets(t *testing.T) {
 	}
 }
 
+// M5 review: a default only one kind uses resets only that kind's
+// workspaces (refresh and kafka_buffer: Kafka; query_row_limit: SQL).
+func TestReloadResetsOnlyAffectedKinds(t *testing.T) {
+	f := newFakes(nil)
+	kf := newKafkaFakes()
+	m := newModel(t, Options{OpenSQL: f.open, OpenKafka: kf.open}, 120, 30)
+	m = drive(t, openByFilter(t, m, "orders-prod"), keyMsg("h"))
+	m = drive(t, openByFilter(t, m, "events-stage"), keyMsg("h"))
+
+	changed := loadFixture(t)
+	changed.Defaults.Refresh = 7 * time.Second
+	changed.Defaults.KafkaBuffer = 42
+	m.opts.Reload = func(string) *config.Config { return changed }
+	m = drive(t, m, keyMsg("r"))
+	if f.all("orders-prod")[0].Closed() {
+		t.Fatal("a Kafka-only default reset the SQL workspace")
+	}
+	if !kf.last(t, "events-stage").Closed() {
+		t.Fatal("a new refresh interval should reset the Kafka workspace")
+	}
+
+	m = drive(t, openByFilter(t, m, "events-stage"), keyMsg("h"))
+	rowLimit := loadFixture(t)
+	rowLimit.Defaults.Refresh, rowLimit.Defaults.KafkaBuffer = changed.Defaults.Refresh, changed.Defaults.KafkaBuffer
+	rowLimit.Defaults.QueryRowLimit = 7
+	m.opts.Reload = func(string) *config.Config { return rowLimit }
+	_ = drive(t, m, keyMsg("r"))
+	if kf.last(t, "events-stage").Closed() {
+		t.Fatal("query_row_limit reset the Kafka workspace")
+	}
+	if !f.all("orders-prod")[0].Closed() {
+		t.Fatal("query_row_limit should reset the SQL workspace")
+	}
+}
+
 func TestSQLWithoutOpener(t *testing.T) {
 	m := newModel(t, Options{OpenSQL: func(context.Context, config.Connection, time.Duration) (sqldb.SQL, error) {
 		return nil, context.DeadlineExceeded

@@ -212,7 +212,12 @@ func (c *Client) PlanReset(ctx context.Context, group string, spec ResetSpec) ([
 		}
 		var parts []int32
 		for p, o := range ends[spec.Topic] {
-			if p >= 0 && o.Err == nil {
+			switch {
+			case p < 0: // the topic does not exist
+			case o.Err != nil:
+				// Never leave a partition out of "all partitions".
+				return nil, fmt.Errorf("cannot read %s p%d: %w", spec.Topic, p, o.Err)
+			default:
 				parts = append(parts, p)
 			}
 		}
@@ -227,6 +232,9 @@ func (c *Client) PlanReset(ctx context.Context, group string, spec ResetSpec) ([
 			parts = []int32{spec.Partition}
 		}
 		scope[spec.Topic] = parts
+	}
+	if err := unreadable(d.Partitions, spec, scope); err != nil {
+		return nil, err
 	}
 
 	topics := slices.Sorted(maps.Keys(scope))
@@ -287,6 +295,19 @@ func (c *Client) PlanReset(ctx context.Context, group string, spec ResetSpec) ([
 		return nil, errors.New("nothing to reset: no partition in scope has a committed offset to shift")
 	}
 	return plan, nil
+}
+
+// unreadable refuses a plan when a partition in scope has an error: its
+// commit or end offset could not be read, so it would be planned from a
+// wrong current offset or silently left out of "all topics".
+func unreadable(parts []GroupPartition, spec ResetSpec, scope map[string][]int32) error {
+	for _, p := range parts {
+		inScope := spec.Topic == "" || p.Topic == spec.Topic && slices.Contains(scope[p.Topic], p.Partition)
+		if p.Err != nil && inScope {
+			return fmt.Errorf("cannot read %s p%d: %w", p.Topic, p.Partition, p.Err)
+		}
+	}
+	return nil
 }
 
 // ApplyReset implements GroupAdmin. It refuses on read-only connections
