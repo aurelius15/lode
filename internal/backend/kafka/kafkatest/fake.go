@@ -33,6 +33,8 @@ type Fake struct {
 	// Delay is added to every call (cancelled by ctx).
 	Delay time.Duration
 
+	clusterEdit func(*kafka.ClusterInfo) // see SetCluster
+
 	calls    map[string]int
 	produced []kafka.ProduceRecord
 	closed   bool
