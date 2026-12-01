@@ -245,6 +245,23 @@ FROM pg_foreign_table ft
 JOIN pg_foreign_server s ON s.oid = ft.ftserver
 WHERE ft.ftrelid = ` + pgRelation
 
+// pgPartitionColumnsQuery compares a partition's columns with its
+// parent's for the reconstructed DDL: quoted name, whether the partition
+// has NOT NULL that the parent lacks, and the partition's and the parent's
+// default expressions (PARTITION OF copies the parent's defaults, so equal
+// text means inherited). Generated columns follow their parent. Checked
+// against Postgres 13–17.
+const pgPartitionColumnsQuery = `
+SELECT quote_ident(a.attname), a.attnotnull AND NOT pa.attnotnull,
+       COALESCE(pg_get_expr(d.adbin, d.adrelid), ''), COALESCE(pg_get_expr(pd.adbin, pd.adrelid), '')
+FROM pg_attribute a
+JOIN pg_inherits i ON i.inhrelid = a.attrelid
+JOIN pg_attribute pa ON pa.attrelid = i.inhparent AND pa.attname = a.attname AND NOT pa.attisdropped
+LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+LEFT JOIN pg_attrdef pd ON pd.adrelid = pa.attrelid AND pd.adnum = pa.attnum
+WHERE a.attrelid = ` + pgRelation + ` AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = ''
+ORDER BY a.attnum`
+
 // pgReconstructedHeader labels the Postgres DDL (SPEC §6.4).
 const pgReconstructedHeader = "-- Reconstructed by lode from the system catalog (columns,\n" +
 	"-- pg_get_constraintdef, pg_get_indexdef); this is not pg_dump output.\n"
@@ -281,7 +298,7 @@ func pgRows(kind string, reltuples, relpages int64, serverVersion int) int64 {
 }
 
 func (d *DB) pgTables(ctx context.Context, schemas []string) ([]Table, error) {
-	rows, err := d.db.QueryContext(ctx, pgTablesQuery, schemas)
+	rows, err := d.on(ctx).QueryContext(ctx, pgTablesQuery, schemas)
 	if err != nil {
 		return nil, err
 	}
@@ -317,7 +334,7 @@ type pgColumn struct {
 }
 
 func (d *DB) pgColumns(ctx context.Context, ns, table string) ([]pgColumn, error) {
-	rows, err := d.db.QueryContext(ctx, pgColumnsQuery, ns, table)
+	rows, err := d.on(ctx).QueryContext(ctx, pgColumnsQuery, ns, table)
 	if err != nil {
 		return nil, err
 	}
@@ -341,7 +358,7 @@ func (d *DB) pgDescribe(ctx context.Context, ns, table string) (*TableDetail, er
 		version  int
 		size     sql.NullInt64
 	)
-	err := d.db.QueryRowContext(ctx, pgRelationQuery, ns, table).Scan(&relkind, &det.Rows, &relpages, &version, &size)
+	err := d.on(ctx).QueryRowContext(ctx, pgRelationQuery, ns, table).Scan(&relkind, &det.Rows, &relpages, &version, &size)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -382,7 +399,7 @@ func (d *DB) pgDescribe(ctx context.Context, ns, table string) (*TableDetail, er
 }
 
 func (d *DB) pgIndexes(ctx context.Context, ns, table string) ([]Index, error) {
-	rows, err := d.db.QueryContext(ctx, pgIndexesQuery, ns, table)
+	rows, err := d.on(ctx).QueryContext(ctx, pgIndexesQuery, ns, table)
 	if err != nil {
 		return nil, err
 	}
@@ -402,7 +419,7 @@ func (d *DB) pgIndexes(ctx context.Context, ns, table string) ([]Index, error) {
 }
 
 func (d *DB) pgForeignKeys(ctx context.Context, ns, table string) ([]fkRow, error) {
-	rows, err := d.db.QueryContext(ctx, pgForeignKeysQuery, ns, table)
+	rows, err := d.on(ctx).QueryContext(ctx, pgForeignKeysQuery, ns, table)
 	if err != nil {
 		return nil, err
 	}
@@ -425,7 +442,7 @@ func (d *DB) pgDDL(ctx context.Context, ns, table string) (DDL, error) {
 		def     pgTableDef
 		viewDef string
 	)
-	err := d.db.QueryRowContext(ctx, pgDDLRelationQuery, ns, table).Scan(&def.relkind, &def.name, &def.partKey, &viewDef,
+	err := d.on(ctx).QueryRowContext(ctx, pgDDLRelationQuery, ns, table).Scan(&def.relkind, &def.name, &def.partKey, &viewDef,
 		&def.persistence, &def.partition, &def.bound, &def.parents)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DDL{}, ErrNotFound
@@ -447,6 +464,11 @@ func (d *DB) pgDDL(ctx context.Context, ns, table string) (DDL, error) {
 		}
 		if def.cons, err = d.pairs(ctx, pgConstraintsQuery, ns, table); err != nil {
 			return DDL{}, err
+		}
+		if def.partition {
+			if def.partCols, err = d.pgPartitionColumns(ctx, ns, table); err != nil {
+				return DDL{}, err
+			}
 		}
 		if def.relkind == "f" {
 			fs, err := d.pairs(ctx, pgForeignTableQuery, ns, table)
@@ -490,14 +512,63 @@ type pgTableDef struct {
 	partKey string // PARTITION BY key
 	server  string // SERVER … OPTIONS (…) of foreign tables
 	cols    []pgColumn
+	// partCols compare a partition's columns with its parent's.
+	partCols []pgPartColumn
 	// cons are (quoted name, definition) pairs.
 	cons [][2]string
 }
 
+// pgPartColumn is a partition's column compared with the same column of
+// its parent.
+type pgPartColumn struct {
+	quoted string
+	// notNull is set when the partition has NOT NULL and the parent not.
+	notNull bool
+	// def and parentDef are the default expressions ("" for none).
+	def, parentDef string
+}
+
+// options returns what the partition sets on the column itself, for
+// `col WITH OPTIONS …`: a default that differs from the parent's (DEFAULT
+// NULL when the partition dropped the parent's) and NOT NULL the parent
+// lacks; "" when the column is as inherited.
+func (c pgPartColumn) options() string {
+	var opts []string
+	if c.def != c.parentDef {
+		def := c.def
+		if def == "" {
+			def = "NULL"
+		}
+		opts = append(opts, "DEFAULT "+def)
+	}
+	if c.notNull {
+		opts = append(opts, "NOT NULL")
+	}
+	return strings.Join(opts, " ")
+}
+
+func (d *DB) pgPartitionColumns(ctx context.Context, ns, table string) ([]pgPartColumn, error) {
+	rows, err := d.on(ctx).QueryContext(ctx, pgPartitionColumnsQuery, ns, table)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []pgPartColumn
+	for rows.Next() {
+		var c pgPartColumn
+		if err := rows.Scan(&c.quoted, &c.notNull, &c.def, &c.parentDef); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 // pgCreateTable renders CREATE [UNLOGGED | FOREIGN] TABLE from catalog
-// rows. Partitions are CREATE TABLE … PARTITION OF parent with their own
-// constraints only; children of INHERITS list only their local columns, as
-// pg_dump does.
+// rows. Partitions are CREATE TABLE … PARTITION OF parent with only what
+// they set themselves — column options that differ from the parent's
+// (`col WITH OPTIONS DEFAULT … NOT NULL`) and their own constraints;
+// children of INHERITS list only their local columns, as pg_dump does.
 func pgCreateTable(t pgTableDef) string {
 	create := "CREATE TABLE"
 	switch {
@@ -512,6 +583,13 @@ func pgCreateTable(t pgTableDef) string {
 			continue
 		}
 		defs = append(defs, pgColumnDef(c))
+	}
+	if t.partition {
+		for _, c := range t.partCols {
+			if o := c.options(); o != "" {
+				defs = append(defs, c.quoted+" WITH OPTIONS "+o)
+			}
+		}
 	}
 	for _, c := range t.cons {
 		defs = append(defs, "CONSTRAINT "+c[0]+" "+c[1])
@@ -567,7 +645,7 @@ func pgColumnDef(c pgColumn) string {
 
 // pairs runs a query returning two text columns.
 func (d *DB) pairs(ctx context.Context, q string, args ...any) ([][2]string, error) {
-	rows, err := d.db.QueryContext(ctx, q, args...)
+	rows, err := d.on(ctx).QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

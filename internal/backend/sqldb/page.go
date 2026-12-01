@@ -58,8 +58,20 @@ func (c PageCursor) Keyset() bool { return len(c.KeyColumns) > 0 && !c.OffsetOnl
 func (c PageCursor) first() bool { return c.After == nil && c.Offset == 0 }
 
 // Page implements Browser. It reads size+1 rows to learn whether another
-// page follows.
-func (d *DB) Page(ctx context.Context, ns, table string, after PageCursor, size int) (*ResultSet, PageCursor, error) {
+// page follows. It runs as a read: cancelling ctx stops it on the server
+// (see read).
+func (d *DB) Page(ctx context.Context, ns, table string, after PageCursor, size int) (rs *ResultSet, next PageCursor, err error) {
+	err = d.read(ctx, func(ctx context.Context) error {
+		rs, next, err = d.page(ctx, ns, table, after, size)
+		return err
+	})
+	if err != nil {
+		return nil, PageCursor{}, err
+	}
+	return rs, next, nil
+}
+
+func (d *DB) page(ctx context.Context, ns, table string, after PageCursor, size int) (*ResultSet, PageCursor, error) {
 	if size <= 0 {
 		size = DefaultPageSize
 	}
@@ -227,7 +239,7 @@ func fieldIndex(fields []Field, name string) int {
 // query runs q and reads every row, normalising values (see ResultSet).
 func (d *DB) query(ctx context.Context, q string, args ...any) (*ResultSet, error) {
 	start := time.Now()
-	rows, err := d.db.QueryContext(ctx, q, args...)
+	rows, err := d.on(ctx).QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

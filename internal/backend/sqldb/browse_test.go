@@ -334,6 +334,33 @@ func TestPostgresCreateTableInheritance(t *testing.T) {
 		t.Errorf("sub-partitioned partition:\n got %s\nwant %s", got, want)
 	}
 
+	// M7 follow-up: options set on the partition's own columns (NOT NULL,
+	// DEFAULT, a dropped default) come back with WITH OPTIONS, before its
+	// constraints; columns as inherited are left out.
+	part.partKey = ""
+	part.partCols = []pgPartColumn{
+		{quoted: "id", def: "nextval('ev_id_seq'::regclass)", parentDef: "nextval('ev_id_seq'::regclass)"},
+		{quoted: "day", notNull: true},
+		{quoted: `"Note"`, def: "'child'::text", parentDef: "'parent'::text", notNull: true},
+		{quoted: "qty", parentDef: "1"},
+		{quoted: "src", def: "'x'::text"},
+	}
+	want = "CREATE TABLE public.ev_2026 PARTITION OF public.ev (\n" +
+		"    day WITH OPTIONS NOT NULL,\n" +
+		"    \"Note\" WITH OPTIONS DEFAULT 'child'::text NOT NULL,\n" +
+		"    qty WITH OPTIONS DEFAULT NULL,\n" +
+		"    src WITH OPTIONS DEFAULT 'x'::text,\n" +
+		"    CONSTRAINT ev_2026_day_check CHECK (day > '2026-01-01'::date)\n" +
+		") FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');\n"
+	if got := pgCreateTable(part); got != want {
+		t.Errorf("partition with column options:\n got %s\nwant %s", got, want)
+	}
+	part.cons = nil
+	part.partCols = part.partCols[:1]
+	if got := pgCreateTable(part); got != "CREATE TABLE public.ev_2026 PARTITION OF public.ev FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');\n" {
+		t.Errorf("partition with inherited columns only: %s", got)
+	}
+
 	child := pgTableDef{
 		relkind: "r", name: "public.special", parents: "public.base, public.other",
 		cols: append(inherited, pgColumn{name: "extra", quoted: "extra", typ: "text", local: true}),

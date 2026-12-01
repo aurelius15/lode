@@ -3,9 +3,7 @@ package sqldb
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"errors"
-	"fmt"
 	"sync"
 	"time"
 
@@ -49,15 +47,6 @@ type QueryResult struct {
 // HasRows reports whether the statement returned a result set.
 func (r *QueryResult) HasRows() bool { return len(r.Fields) > 0 }
 
-// mysqlConnectionIDQuery returns the session's id for KILL QUERY. Checked
-// against MySQL 8.0, 8.4 and MariaDB 10.6, 11.4.
-const mysqlConnectionIDQuery = `SELECT CONNECTION_ID()`
-
-// mysqlKillQuery stops the statement running on connection %d and leaves
-// the connection open. Checked against MySQL 8.0, 8.4 and MariaDB 10.6,
-// 11.4.
-const mysqlKillQuery = `KILL QUERY %d`
-
 // mysqlRowCountQuery returns the rows changed by the session's previous
 // statement. Checked against MySQL 8.0, 8.4 and MariaDB 10.6, 11.4.
 const mysqlRowCountQuery = `SELECT ROW_COUNT()`
@@ -73,9 +62,6 @@ const (
 	mariadbReadOnlyStatement = `SET SESSION ` + mariadbReadOnlyVar + ` = 1`
 )
 
-// killTimeout bounds KILL QUERY after a cancelled MySQL statement.
-const killTimeout = 5 * time.Second
-
 // Query implements Querier.
 func (d *DB) Query(ctx context.Context, stmt string, limit int) (*QueryResult, error) {
 	stmt = TrimStatement(stmt)
@@ -87,28 +73,22 @@ func (d *DB) Query(ctx context.Context, stmt string, limit int) (*QueryResult, e
 	}
 	defer d.end()
 
-	conn, err := d.db.Conn(ctx)
+	p, err := d.pin(ctx)
 	if err != nil {
 		return nil, err
 	}
+	conn := p.conn
 	res := &QueryResult{RowsAffected: -1}
 	res.SessionReset = ChangesSession(d.flavor, stmt)
-	defer func() {
-		if res.SessionReset {
-			// Close the connection instead of returning it to the pool.
-			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-		}
-		_ = conn.Close()
-	}()
+	interrupted := false
+	// A statement that changed session state closes its connection instead
+	// of returning it to the pool; an interrupted MySQL / MariaDB statement
+	// (cancelled, or stopped at the row limit) is stopped on the server
+	// with KILL QUERY, since the driver only closes the connection.
+	defer func() { d.unpin(p, interrupted || ctx.Err() != nil, res.SessionReset) }()
 
 	if d.readOnly {
 		if _, err := conn.ExecContext(ctx, d.readOnlyStatement()); err != nil {
-			return nil, err
-		}
-	}
-	var connID int64
-	if d.flavor != Postgres {
-		if err := conn.QueryRowContext(ctx, mysqlConnectionIDQuery).Scan(&connID); err != nil {
 			return nil, err
 		}
 	}
@@ -121,11 +101,7 @@ func (d *DB) Query(ctx context.Context, stmt string, limit int) (*QueryResult, e
 	start := time.Now()
 	err = d.runStatement(context.WithValue(qctx, tagKey{}, tag), conn, stmt, limit, cancel, res)
 	res.Elapsed = time.Since(start)
-	if d.flavor != Postgres && qctx.Err() != nil {
-		// go-sql-driver only closes the connection on cancel; the server
-		// would run the statement to its end.
-		d.killQuery(connID)
-	}
+	interrupted = qctx.Err() != nil
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
@@ -190,18 +166,6 @@ func (d *DB) runStatement(ctx context.Context, conn *sql.Conn, stmt string, limi
 	return nil
 }
 
-// killQuery stops the statement of MySQL connection id from another
-// connection. Errors (the statement already ended, the pool is closing)
-// are ignored: the statement's own error is what the user sees.
-func (d *DB) killQuery(id int64) {
-	if id <= 0 {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), killTimeout)
-	defer cancel()
-	_, _ = d.db.ExecContext(ctx, fmt.Sprintf(mysqlKillQuery, id))
-}
-
 func (d *DB) readOnlyStatement() string {
 	switch d.flavor {
 	case Postgres:
@@ -210,27 +174,6 @@ func (d *DB) readOnlyStatement() string {
 		return mariadbReadOnlyStatement
 	default:
 		return mysqlReadOnlyStatement
-	}
-}
-
-// begin registers a running statement; it fails once Close started.
-func (d *DB) begin() bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.closing {
-		return false
-	}
-	d.running++
-	return true
-}
-
-func (d *DB) end() {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.running--
-	if d.running == 0 && d.drained != nil {
-		close(d.drained)
-		d.drained = nil
 	}
 }
 

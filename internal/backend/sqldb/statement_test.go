@@ -71,6 +71,48 @@ func TestMayWrite(t *testing.T) {
 		{MariaDB, "SELECT 1 /*M! INTO OUTFILE '/tmp/dump' */", true},
 		{MariaDB, "SELECT 1 /*M!100100 INTO OUTFILE '/tmp/dump' */", true},
 		{Postgres, "select 1--1 into x", false}, // -- always starts a comment on Postgres
+
+		// M7 follow-up: reading statements that call built-ins with side
+		// effects may write; user-defined functions are not detected.
+		{Postgres, "select nextval('orders_id_seq')", true},
+		{Postgres, "SELECT pg_catalog.setval('s', 42)", true},
+		{Postgres, "select set_config('search_path', 'x', false)", true},
+		{Postgres, "select pg_advisory_lock(1)", true},
+		{Postgres, "select pg_advisory_xact_lock_shared(1, 2)", true},
+		{Postgres, "select pg_try_advisory_lock(1)", true},
+		{Postgres, "select pg_advisory_unlock_all()", true},
+		{Postgres, "select pg_terminate_backend(pid) from pg_stat_activity where usename = 'x'", true},
+		{Postgres, "SELECT pg_cancel_backend(123)", true},
+		{Postgres, "select pg_reload_conf()", true},
+		{Postgres, "select pg_switch_wal()", true},
+		{Postgres, "select pg_rotate_logfile()", true},
+		{Postgres, "select lo_unlink(16401)", true},
+		{Postgres, "select lo_from_bytea(0, '\\x00')", true},
+		{Postgres, "select dblink_exec('dbname=x', 'delete from t')", true},
+		{Postgres, "select txid_current()", true},
+		{Postgres, "select pg_current_xact_id()", true},
+		{Postgres, "select pg_stat_reset()", true},
+		{Postgres, "with s as (select nextval('x') as n) select n from s", true},
+		{Postgres, "select currval('s'), lastval(), txid_current_if_assigned(), lo_get(1)", false},
+		{Postgres, "select pg_sleep(1)", false},
+		{Postgres, "select 'nextval(1)'", false},
+		{Postgres, "select nextval from t", false}, // a column, not a call
+		{Postgres, "select my_function_that_deletes()", false},
+		{Postgres, "show nextval", false},
+		{MySQL, "SELECT GET_LOCK('job', 10)", true},
+		{MySQL, "select release_lock('job')", true},
+		{MySQL, "select RELEASE_ALL_LOCKS()", true},
+		{MySQL, "SELECT LAST_INSERT_ID(42)", true},
+		{MySQL, "SELECT LAST_INSERT_ID( )", false},
+		{MySQL, "SELECT LAST_INSERT_ID()", false},
+		{MySQL, "SELECT SLEEP(30)", false},
+		{MySQL, "select is_free_lock('job')", false},
+		{MariaDB, "SELECT NEXTVAL(s)", true},
+		{MariaDB, "select setval(s, 100)", true},
+		{MariaDB, "SELECT NEXT VALUE FOR s", true},
+		{MariaDB, "SELECT PREVIOUS VALUE FOR s, LASTVAL(s)", false},
+		{MySQL, "select nextval from t", false},
+		{MySQL, "select pg_terminate_backend(1)", false}, // not a MySQL built-in
 	}
 	for _, c := range cases {
 		if got := MayWrite(c.f, c.stmt); got != c.write {

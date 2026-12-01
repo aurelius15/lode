@@ -19,6 +19,9 @@ type word struct {
 	// call is set when the word is directly followed by "(" (a function
 	// call such as REPLACE(…), not the REPLACE statement).
 	call bool
+	// args is set for a call whose parentheses hold something
+	// (LAST_INSERT_ID(5), not LAST_INSERT_ID()).
+	args bool
 }
 
 // TrimStatement removes surrounding white space and trailing semicolons,
@@ -48,11 +51,65 @@ var writeWords = []string{
 	"CREATE", "DROP", "ALTER", "GRANT", "REVOKE", "COPY", "CALL", "LOCK",
 }
 
+// pgWriteFunctions are Postgres built-ins with side effects beyond their
+// result: sequences, settings, advisory locks (pgWritePrefixes), other
+// sessions, server state (reload, WAL switch, log rotation, backups,
+// promotion, replication slots and origins), notifications, statistics
+// resets, large objects and server files, remote writes (dblink_exec), and
+// transaction ids that get assigned. Checked against Postgres 13–17 (and
+// the contrib modules dblink, adminpack, pg_stat_statements).
+var pgWriteFunctions = []string{
+	"NEXTVAL", "SETVAL", "SET_CONFIG",
+	"PG_CANCEL_BACKEND", "PG_TERMINATE_BACKEND",
+	"PG_RELOAD_CONF", "PG_ROTATE_LOGFILE", "PG_SWITCH_WAL", "PG_SWITCH_XLOG",
+	"PG_CREATE_RESTORE_POINT", "PG_PROMOTE", "PG_WAL_REPLAY_PAUSE", "PG_WAL_REPLAY_RESUME",
+	"PG_BACKUP_START", "PG_BACKUP_STOP", "PG_START_BACKUP", "PG_STOP_BACKUP",
+	"PG_CREATE_PHYSICAL_REPLICATION_SLOT", "PG_CREATE_LOGICAL_REPLICATION_SLOT", "PG_DROP_REPLICATION_SLOT",
+	"PG_COPY_PHYSICAL_REPLICATION_SLOT", "PG_COPY_LOGICAL_REPLICATION_SLOT", "PG_REPLICATION_SLOT_ADVANCE",
+	"PG_LOGICAL_SLOT_GET_CHANGES", "PG_LOGICAL_SLOT_GET_BINARY_CHANGES", "PG_LOGICAL_EMIT_MESSAGE",
+	"PG_REPLICATION_ORIGIN_CREATE", "PG_REPLICATION_ORIGIN_DROP", "PG_REPLICATION_ORIGIN_ADVANCE",
+	"PG_REPLICATION_ORIGIN_SESSION_SETUP", "PG_REPLICATION_ORIGIN_SESSION_RESET",
+	"PG_REPLICATION_ORIGIN_XACT_SETUP", "PG_REPLICATION_ORIGIN_XACT_RESET",
+	"PG_NOTIFY", "PG_IMPORT_SYSTEM_COLLATIONS", "PG_STAT_STATEMENTS_RESET",
+	"LO_CREAT", "LO_CREATE", "LO_IMPORT", "LO_EXPORT", "LO_UNLINK", "LO_PUT", "LO_FROM_BYTEA",
+	"LO_TRUNCATE", "LO_TRUNCATE64", "LOWRITE",
+	"PG_FILE_WRITE", "PG_FILE_RENAME", "PG_FILE_UNLINK", "PG_FILE_SYNC",
+	"DBLINK_EXEC", "TXID_CURRENT", "PG_CURRENT_XACT_ID",
+}
+
+// pgWritePrefixes name families of such built-ins: every advisory lock
+// and unlock function, and the statistics resets. Checked against
+// Postgres 13–17.
+var pgWritePrefixes = []string{"PG_ADVISORY_", "PG_TRY_ADVISORY_", "PG_STAT_RESET"}
+
+// mysqlWriteFunctions are MySQL / MariaDB built-ins with side effects:
+// named locks, MariaDB sequences (NEXTVAL / SETVAL; NEXT VALUE FOR is
+// checked separately) and LAST_INSERT_ID(expr), which sets the session's
+// value (without an argument it only reads it). SLEEP is not on the list:
+// it holds a connection but changes nothing. Checked against MySQL 8.0,
+// 8.4 and MariaDB 10.6, 11.4.
+var mysqlWriteFunctions = []string{"GET_LOCK", "RELEASE_LOCK", "RELEASE_ALL_LOCKS", "NEXTVAL", "SETVAL"}
+
+// writesByCall reports whether a function call w has side effects (see
+// pgWriteFunctions, mysqlWriteFunctions).
+func writesByCall(f Flavor, w word) bool {
+	if !w.call {
+		return false
+	}
+	if f == Postgres {
+		return slices.Contains(pgWriteFunctions, w.text) ||
+			slices.ContainsFunc(pgWritePrefixes, func(p string) bool { return strings.HasPrefix(w.text, p) })
+	}
+	return slices.Contains(mysqlWriteFunctions, w.text) || w.text == "LAST_INSERT_ID" && w.args
+}
+
 // MayWrite reports whether a statement may change data, schema or session
 // state: everything except SELECT, WITH, VALUES, TABLE and EXPLAIN without
-// data-modifying keywords, and SHOW / DESCRIBE / HELP. Used for the prod
-// confirmation (SPEC §7.2). Functions with side effects called from a
-// SELECT are not detected.
+// data-modifying keywords or calls of built-in functions with side effects
+// (nextval, pg_terminate_backend, GET_LOCK, …; see pgWriteFunctions and
+// mysqlWriteFunctions), and SHOW / DESCRIBE / HELP. Used for the prod
+// confirmation (SPEC §7.2). User-defined functions with side effects are
+// not detected: the read-only session is the real protection.
 func MayWrite(f Flavor, stmt string) bool {
 	words, _ := scan(f, stmt)
 	if len(words) == 0 {
@@ -65,8 +122,14 @@ func MayWrite(f Flavor, stmt string) bool {
 	case first == "SHOW" || first == "HELP":
 		return false
 	}
-	for _, w := range words[1:] {
-		if !w.call && slices.Contains(writeWords, w.text) {
+	for i, w := range words[1:] {
+		switch {
+		case !w.call && slices.Contains(writeWords, w.text):
+			return true
+		case writesByCall(f, w):
+			return true
+		case f == MariaDB && w.text == "NEXT" && i+3 < len(words) && words[i+2].text == "VALUE" && words[i+3].text == "FOR":
+			// MariaDB's NEXT VALUE FOR seq advances the sequence.
 			return true
 		}
 	}
@@ -168,11 +231,13 @@ func scan(f Flavor, s string) ([]word, bool) {
 			for j < len(s) && isWordByte(s[j]) {
 				j++
 			}
-			k := j
-			for k < len(s) && (s[k] == ' ' || s[k] == '\t' || s[k] == '\n' || s[k] == '\r') {
-				k++
+			k := skipBlanks(s, j)
+			w := word{text: strings.ToUpper(s[i:j]), call: k < len(s) && s[k] == '('}
+			if w.call {
+				a := skipBlanks(s, k+1)
+				w.args = a < len(s) && s[a] != ')'
 			}
-			words = append(words, word{text: strings.ToUpper(s[i:j]), call: k < len(s) && s[k] == '('})
+			words = append(words, w)
 			i = j
 		default:
 			code = true
@@ -195,6 +260,15 @@ func executableComment(s string, pg bool) int {
 		return 4
 	}
 	return 0
+}
+
+// skipBlanks returns the index of the first byte at or after i that is not
+// white space.
+func skipBlanks(s string, i int) int {
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r') {
+		i++
+	}
+	return i
 }
 
 func isWordByte(b byte) bool {

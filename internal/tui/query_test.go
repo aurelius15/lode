@@ -214,6 +214,13 @@ func TestQueryProdConfirm(t *testing.T) {
 	if !strings.Contains(view(m), "3 rows affected") {
 		t.Fatalf("result:\n%s", view(m))
 	}
+	// M7 follow-up: a SELECT calling a built-in with side effects asks
+	// too.
+	m = drive(t, m, keyMsg("i"), tea.KeyMsg{Type: tea.KeyCtrlU})
+	m = run(t, m, "select nextval('orders_id_seq')")
+	if v := view(m); !strings.Contains(v, "Run on billing-prod (PROD)?") || !strings.Contains(v, "select nextval") || len(queries()) != 2 {
+		t.Fatalf("nextval ran without asking:\n%s", v)
+	}
 }
 
 func TestQueryReadOnlyError(t *testing.T) {

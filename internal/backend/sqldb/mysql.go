@@ -220,7 +220,7 @@ func (d *DB) mysqlTables(ctx context.Context, dbs []string) ([]Table, error) {
 	for i, s := range dbs {
 		args[i] = s
 	}
-	rows, err := d.db.QueryContext(ctx, fmt.Sprintf(mysqlTablesQuery, placeholders(d.flavor, len(dbs))), args...)
+	rows, err := d.on(ctx).QueryContext(ctx, fmt.Sprintf(mysqlTablesQuery, placeholders(d.flavor, len(dbs))), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +251,7 @@ func (d *DB) mysqlDescribe(ctx context.Context, ns, table string) (*TableDetail,
 		typ        string
 		nrows, siz sql.NullInt64
 	)
-	err := d.db.QueryRowContext(ctx, mysqlRelationQuery, ns, table).Scan(&typ, &nrows, &siz)
+	err := d.on(ctx).QueryRowContext(ctx, mysqlRelationQuery, ns, table).Scan(&typ, &nrows, &siz)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -279,7 +279,7 @@ func (d *DB) mysqlDescribe(ctx context.Context, ns, table string) (*TableDetail,
 }
 
 func (d *DB) mysqlColumns(ctx context.Context, ns, table string) ([]Column, error) {
-	rows, err := d.db.QueryContext(ctx, mysqlColumnsQuery, ns, table)
+	rows, err := d.on(ctx).QueryContext(ctx, mysqlColumnsQuery, ns, table)
 	if err != nil {
 		return nil, err
 	}
@@ -341,7 +341,7 @@ func (d *DB) mysqlIndexes(ctx context.Context, ns, table string) ([]Index, error
 	if d.flavor == MariaDB {
 		q = mariadbIndexesQuery
 	}
-	rows, err := d.db.QueryContext(ctx, q, ns, table)
+	rows, err := d.on(ctx).QueryContext(ctx, q, ns, table)
 	if err != nil {
 		return nil, err
 	}
@@ -367,7 +367,7 @@ func (d *DB) mysqlIndexes(ctx context.Context, ns, table string) ([]Index, error
 }
 
 func (d *DB) mysqlForeignKeys(ctx context.Context, ns, table string) ([]fkRow, error) {
-	rows, err := d.db.QueryContext(ctx, mysqlForeignKeysQuery, ns, table, ns, table)
+	rows, err := d.on(ctx).QueryContext(ctx, mysqlForeignKeysQuery, ns, table, ns, table)
 	if err != nil {
 		return nil, err
 	}

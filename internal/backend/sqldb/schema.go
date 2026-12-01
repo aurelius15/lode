@@ -108,8 +108,19 @@ func (d *DB) DefaultNamespace() string {
 	return d.defaultNS
 }
 
+// The Browser methods run as reads (see read): cancelling their context
+// stops them on the server, KILL QUERY included on MySQL / MariaDB.
+
 // Namespaces implements Browser.
-func (d *DB) Namespaces(ctx context.Context, includeSystem bool) ([]string, error) {
+func (d *DB) Namespaces(ctx context.Context, includeSystem bool) (out []string, err error) {
+	err = d.read(ctx, func(ctx context.Context) error {
+		out, err = d.namespaces(ctx, includeSystem)
+		return err
+	})
+	return out, err
+}
+
+func (d *DB) namespaces(ctx context.Context, includeSystem bool) ([]string, error) {
 	q, system := mysqlNamespacesQuery, isMySQLSystemDatabase
 	if d.flavor == Postgres {
 		q, system = pgNamespacesQuery, isPostgresSystemSchema
@@ -125,11 +136,19 @@ func (d *DB) Namespaces(ctx context.Context, includeSystem bool) ([]string, erro
 }
 
 // Tables implements Browser.
-func (d *DB) Tables(ctx context.Context, ns string) ([]Table, error) {
+func (d *DB) Tables(ctx context.Context, ns string) (out []Table, err error) {
+	err = d.read(ctx, func(ctx context.Context) error {
+		out, err = d.tables(ctx, ns)
+		return err
+	})
+	return out, err
+}
+
+func (d *DB) tables(ctx context.Context, ns string) ([]Table, error) {
 	namespaces := []string{ns}
 	if ns == AllNamespaces {
 		var err error
-		if namespaces, err = d.Namespaces(ctx, false); err != nil {
+		if namespaces, err = d.namespaces(ctx, false); err != nil {
 			return nil, err
 		}
 		if len(namespaces) == 0 {
@@ -143,16 +162,15 @@ func (d *DB) Tables(ctx context.Context, ns string) ([]Table, error) {
 }
 
 // Describe implements Browser.
-func (d *DB) Describe(ctx context.Context, ns, table string) (*TableDetail, error) {
-	var (
-		det *TableDetail
-		err error
-	)
-	if d.flavor == Postgres {
-		det, err = d.pgDescribe(ctx, ns, table)
-	} else {
-		det, err = d.mysqlDescribe(ctx, ns, table)
-	}
+func (d *DB) Describe(ctx context.Context, ns, table string) (det *TableDetail, err error) {
+	err = d.read(ctx, func(ctx context.Context) error {
+		if d.flavor == Postgres {
+			det, err = d.pgDescribe(ctx, ns, table)
+		} else {
+			det, err = d.mysqlDescribe(ctx, ns, table)
+		}
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -161,16 +179,21 @@ func (d *DB) Describe(ctx context.Context, ns, table string) (*TableDetail, erro
 }
 
 // DDL implements Browser.
-func (d *DB) DDL(ctx context.Context, ns, table string) (DDL, error) {
-	if d.flavor == Postgres {
-		return d.pgDDL(ctx, ns, table)
-	}
-	return d.mysqlDDL(ctx, ns, table)
+func (d *DB) DDL(ctx context.Context, ns, table string) (ddl DDL, err error) {
+	err = d.read(ctx, func(ctx context.Context) error {
+		if d.flavor == Postgres {
+			ddl, err = d.pgDDL(ctx, ns, table)
+		} else {
+			ddl, err = d.mysqlDDL(ctx, ns, table)
+		}
+		return err
+	})
+	return ddl, err
 }
 
 // strings runs a query returning one text column.
 func (d *DB) strings(ctx context.Context, q string, args ...any) ([]string, error) {
-	rows, err := d.db.QueryContext(ctx, q, args...)
+	rows, err := d.on(ctx).QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
