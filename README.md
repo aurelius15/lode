@@ -18,7 +18,7 @@ In development. Milestones (SPEC §10):
 | M4 | Kafka Topics, Messages, produce | done |
 | M5 | Kafka Groups with lag, offset reset wizard | done |
 | M6 | Redis Keys tab and Console | done |
-| M7 | Activity / Info / Brokers tabs, `ctrl+o` switcher, hand-off, read-only end to end | planned |
+| M7 | Activity / Info / Brokers tabs, `ctrl+o` switcher, hand-off, read-only end to end | done |
 | M8 | Releases, Homebrew tap, docs | planned |
 
 ## Try it
@@ -45,7 +45,12 @@ export LODE_TEST_PASSWORD=lode-test
 ./lode --config example.config.yaml kafka-local --tab groups   # lag; enter details; o reset offsets (Empty groups)
 ./lode --config example.config.yaml redis-local  # Keys: / MATCH glob, t tree, enter value, T TTL, x delete, D db
 ./lode --config example.config.yaml redis-cluster --tab console  # HGETALL user:1:session, SUBSCRIBE news
+./lode --config example.config.yaml pg-local --tab activity      # sessions; a idle, x cancel, X terminate
+./lode --config example.config.yaml redis-local --tab info       # memory, keyspace; b big keys
+./lode --config example.config.yaml kafka-local --tab brokers    # brokers, controller, under-replicated
 ```
+
+Anywhere, `ctrl+o` opens a fuzzy switcher over all connections; open workspaces keep their state, and `ctrl+o enter` goes back to the previous one.
 
 Query history is kept per connection in `~/.local/state/lode/history/<conn>.sql` (mode 0600). On `env: prod` connections that are not read-only, statements other than `SELECT` ask for confirmation first; read-only connections are enforced by the server.
 
@@ -60,6 +65,10 @@ ACL SETUSER lode-ro on >choose-a-password ~* &* +@read +@connection -@write -@da
 ```
 
 (`+@connection` lets lode read `COMMAND` for the flag checks and completion.)
+
+The SQL Activity tab lists sessions (`pg_stat_activity`, `PROCESSLIST`), refreshed every `defaults.refresh`; `x` cancels a session's query and `X` terminates it after a confirmation (typing the session id on `env: prod`). Info shows the version, uptime, connections, the largest databases and key settings. The Redis Activity tab lists clients (`a` hides idle ones), `s` the slowlog and `L` latency events, with a node selector (`n`) in cluster mode; `x` kills a client. Redis Info shows memory, throughput, keyspace and persistence (and the cluster's nodes and slots); `b` finds the biggest keys by sampling up to 50,000 keys with `SCAN` and `MEMORY USAGE`, at most 5,000 keys a second. The Kafka Brokers tab shows the cluster id, controller, version and under-replicated partitions. These tabs only read, so they work on read-only connections too (an ACL user without `+@admin` / `+@dangerous` sees which command it may not run); cancel / terminate / kill are refused there.
+
+`u` hands the terminal to [usql](https://github.com/xo/usql) on SQL connections and to `redis-cli` (or `valkey-cli`) on Redis connections; `k` opens [kcat](https://github.com/edenhill/kcat) on the Kafka Topics and Messages tabs at the current topic, partition and start position. lode resumes when the tool exits. They are optional (`brew install xo/xo/usql redis kcat`); lode says how to install a missing one. Passwords never appear in the tools' arguments: usql gets a temporary pgpass file (Postgres) or the `USQL_DSN` variable (MySQL / MariaDB), redis-cli `REDISCLI_AUTH`, kcat a temporary `-F` config file; temporary files are private (0600) and removed when the tool exits. Read-only connections stay read-only in usql (the same session settings); redis-cli cannot be made read-only, so lode prints a warning first.
 
 Passwords are never stored in the config: use `keychain:<service>/<account>`, `env:<VAR>` or `cmd:<shell command>`.
 

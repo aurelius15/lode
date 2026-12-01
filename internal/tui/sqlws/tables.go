@@ -1,7 +1,7 @@
 // Package sqlws is the SQL workspace (SPEC §6.4) for Postgres, MySQL and
-// MariaDB: the Tables tab with its Data, record and DDL views. The tabs
-// share one lazily opened backend (Session) and depend only on the
-// sqldb.SQL interface.
+// MariaDB: Tables (with its Data, record and DDL views), Query, Activity
+// and Info. The tabs share one lazily opened backend (Session) and depend
+// only on the sqldb.SQL interface.
 package sqlws
 
 import (

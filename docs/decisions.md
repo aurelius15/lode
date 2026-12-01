@@ -1053,3 +1053,299 @@ from it. Newest milestone last.
   `ScanCursor.Position` / `Advance` exist for such fakes.
 - New config defaults: `redis_scan_limit` (10,000) and `redis_separator`
   (`:`); changing either resets open Redis workspaces on reload.
+
+## M7 — Activity, Info and Brokers tabs, switcher, hand-off, read-only end to end
+
+### Carried-over follow-ups
+
+- **Every SQL read cancels on the server.** The Data view's pages and the
+  Tables / Describe / DDL loads run on one pinned connection
+  (`sqldb/cancel.go`); when their context ends early, MySQL / MariaDB
+  throw that connection away and send `KILL QUERY <id>` from another, like
+  the Query tab (which now shares the path). Throwing it away first frees
+  its pool slot and means no other request can be on that id. Reads cost
+  one extra `SELECT CONNECTION_ID()` on MySQL / MariaDB; Postgres already
+  sent a cancel request for every request. `Close` waits for these reads
+  too.
+- **Partitions keep their own column options.** Reconstructed Postgres DDL
+  writes `col WITH OPTIONS DEFAULT … NOT NULL` for a default or NOT NULL
+  that differs from the parent's (`DEFAULT NULL` for a dropped one), before
+  the partition's constraints, as pg_dump does. Generated columns follow
+  their parent.
+- **Built-ins with side effects count as writes** for the prod
+  confirmation (and are never stopped at the row limit). Postgres:
+  `nextval`, `setval`, `set_config`, every `pg_advisory_*` /
+  `pg_try_advisory_*`, `pg_cancel_backend`, `pg_terminate_backend`,
+  `pg_reload_conf`, `pg_rotate_logfile`, `pg_switch_wal`, restore points,
+  promote, WAL replay pause / resume, backup start / stop, replication
+  slots and origins, `pg_notify`, `pg_stat_reset*`,
+  `pg_stat_statements_reset`, the `lo_*` writers and `lowrite`,
+  `pg_file_*` writers, `dblink_exec`, `txid_current`,
+  `pg_current_xact_id`. MySQL / MariaDB: `GET_LOCK`, `RELEASE_LOCK`,
+  `RELEASE_ALL_LOCKS`, `NEXTVAL`, `SETVAL`, `NEXT VALUE FOR`,
+  `LAST_INSERT_ID(expr)` (not without an argument). `SLEEP` / `pg_sleep`
+  are not writes. User-defined functions are still not detected; the
+  read-only session is the real protection.
+- **A produce that finishes on Topics reloads it at once.** Messages tells
+  Topics through `workspace.TabMsg`, a generic "hand this message to tab
+  N" routed back to that tab.
+- **Topic picker** (`t` in Messages): full screen, filterable, with a side
+  panel; it uses the Topics tab's list (internal topics only if `a` shows
+  them there), otherwise one `Topics` request. `enter` reads from newest,
+  following; picking the topic already being read keeps reading it.
+- **Groups back-off times the list only** (not the shown group's detail
+  or the lazy connect).
+- **Groups lag limit: 500 per refresh.** Groups with members, rebalancing
+  or of unknown state are described first, then Empty, then Dead, by id
+  within each; the rest are listed from ListGroups with their state and
+  `–` for members, topics and lag (`NotDescribed`), and the title says
+  `lag of 500 of 3,214`. Listed-only Empty groups count as idle. Their
+  detail still loads in full when selected. Rotating windows were
+  dropped: rows would show stale lag.
+- **KIP-848 path tested with kfake** (a consumer-protocol member via
+  `kgo.ServerSideBalancer` next to a classic group).
+- **Value view appends pages.** The first page fixes the column widths;
+  later pages append and wrap only their own lines (`textview.Append`), so
+  a page costs O(page) (about 220 µs with 100,000 items loaded). The cap
+  of M6 (20,000 items) is now a memory bound: 200,000 items or 32 MiB of
+  item data, whichever comes first (`· limit` and a note; the Console
+  reads the rest). A wider zset score on a later page is shown whole, out
+  of alignment.
+- **Console mouse wheel:** 3 lines per step while typing (`· N lines
+  below`; a new command returns to the end); by reply when one is
+  selected; in a subscription, back through the kept messages, and new
+  messages don't move a view that is scrolled back.
+
+### Shared
+
+- **`defaults.refresh` resets every open workspace** on reload (each kind
+  has an auto-refreshing tab now); `sqlws`, `redisws` and `kafkaws` get
+  the interval and the debug logger from the app.
+- **Auto-refresh tabs share M5's rules** (`session.Refresh`): the next
+  tick only after a refresh finished, back-off with `every 6s (slow)` and
+  a one-time note, no ticks while hidden, a refresh as soon as the tab is
+  shown, a failed refresh keeps the rows and says `refresh failed: …`;
+  only the list call is timed. New: **a failed first load does not
+  auto-refresh** (`could not load … — r retries`), so a failing password
+  source is not prompted every 3 s.
+- **Info pages do not auto-refresh** (SQL and Redis): they load when shown
+  and on `r`; the size queries scan catalogs and INFO is cheap to ask for.
+- `splitlist.Column.Shrink`: marked columns give up width (widest first,
+  never below their title) once the flex column is at its minimum, so a
+  number column is never cut at 120 columns with the side panel open.
+
+### SQL Activity and Info (`sqldb.Admin`)
+
+- **`sqldb.Admin`** (`Activity`, `Cancel`, `Info`) is embedded in
+  `sqldb.SQL`; the SQL is in `postgres_admin.go` / `mysql_admin.go`.
+- **Own session excluded** with `pid <> pg_backend_pid()` /
+  `ID <> CONNECTION_ID()`. lode's other pooled connections are listed like
+  any session; they are idle, so hidden by default.
+- **Idle** is Postgres state `idle`, or MySQL / MariaDB `Sleep` *without
+  an open InnoDB transaction*: a sleeping connection inside a transaction
+  stays visible as `Sleep · in transaction`, like Postgres' `idle in
+  transaction`, because it may hold locks. **Background processes** are
+  treated like idle sessions (hidden until `a`, dimmed, state = backend
+  type): Postgres backend types other than `client backend`; MySQL /
+  MariaDB `Daemon`, `system user`, `Binlog Dump*`.
+- **Every session is fetched**, idle ones included, so `a` is instant and
+  the title can say `· 3 idle hidden` / `· idle shown`.
+- **Durations come from the server's clock**: Postgres
+  `clock_timestamp() − query_start` while active, otherwise
+  `− state_change`; MySQL `TIME` (seconds), MariaDB `TIME_MS`. MySQL /
+  MariaDB transaction starts come from `information_schema.INNODB_TRX`
+  (needs `PROCESS`; unknown without it). The wait event exists on
+  Postgres only.
+- **Cancel / terminate:** `pg_cancel_backend($1)` /
+  `pg_terminate_backend($1)` with the pid as an int4 parameter (false →
+  "session N not found (it may have ended) or not permitted"); MySQL /
+  MariaDB `KILL QUERY n` / `KILL CONNECTION n` with the id parsed as
+  digits-only first (1094 → "session N not found"). **The backend refuses
+  both on read-only connections** (`sqldb.ErrReadOnly`) before contacting
+  the server: neither Postgres' read-only session nor MySQL's
+  `transaction_read_only` would stop them.
+- **`x` / `X` always ask first:** a yes / no dialog with id, user, db,
+  client, the query's first lines and what will happen (terminate in the
+  danger style); on `env: prod` with `readonly: false` the session id must
+  be typed. On read-only connections both keys are missing from hints and
+  help and refused with a status note. The outcome goes to the status bar
+  and the tab refreshes. Switching tabs does not interrupt a request
+  already sent.
+- **List:** pid / id, user, db, client (host; the panel adds the port),
+  state (abbreviated: `idle in tx`), duration (`3.2s`, `4m12s`, `2h05m`,
+  `3d4h`, sorted by value, descending by default), query (one line, the
+  flex column). Side panel: state, wait event, duration, transaction start
+  and age, application, client, database, connection age, then the whole
+  query. `y` copies the query.
+- **Info** has five sections, each with its own error (`Info` fails only
+  when all do): version; uptime and role (Postgres `pg_is_in_recovery()`
+  and the `pg_stat_replication` count; MySQL `read_only` /
+  `super_read_only`; MariaDB `read_only` and `Slaves_connected` — replica
+  status needs privileges, so it is skipped); connections (current / max
+  with a usage bar, warning from 75 %, error from 90 %); the 10 largest
+  databases (Postgres `pg_database_size` for databases the user may
+  `CONNECT` to, without templates; MySQL / MariaDB
+  `SUM(DATA_LENGTH+INDEX_LENGTH)` without the system schemas, marked ≈);
+  settings (Postgres as `SHOW` prints them, MySQL / MariaDB `@@global`
+  values made readable: `128MB`, `10s`). The page scrolls.
+- Debug log: `sql session action` (conn, action, id) and failures; load
+  and refresh failures once per failing streak. Query text is never
+  logged.
+
+### Redis Activity and Info (`redis.Admin`)
+
+- **`redis.Admin`** (`Nodes`, `Clients`, `SlowLog`, `Latency`,
+  `KillClient`, `Info`, `BigKeys`) is embedded in `redis.Redis`. **These
+  are lode's own read paths and work on read-only connections**, although
+  M6's read-only console refuses the same commands (`CLIENT LIST`,
+  `INFO`, `CONFIG GET` are flagged admin / dangerous): the console guards
+  arbitrary user input, these send fixed read commands. Only `KillClient`
+  writes; it returns `ErrReadOnly` on read-only connections.
+- **Refusals are clear:** NOPERM becomes "the ACL user may not run CLIENT
+  LIST" (`ErrNoPerm`), an unknown command "… is not supported by this
+  server" (`ErrUnsupported`, a note, not an error). The README's
+  read-only ACL user lacks `+@admin` / `+@dangerous`, so it sees these
+  messages instead of clients, slowlog and INFO.
+- **Nodes** are the cluster client's own node addresses, masters first.
+  "All nodes" runs a command on every node in parallel and merges the
+  results (each row carries its node); if some fail, the others' rows are
+  shown and the status says `1 of 3 nodes failed: …`.
+- **Activity views:** clients (default; `CLIENT LIST` with every field in
+  the server's order for the side panel; sorted by idle ascending; `a`
+  hides clients idle more than 60 s), `s` slowlog (`SLOWLOG GET 128` per
+  node, merged newest first; the panel shows the whole command), `L`
+  `LATENCY LATEST` (usually empty: the latency monitor is off by default,
+  and the list says so). `n` cycles the node selector in cluster mode
+  (all → each node). Each switch loads at once; auto-refresh refreshes only
+  the shown view. The node column appears only for "all nodes"; the `db`
+  column is dropped in cluster mode.
+- **`x` kills a client** with `CLIENT KILL ID` on the client's own node
+  (0 → "client N not found"): yes / no with id, addr, name, user, node,
+  last command and idle time; typed id on `env: prod` read-write; hidden
+  and refused on read-only connections.
+- **Info** sends a bare `INFO` (Redis 6.2 cannot take several sections);
+  maxmemory and its policy come from INFO memory, so no `CONFIG GET`.
+  Sections: server (version, mode, role and replicas, uptime), memory
+  (used, max + policy, a usage bar when maxmemory is set, fragmentation),
+  throughput (ops/s, connected / blocked clients, hit ratio, evicted,
+  expired), keyspace per DB (the current DB marked), persistence (RDB,
+  AOF). **Cluster Info** adds a CLUSTER section (every node with role,
+  slot ranges or `→ master`, health; topology from `CLUSTER SHARDS`,
+  falling back to `CLUSTER NODES`) and shows one node's stats: `n` cycles
+  the nodes, the default is the first master.
+- **Big keys** (`b` on Info): M6's `Scan` (COUNT 500, every master in
+  cluster mode, the current DB in standalone mode) up to 50,000 keys,
+  never `KEYS`; one pipelined `MEMORY USAGE key` per batch with the
+  server's default SAMPLES 5 (SAMPLES 0 would read every element of huge
+  collections); `TYPE` only for keys entering the top 20. **Rate-limited
+  to 5,000 keys a second** (batches paced against elapsed time: 50,000
+  keys take at least 10 s). Progress after every batch; the top 20 fill
+  in as they arrive. `ctrl+c` stops and keeps what was found ("stopped
+  early after N keys"); hiding the tab stops it too; `esc` closes; `r` /
+  `b` run again. Keys that vanished are skipped; a refused `MEMORY USAGE`
+  fails the run.
+- Debug log: activity failures, kills, big keys start / stop / finish
+  (counts, elapsed) — never key names, client names or arguments.
+
+### Kafka Brokers (`kafka.ClusterAdmin`)
+
+- **`Cluster`** sends one all-topics Metadata request (internal topics
+  included) and ApiVersions per broker, in parallel. A metadata failure
+  fails the refresh; a broker that does not answer ApiVersions only gets
+  an unknown version and its error. The cluster version is the distinct
+  per-broker guesses, comma-joined while brokers differ (`3.8, 3.9`).
+- **Under-replicated** = ISR < replicas, **offline** = no leader, counted
+  across every topic. Each broker shows leaders, replicas and out-of-sync
+  partitions; brokers that partitions name but metadata does not list are
+  `unavailable` rows.
+- **Controller:** Metadata's controller id, shown as `*` after the id and
+  `broker N · controller` in the side panel. On KRaft clusters Kafka
+  reports a live broker there (clients cannot reach the quorum
+  controllers).
+- Title `brokers · N · cluster <id> · N under-replicated` (error colour
+  when > 0), `· N offline` when > 0. Auto-refresh like Groups. `y` copies
+  host:port.
+
+### Hand-off (`internal/handoff`, SPEC §6.7)
+
+- **`u` works in every tab of SQL and Redis workspaces** when the tab does
+  not use the key itself (not while a text input has focus): the
+  workspace asks the first tab implementing `workspace.Handoffer` (Tables,
+  Keys) and the app runs the tool. **`k` opens kcat on the Kafka Topics
+  and Messages tabs**, as SPEC §6.6 and §6.7 say; there it no longer moves
+  up (`↑` does), noted in the help.
+- **Flow:** the tool is looked up first (`handoff.Installed`), so a
+  missing tool says `install with: brew install …` before any keychain
+  prompt; then the password is resolved through the workspaces' caching
+  resolver, the launch is prepared in a `tea.Cmd`, and `tea.Exec` hands
+  over the terminal. The callback calls `Cleanup` too (Bubble Tea skips
+  `Run` when it cannot release the terminal). Back in lode the status bar
+  says `back from usql` or the exit error. Launches are logged with
+  `LogValue` (tool, arguments, names of the variables set) — never values.
+- **usql:** Postgres passwords go through a temporary pgpass file named by
+  `PGPASSFILE` (usql's `postgres://` driver is pgx, which reads it when
+  the DSN has no password; `PGPASSWORD` is removed because it would win).
+  **MySQL / MariaDB passwords (and Postgres passwords a pgpass line cannot
+  hold) go in the URL inside the `USQL_DSN` environment variable**, never
+  argv: usql no longer reads `~/.usqlpass`, offers `USQL_DSN` to keep
+  passwords out of argv and removes it from its own environment, and
+  go-sql-driver reads neither `MYSQL_PWD` nor option files. A password in
+  the config URL moves out of the URL. The scheme is normalised to
+  `postgres` / `mysql` / `mariadb`; on read-only connections Postgres gets
+  `options=-c default_transaction_read_only=on` (appended to existing
+  options), MySQL `transaction_read_only=1`, MariaDB `tx_read_only=1`
+  (SPEC §7.1). Without a password the environment is untouched, so the
+  user's own `~/.pgpass` still works.
+- **usql's install hint is `brew install xo/xo/usql`**: usql is not in
+  homebrew-core (SPEC §6.7 says `brew install usql`).
+- **redis-cli / valkey-cli:** redis-cli preferred, valkey-cli as the
+  fallback (hint `brew install redis` when neither exists); `-h -p`,
+  `--user` whenever the URL names one, `--tls` and `--sni <host>` (not for
+  IPs) for `rediss://`, `--insecure` for `skip_verify=true`, `-c` in
+  cluster mode, `-n <db>` (the workspace's current DB) otherwise. The
+  password goes only in `REDISCLI_AUTH` (valkey-cli: also
+  `VALKEYCLI_AUTH`, which 9.0 reads first); without a password stale
+  copies are removed. On read-only connections `redis-cli is not
+  read-only — use a read-only ACL user` is printed on the terminal before
+  the tool starts.
+- **kcat:** `kcat -F <tmp>/kcat.conf -C -t <topic> [-p N] -o …` with the
+  tab's start position (newest → `end`, newest−N → `-N`, oldest →
+  `beginning`, offset → `N` with a partition, timestamp → `s@<ms>`); the
+  Topics tab starts at newest, all partitions. The file holds
+  `bootstrap.servers`, `client.id=lode-kcat`, `security.protocol`, and
+  the SASL mechanism, user and password — never `-b` or `-X` in argv.
+  aws-msk-iam is refused (kcat cannot do it); values kcat would mangle are
+  refused without echoing them.
+- **Temporary files:** one `MkdirTemp` directory (0700) per launch, files
+  created `O_EXCL` 0600, removed when the tool exits (any status, also
+  when it cannot start), by an idempotent `Cleanup`, and on every
+  constructor error path. The environment is the user's own plus the
+  documented variable, earlier copies replaced.
+
+### Quick switcher (`ctrl+o`)
+
+- An overlay over every valid connection: the workspaces shown most
+  recently first (so `ctrl+o enter` goes back to the previous one), then
+  the others in config order, the one on screen last (`current`); open
+  ones say `open`. Typing filters fuzzily (a subsequence; consecutive and
+  word-start matches score higher) on the name, then on type and env
+  (`redis`, `prod`, `cluster`), name matches first.
+- It opens from anywhere, also while a text input has focus (a `ctrl+`
+  key, SPEC §6.2), and takes every key while open: `↑↓` / `tab` /
+  `ctrl+p` / `ctrl+n` move, `enter` switches, `backspace` / `ctrl+u` edit,
+  `esc`, `ctrl+o` and `ctrl+c` close it (`ctrl+c` does not quit here).
+- **Switching hides the workspace on screen** (its loads, refreshes and
+  consumers stop as when going home) and shows the other one with its
+  state; `h` and the picker keep working as before.
+
+### Read-only end to end
+
+- Integration tests per engine (`internal/tui/readonly_integration_test.go`)
+  drive the real app against read-only connections: Postgres (env: prod),
+  MySQL and MariaDB (readonly: true) refuse a `CREATE TABLE` server-side,
+  and the Activity tab neither offers nor sends cancel / terminate while
+  another client's session keeps running; Redis, Valkey and the cluster
+  refuse `x` / `T` in Keys, `SET` / `DEL` / `FLUSHDB` in the Console and
+  `x` in Activity while Activity and Info still read; Kafka refuses
+  produce and offset reset. Each also checks that the backend refuses on
+  its own (`ErrReadOnly`).
