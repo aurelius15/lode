@@ -459,6 +459,17 @@ func TestViewFitsTerminal(t *testing.T) {
 			"ddl+help":       drive(t, tables, keyMsg("d"), keyMsg("?")),
 			"query+help":     drive(t, tables, keyMsg("2"), keyMsg("esc"), keyMsg("?")),
 			"kafka+help":     drive(t, openByFilter(t, m, "kafka-local"), keyMsg("?")),
+			// M7: the Activity / Info / Brokers tabs and the switcher (each
+			// slice also has its own, more detailed fits test).
+			"sql activity":      drive(t, tables, keyMsg("3")),
+			"sql activity+idle": drive(t, tables, keyMsg("3"), keyMsg("a")),
+			"sql info":          drive(t, tables, keyMsg("4")),
+			"redis activity":    drive(t, openByFilter(t, m, "redis-local"), keyMsg("3")),
+			"redis info":        drive(t, openByFilter(t, m, "redis-local"), keyMsg("4")),
+			"brokers":           drive(t, openByFilter(t, m, "events-stage"), keyMsg("4")),
+			"brokers+help":      drive(t, openByFilter(t, m, "events-stage"), keyMsg("4"), keyMsg("?")),
+			"switcher":          drive(t, tables, ctrlO),
+			"switcher+query":    drive(t, tables, ctrlO, keyMsg("r"), keyMsg("e")),
 		}
 		for name, s := range screens {
 			checkFits(t, fmt.Sprintf("%dx%d %s", w, h, name), s, w, h)
