@@ -1026,7 +1026,9 @@ func (k *Keys) onViewPage(msg viewPageMsg) tea.Cmd {
 	}
 	if msg.err != nil {
 		vv.err = msg.err
-		vv.dirty = true
+		// Before the first page the error replaces "loading…"; later it
+		// is a line below what is loaded.
+		vv.dirty = vv.dirty || vv.first.Type == ""
 		return nil
 	}
 	vv.add(msg.v, msg.next)

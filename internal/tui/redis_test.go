@@ -566,6 +566,42 @@ func TestRedisConsoleSubscribe(t *testing.T) {
 	}
 }
 
+// M7 follow-up: the mouse wheel scrolls the console's scrollback — by
+// lines while typing, by replies once one is selected — and a new command
+// returns to the end.
+func TestRedisConsoleWheel(t *testing.T) {
+	m := redisModel(t, Options{}, "redis-local", 120, 30)
+	m = drive(t, m, keyMsg("2"))
+	for i := range 20 {
+		m = drive(t, m, paste(fmt.Sprintf("ECHO line-%02d", i)), keyMsg("enter"))
+	}
+	requireView(t, m, "> ECHO line-19", `"line-19"`)
+	if strings.Contains(view(m), "line-00") {
+		t.Fatalf("scrollback taller than the screen:\n%s", view(m))
+	}
+	up := tea.MouseMsg{X: 10, Y: 10, Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress}
+	down := tea.MouseMsg{X: 10, Y: 10, Button: tea.MouseButtonWheelDown, Action: tea.MouseActionPress}
+	m = drive(t, m, up, up)
+	requireView(t, m, "console · db0 · 6 lines below")
+	if strings.Contains(view(m), "line-19") {
+		t.Fatalf("wheel up did not scroll:\n%s", view(m))
+	}
+	for range 10 {
+		m = drive(t, m, up)
+	}
+	requireView(t, m, "> ECHO line-00", "· 15 lines below") // 40 lines, 25 shown
+	m = drive(t, m, down)
+	requireView(t, m, "· 12 lines below")
+	m = drive(t, m, paste("ECHO again"), keyMsg("enter"))
+	requireView(t, m, `"again"`)
+	if strings.Contains(view(m), "below") {
+		t.Fatalf("a new command did not return to the end:\n%s", view(m))
+	}
+	// With a reply selected the wheel moves the selection.
+	m = drive(t, m, keyMsg("esc"), up, up, keyMsg("enter"))
+	requireView(t, m, "> ECHO line-18")
+}
+
 // TestRedisViewFitsTerminal extends TestViewFitsTerminal to the Redis
 // workspace.
 func TestRedisViewFitsTerminal(t *testing.T) {

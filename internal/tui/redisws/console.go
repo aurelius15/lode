@@ -97,6 +97,8 @@ type subscription struct {
 	lines    []subLine
 	count    int
 	entry    *entry
+	// scroll is how many lines the view is above the newest (wheel).
+	scroll int
 }
 
 type focusKind int
@@ -119,7 +121,7 @@ type Console struct {
 	focus   focusKind
 	entries []*entry
 	sel     int
-	scroll  int // in scroll focus: lines above the bottom
+	scroll  int // in input focus: lines above the bottom (wheel)
 
 	hist        *history.Ring
 	store       *history.Store
@@ -347,6 +349,46 @@ func (c *Console) focusInput() tea.Cmd {
 	return c.input.Focus()
 }
 
+// wheelLines is how many lines one wheel step scrolls.
+const wheelLines = 3
+
+// wheelStep is +1 for a wheel step up, -1 down, 0 for other mouse events.
+func wheelStep(msg tea.MouseMsg) int {
+	if msg.Action != tea.MouseActionPress {
+		return 0
+	}
+	switch msg.Button {
+	case tea.MouseButtonWheelUp:
+		return 1
+	case tea.MouseButtonWheelDown:
+		return -1
+	}
+	return 0
+}
+
+// wheel scrolls the scrollback: by lines while the input has focus (the
+// input stays; a new command returns to the bottom), by replies while one
+// is selected, like ↑↓.
+func (c *Console) wheel(msg tea.MouseMsg) {
+	d := wheelStep(msg)
+	if d == 0 || len(c.entries) == 0 {
+		return
+	}
+	if c.focus == focusScroll {
+		c.sel = min(max(c.sel-d, 0), len(c.entries)-1)
+		return
+	}
+	c.scroll = max(c.scroll+d*wheelLines, 0) // the view caps it
+}
+
+// wheel scrolls back through the subscription's kept messages; new ones
+// do not move a view scrolled up.
+func (s *subscription) wheel(msg tea.MouseMsg) {
+	if d := wheelStep(msg); d != 0 {
+		s.scroll = min(max(s.scroll+d*wheelLines, 0), max(len(s.lines)-1, 0))
+	}
+}
+
 // Update implements workspace.Tab.
 func (c *Console) Update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
@@ -396,8 +438,14 @@ func (c *Console) Update(msg tea.Msg) tea.Cmd {
 	case subBatchMsg:
 		return c.onSubBatch(msg)
 	case tea.MouseMsg:
-		if c.page != nil {
+		switch {
+		case c.dialog != nil:
+		case c.page != nil:
 			c.page.text.Update(msg)
+		case c.sub != nil:
+			c.sub.wheel(msg)
+		default:
+			c.wheel(msg)
 		}
 		return nil
 	}
@@ -468,6 +516,7 @@ func (c *Console) Help() []components.HelpSection {
 		{Key: "ctrl+l", Desc: "clear the scrollback"},
 		{Key: "esc", Desc: "leave the input: ↑↓ select a reply,"},
 		{Key: "", Desc: "enter shows it all, y copies, i returns"},
+		{Key: "wheel", Desc: "scroll the scrollback / subscription"},
 		{Key: "ctrl+c", Desc: "cancel the command / unsubscribe"},
 	}
 	notes := []components.Hint{
@@ -803,9 +852,14 @@ func (c *Console) onSubBatch(msg subBatchMsg) tea.Cmd {
 		s.lines = append(s.lines, subLine{at: now, channel: m.Channel, pattern: m.Pattern, payload: m.Payload})
 		s.count++
 	}
+	if s.scroll > 0 {
+		// Keep a view scrolled back on the same messages.
+		s.scroll += len(msg.msgs)
+	}
 	if over := len(s.lines) - maxSubLines; over > 0 {
 		s.lines = append([]subLine(nil), s.lines[over:]...)
 	}
+	s.scroll = min(s.scroll, max(len(s.lines)-1, 0))
 	if msg.closed {
 		c.stopSub("the connection closed")
 		return c.focusInput()
@@ -844,8 +898,13 @@ func (c *Console) subView(w, h int) string {
 		chW = max(chW, len([]rune(l.channel)))
 	}
 	chW = min(chW, max(cw/3, 8))
-	start := max(len(s.lines)-inner, 0)
-	for _, l := range s.lines[start:] {
+	s.scroll = min(s.scroll, max(len(s.lines)-inner, 0))
+	if s.scroll > 0 {
+		title += fmt.Sprintf(" · %s below", plural(int64(s.scroll), "newer line", "newer lines"))
+	}
+	end := len(s.lines) - s.scroll
+	start := max(end-inner, 0)
+	for _, l := range s.lines[start:end] {
 		ch := decode.SingleLine(l.channel)
 		prefix := l.at.Format("15:04:05") + "  " + components.Fit(ch, chW) + "  "
 		payload, _ := decode.Preview(l.payload, max(cw-len([]rune(prefix)), 4))
@@ -895,6 +954,11 @@ func (c *Console) scrollback(w, h int) string {
 	}
 	body := inner - 1 // the input line
 	end := len(lines)
+	if c.focus == focusInput {
+		// Scrolled back with the wheel: c.scroll lines above the bottom.
+		c.scroll = min(c.scroll, max(len(lines)-body, 0))
+		end -= c.scroll
+	}
 	if c.focus == focusScroll && len(lines) > 0 {
 		// Keep the selected entry visible.
 		first, last := -1, -1
@@ -927,6 +991,9 @@ func (c *Console) scrollback(w, h int) string {
 	title := "console · " + c.sh.label()
 	if c.readOnly {
 		title += " · read-only"
+	}
+	if c.focus == focusInput && c.scroll > 0 {
+		title += fmt.Sprintf(" · %s below", plural(int64(c.scroll), "line", "lines"))
 	}
 	return components.Frame(th, h, components.Pane{Title: title, Lines: out, Width: w - 2})
 }

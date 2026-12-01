@@ -19,8 +19,15 @@ import (
 	"github.com/aurelius15/lode/internal/tui/theme"
 )
 
-// maxViewItems caps the items the value view loads; more stay unread.
-const maxViewItems = 20_000
+// The value view's memory bound: it stops loading pages at maxViewItems
+// items or maxViewBytes of item data (fields, values, members, entries),
+// whichever comes first; the rest stays unread (the Console reads it).
+// Pages are appended, so their cost does not grow with what is loaded;
+// what is kept is the items (for y) and their rendered, wrapped lines.
+const (
+	maxViewItems = 200_000
+	maxViewBytes = 32 << 20
+)
 
 // itemNoun names a type's items: "fields", "elements", …
 func itemNoun(t string, n int64) string {
@@ -64,7 +71,82 @@ func valueSummary(v redis.Value, m *redis.KeyMeta) string {
 // per item cut to width w, for the value view (full true) every item in
 // full (the view wraps long lines).
 func valueLines(th *theme.Theme, v redis.Value, items []redis.Item, w int, full bool) []string {
+	l := newItemLayout(v, items, w, full)
+	return append(headerLines(th, v, l, w, full), itemLines(th, v, items, l, w, full)...)
+}
+
+// itemLayout is the width of an item column: hash fields, list indexes
+// or zset scores. The value view fixes it when its first page renders and
+// appends later pages with it, so a page costs O(page): list indexes are
+// sized for the last index; a longer field of a later page pushes its
+// value right and a wider score is shown whole, out of alignment (the
+// view never cuts them).
+type itemLayout struct{ col int }
+
+func newItemLayout(v redis.Value, items []redis.Item, w int, full bool) itemLayout {
+	col := 5
+	switch v.Type {
+	case redis.TypeHash:
+		for _, it := range items {
+			col = max(col, lipgloss.Width(decode.SingleLine(it.Field)))
+		}
+		col = min(col, max(w/2, 8))
+		if full {
+			col = min(col, 40)
+		}
+	case redis.TypeList:
+		if n := len(items); n > 0 {
+			col = max(col, len(strconv.FormatInt(items[n-1].Index, 10)))
+		}
+		if full && v.Total > 0 {
+			// Later pages: up to the last index.
+			col = max(col, len(strconv.FormatInt(v.Total-1, 10)))
+		}
+	case redis.TypeZSet:
+		for _, it := range items {
+			col = max(col, len(formatDouble(it.Score)))
+		}
+	}
+	return itemLayout{col: col}
+}
+
+// headerLines are a value's lines before its items: the whole of a
+// string or JSON document, the column header of collections, a stream's
+// groups.
+func headerLines(th *theme.Theme, v redis.Value, l itemLayout, w int, full bool) []string {
 	group := th.Group.Render
+	switch v.Type {
+	case redis.TypeString:
+		var lines []string
+		if v.Truncated {
+			lines = append(lines, th.Dim.Render(fmt.Sprintf("showing the first %s of %s", components.HumanBytes(int64(len(v.Bytes))), components.HumanBytes(v.Total))))
+		}
+		return append(lines, decode.Pretty(v.Bytes)...)
+	case redis.TypeJSON:
+		if p, ok := decode.PrettyJSON(string(v.Bytes)); ok {
+			return decode.Lines(p)
+		}
+		return decode.Lines(string(v.Bytes))
+	case redis.TypeHash:
+		fit := components.Fit
+		if full {
+			fit = components.PadRight
+		}
+		return []string{group(fit("field", l.col) + "  value")}
+	case redis.TypeList:
+		return []string{group(components.Align("index", l.col, true) + "  value")}
+	case redis.TypeSet:
+		return []string{group("member")}
+	case redis.TypeZSet:
+		return []string{group(components.Align("score", l.col, true) + "  member")}
+	case redis.TypeStream:
+		return append(streamGroupLines(th, v, w, full), group("ENTRIES (newest first)"))
+	}
+	return nil
+}
+
+// itemLines renders items of a collection (strings and JSON have none).
+func itemLines(th *theme.Theme, v redis.Value, items []redis.Item, l itemLayout, w int, full bool) []string {
 	fit := func(s string, n int) string {
 		if full {
 			return components.PadRight(s, n)
@@ -79,57 +161,31 @@ func valueLines(th *theme.Theme, v redis.Value, items []redis.Item, w int, full 
 		s, _ := decode.Preview(b, max(n, 1))
 		return s
 	}
-	var lines []string
+	lines := make([]string, 0, len(items))
 	switch v.Type {
-	case redis.TypeString:
-		if v.Truncated {
-			lines = append(lines, th.Dim.Render(fmt.Sprintf("showing the first %s of %s", components.HumanBytes(int64(len(v.Bytes))), components.HumanBytes(v.Total))))
-		}
-		return append(lines, decode.Pretty(v.Bytes)...)
-	case redis.TypeJSON:
-		if p, ok := decode.PrettyJSON(string(v.Bytes)); ok {
-			return decode.Lines(p)
-		}
-		return decode.Lines(string(v.Bytes))
 	case redis.TypeHash:
-		fw := 5
 		for _, it := range items {
-			fw = max(fw, lipgloss.Width(decode.SingleLine(it.Field)))
-		}
-		fw = min(fw, max(w/2, 8))
-		if full {
-			fw = min(fw, 40)
-		}
-		lines = append(lines, group(fit("field", fw)+"  value"))
-		for _, it := range items {
-			lines = append(lines, fit(decode.SingleLine(it.Field), fw)+"  "+preview(it.Value, w-fw-2))
+			lines = append(lines, fit(decode.SingleLine(it.Field), l.col)+"  "+preview(it.Value, w-l.col-2))
 		}
 	case redis.TypeList:
-		iw := 5
-		if n := len(items); n > 0 {
-			iw = max(iw, len(strconv.FormatInt(items[n-1].Index, 10)))
-		}
-		lines = append(lines, group(components.Align("index", iw, true)+"  value"))
 		for _, it := range items {
-			lines = append(lines, components.Align(strconv.FormatInt(it.Index, 10), iw, true)+"  "+preview(it.Value, w-iw-2))
+			lines = append(lines, components.Align(strconv.FormatInt(it.Index, 10), l.col, true)+"  "+preview(it.Value, w-l.col-2))
 		}
 	case redis.TypeSet:
-		lines = append(lines, group("member"))
 		for _, it := range items {
 			lines = append(lines, preview([]byte(it.Field), w))
 		}
 	case redis.TypeZSet:
-		sw := 5
 		for _, it := range items {
-			sw = max(sw, len(formatDouble(it.Score)))
-		}
-		lines = append(lines, group(components.Align("score", sw, true)+"  member"))
-		for _, it := range items {
-			lines = append(lines, components.Align(formatDouble(it.Score), sw, true)+"  "+preview([]byte(it.Field), w-sw-2))
+			score := formatDouble(it.Score)
+			if !full || len(score) <= l.col {
+				// The view never cuts a score that is wider than the
+				// first page's.
+				score = components.Align(score, l.col, true)
+			}
+			lines = append(lines, score+"  "+preview([]byte(it.Field), w-l.col-2))
 		}
 	case redis.TypeStream:
-		lines = append(lines, streamGroupLines(th, v, w, full)...)
-		lines = append(lines, group("ENTRIES (newest first)"))
 		for _, it := range items {
 			if full {
 				lines = append(lines, th.Accent.Render(decode.SingleLine(it.Field)))
@@ -223,11 +279,20 @@ type valueView struct {
 
 	first redis.Value
 	items []redis.Item
+	bytes int64 // item data loaded (see maxViewBytes)
 	next  redis.ValuePage
-	err   error
-	slot  session.Slot
+	// capped is set when loading stopped at the memory bound.
+	capped bool
+	err    error
+	slot   session.Slot
 
-	text  textview.Model
+	text textview.Model
+	// layout is fixed when the first page renders; later pages append
+	// their lines (rendered counts the items in text).
+	layout   itemLayout
+	rendered int
+	// dirty asks for the whole text to be rendered again (first page,
+	// error).
 	dirty bool
 }
 
@@ -239,13 +304,25 @@ func newValueView(th *theme.Theme, key string, meta *redis.KeyMeta) *valueView {
 func (vv *valueView) add(v redis.Value, next redis.ValuePage) {
 	if vv.first.Type == "" {
 		vv.first = v
+		vv.dirty = true
 	}
 	vv.items = append(vv.items, v.Items...)
-	vv.next = next
-	if len(vv.items) >= maxViewItems {
-		vv.next.Done = true
+	for _, it := range v.Items {
+		vv.bytes += itemBytes(it)
 	}
-	vv.dirty = true
+	vv.next = next
+	if !next.Done && (len(vv.items) >= maxViewItems || vv.bytes >= maxViewBytes) {
+		vv.next.Done, vv.capped = true, true
+	}
+}
+
+// itemBytes is an item's data size for the memory bound.
+func itemBytes(it redis.Item) int64 {
+	n := int64(len(it.Field) + len(it.Value))
+	for _, s := range it.Entry {
+		n += int64(len(s))
+	}
+	return n
 }
 
 // wantsMore reports whether the next page should load: the view shows
@@ -255,8 +332,11 @@ func (vv *valueView) wantsMore(h int) bool {
 		return false
 	}
 	n := vv.text.Lines()
-	if vv.dirty {
+	switch {
+	case vv.dirty:
 		n = len(vv.items) + 3 // not rendered yet: at least a line per item
+	case vv.rendered < len(vv.items):
+		n += len(vv.items) - vv.rendered
 	}
 	return vv.text.Top()+2*h >= n
 }
@@ -273,7 +353,8 @@ func (vv *valueView) render(w, h int) string {
 	th := vv.theme
 	inner := h - 2
 	cw := components.ContentWidth(w - 2)
-	if vv.dirty || vv.text.Lines() == 0 {
+	switch {
+	case vv.dirty || vv.text.Lines() == 0:
 		top := vv.text.Top()
 		var lines []string
 		switch {
@@ -282,18 +363,29 @@ func (vv *valueView) render(w, h int) string {
 		case vv.first.Type == "":
 			lines = []string{"loading…"}
 		default:
-			lines = append([]string{valueSummary(vv.first, vv.meta), ""}, valueLines(th, vv.first, vv.items, cw, true)...)
+			vv.layout = newItemLayout(vv.first, vv.items, cw, true)
+			lines = append([]string{valueSummary(vv.first, vv.meta), ""}, headerLines(th, vv.first, vv.layout, cw, true)...)
+			lines = append(lines, itemLines(th, vv.first, vv.items, vv.layout, cw, true)...)
+			vv.rendered = len(vv.items)
 		}
 		vv.text.SetText(strings.Join(lines, "\n"))
 		vv.text.SetSize(cw, inner)
 		vv.text.ScrollTo(top)
 		vv.dirty = false
+	case vv.rendered < len(vv.items):
+		// A further page: render and wrap only its items.
+		vv.text.SetSize(cw, inner)
+		vv.text.Append(strings.Join(itemLines(th, vv.first, vv.items[vv.rendered:], vv.layout, cw, true), "\n"))
+		vv.rendered = len(vv.items)
 	}
 	vv.text.SetSize(cw, inner)
 	body := vv.text.View()
 	title := decode.SingleLine(vv.key)
 	if vv.first.Type != "" && vv.first.Total >= 0 && len(vv.items) > 0 {
 		title += fmt.Sprintf(" · %s of %s loaded", commas(int64(len(vv.items))), commas(vv.first.Total))
+	}
+	if vv.capped {
+		title += " · limit"
 	}
 	if n := vv.text.Lines(); n > inner {
 		title += fmt.Sprintf(" · lines %d–%d of %d", vv.text.Top()+1, min(vv.text.Top()+inner, n), n)
@@ -304,6 +396,9 @@ func (vv *valueView) render(w, h int) string {
 		lines = append(lines, th.Dim.Render("loading more…"))
 	case vv.err != nil && vv.first.Type != "":
 		lines = append(lines, th.Error.Render("cannot load more: "+errText(vv.err)))
+	case vv.capped && len(lines) < inner:
+		lines = append(lines, th.Dim.Render(fmt.Sprintf("stopped at %s items (%s): the Console reads the rest",
+			commas(int64(len(vv.items))), components.HumanBytes(vv.bytes))))
 	}
 	return components.Frame(th, h, components.Pane{Title: title, Lines: lines, Width: w - 2})
 }

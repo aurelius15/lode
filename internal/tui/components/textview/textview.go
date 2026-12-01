@@ -17,6 +17,9 @@ import (
 
 const wheelLines = 3
 
+// wrap wraps one source line to a width (a var so tests can count calls).
+var wrap = components.Wrap
+
 // Model is a text view.
 type Model struct {
 	text  []string // sanitized source lines
@@ -36,6 +39,18 @@ func (m *Model) SetText(s string) {
 	m.rewrap()
 }
 
+// Append adds the lines of s after the text (s starts a new line) and
+// keeps the scroll position. Only the new lines are made safe and
+// wrapped, so appending page after page costs O(page), not O(text).
+func (m *Model) Append(s string) {
+	add := decode.Lines(strings.TrimRight(s, "\n"))
+	m.text = append(m.text, add...)
+	if m.width > 0 && m.wrapW == m.width {
+		m.lines = appendWrapped(m.lines, add, m.width)
+	}
+	m.clamp()
+}
+
 // Text returns the source text (sanitized).
 func (m *Model) Text() string { return strings.Join(m.text, "\n") }
 
@@ -51,15 +66,20 @@ func (m *Model) rewrap() {
 		return
 	}
 	m.wrapW = m.width
-	m.lines = m.lines[:0]
-	for _, l := range m.text {
+	m.lines = appendWrapped(m.lines[:0], m.text, m.width)
+	m.clamp()
+}
+
+// appendWrapped appends src wrapped to width w to dst.
+func appendWrapped(dst, src []string, w int) []string {
+	for _, l := range src {
 		if l == "" {
-			m.lines = append(m.lines, "")
+			dst = append(dst, "")
 			continue
 		}
-		m.lines = append(m.lines, components.Wrap(l, m.width)...)
+		dst = append(dst, wrap(l, w)...)
 	}
-	m.clamp()
+	return dst
 }
 
 func (m *Model) clamp() {
