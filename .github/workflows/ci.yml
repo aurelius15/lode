@@ -1,5 +1,6 @@
-# CI for lode. Every job calls a Makefile target, so `make ci` (+ `make it`)
-# reproduces it locally. `ci-ok` is the single gate: a PR may be merged only
+# CI for lode. Every job calls a Makefile target, so `make ci` (+ `make it`;
+# goreleaser installed for the release dry run) reproduces it locally.
+# `ci-ok` is the single gate: a PR may be merged only
 # when it is green. See docs/development.md. release.yml calls this
 # workflow on a `v*` tag before goreleaser publishes anything.
 name: CI

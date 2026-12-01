@@ -61,6 +61,11 @@ var Commands = []Doc{
 		Summary:  "print the version",
 		Detail:   "Prints the version, commit, build date, Go version and platform.",
 	},
+	{
+		Synopsis: "lode help",
+		Summary:  "show this help",
+		Detail:   "Prints the usage summary; also -h and --help.",
+	},
 }
 
 // Flags are lode's flags; they may appear anywhere on the command line.

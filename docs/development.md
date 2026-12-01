@@ -20,7 +20,7 @@ How lode is built, tested and shipped. The product spec is
 | `make build` | Build `./lode` with version ldflags |
 | `make test` | Unit tests (miniredis, kfake, teatest goldens) |
 | `make lint` | `golangci-lint` (config in `.golangci.yml`, gofmt + goimports included) |
-| `make ci` | Everything CI checks except integration: `tidy vet lint test race build cross vuln` |
+| `make ci` | Everything CI checks except integration: `tidy vet lint test race build cross vuln release-dry` (the goreleaser check and snapshot run only when goreleaser is installed) |
 | `make tidy` | Fails if `go.mod` / `go.sum` are not tidy |
 | `make race` | Tests with the race detector (cgo on for tests only) |
 | `make cross` | Compile darwin/linux × amd64/arm64 |

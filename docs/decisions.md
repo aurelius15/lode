@@ -1369,7 +1369,7 @@ from it. Newest milestone last.
   fit, lowest first). Order: Flex down to `Min`, then Drop columns, then
   Shrink columns, then Flex down to 4; a drop that frees more than needed
   gives the rest back to the Flex column. Hiding a column beats cutting
-  every row's value. SQL Activity: the query keeps 16 cells and `client`
+  every row's value; the sort column is never hidden. SQL Activity: the query keeps 16 cells and `client`
   (in the side panel anyway) goes first; Redis Activity: the client name
   is the Flex column (10 cells) and `lib` goes first.
 - **The hand-off names the tool it starts.** The tool is looked up in its
@@ -1429,8 +1429,12 @@ from it. Newest milestone last.
   before a tag does. Path filtering was not worth a new action.
 - **`lode --version`** existed since M1 (`version`, `--version`); the
   release build fills version, short commit and date (`lode 0.1.0
-  (abc1234, 2026-12-01) go1.27.4 darwin/arm64`). `go install` builds fall
-  back to the module version.
+  (abc1234, 2026-12-01) go1.27.4 darwin/arm64`). `make build` strips the
+  tag's `v` like goreleaser's `{{ .Version }}`, so both print `0.1.0`.
+  `go install` builds fall back to the module version.
+- **`make ci` covers the release config** through `release-dry`
+  (`goreleaser check` + snapshot) when goreleaser is installed, and says
+  it skipped them otherwise; CI always runs them.
 
 ### Man page
 

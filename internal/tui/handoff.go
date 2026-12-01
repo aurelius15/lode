@@ -128,7 +128,9 @@ func (m *Model) handoffFound(msg handoffFoundMsg) tea.Cmd {
 		return nil
 	}
 	if ws != m.current() || m.switcher != nil {
-		return nil // left meanwhile; nothing was prepared
+		// Left meanwhile; nothing was prepared.
+		ws.SetMessage(msg.tool+" not started: the workspace was left", false)
+		return nil
 	}
 	c, req := ws.Conn(), msg.req
 	ws.SetMessage("starting "+msg.tool+"…", false)

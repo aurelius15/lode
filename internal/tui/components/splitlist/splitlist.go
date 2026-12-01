@@ -62,9 +62,10 @@ type Column struct {
 	// Min is the width the Flex column keeps while Drop and Shrink columns
 	// give way (default 4); only then does it shrink further, down to 4.
 	Min int
-	// Drop hides the column when the columns do not fit even with the
-	// Flex column at Min and every Shrink column at its title: lowest Drop
-	// first; 0 never hides it. Hidden columns take no width and no gap.
+	// Drop hides the column when the columns do not fit with the Flex
+	// column at Min, before any Shrink column shrinks: lowest Drop first;
+	// 0 never hides it, nor is the sort column hidden. Hidden columns take
+	// no width and no gap.
 	Drop int
 }
 
@@ -617,11 +618,11 @@ func (m *Model) widths(cw int) []int {
 }
 
 // nextDrop returns the visible column with the lowest Drop (never the Flex
-// column), or -1.
+// or the sort column, so the sort is always on screen), or -1.
 func (m *Model) nextDrop(ws []int, flex int) int {
 	best := -1
 	for i, c := range m.cols {
-		if c.Drop > 0 && i != flex && ws[i] > 0 && (best < 0 || c.Drop < m.cols[best].Drop) {
+		if c.Drop > 0 && i != flex && i != m.sortCol && ws[i] > 0 && (best < 0 || c.Drop < m.cols[best].Drop) {
 			best = i
 		}
 	}

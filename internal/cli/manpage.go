@@ -166,13 +166,14 @@ var files = [][2]string{
 }
 
 // globalKeys are the bindings shown in every screen's help (SPEC §6.2).
+// u and k depend on the workspace: HAND-OFF describes them.
 func globalKeys() []key.Binding {
 	return []key.Binding{
 		keys.Up, keys.Down, keys.PageUp, keys.PageDown, keys.Top, keys.Bottom,
 		keys.Enter, keys.Esc, keys.Filter, keys.Refresh, keys.Copy, keys.Side,
 		key.NewBinding(key.WithKeys("1", "2", "3", "4"), key.WithHelp("1-4", "go to tab")),
 		keys.NextTab, keys.PrevTab, keys.SortPrev, keys.SortNext, keys.SortDir,
-		keys.Switch, keys.Handoff, keys.Kcat, keys.Home, keys.Help, keys.Cancel, keys.Quit,
+		keys.Switch, keys.Home, keys.Help, keys.Cancel, keys.Quit,
 	}
 }
 

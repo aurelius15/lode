@@ -160,7 +160,7 @@ v1 is feature-complete (SPEC §10):
 ## Development
 
 ```sh
-make ci                # tidy, vet, lint, test, race, build, cross-compile, govulncheck
+make ci                # tidy, vet, lint, test, race, build, cross-compile, govulncheck, goreleaser dry run
 make it                # seed testdata/docker-compose.yml and run the integration tests
 make man               # manpages/lode.1.gz, generated from the CLI's own definitions
 make release-snapshot  # goreleaser: archives, checksums, Homebrew cask in dist/ (no publishing)

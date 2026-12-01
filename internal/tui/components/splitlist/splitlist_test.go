@@ -269,6 +269,12 @@ func TestMinAndDropColumns(t *testing.T) {
 	if ws := m.widths(80); ws[1] != 14 || ws[3] != 32 {
 		t.Fatalf("wide widths %v", ws)
 	}
+	// The sort column stays visible (shrunk instead of hidden).
+	m.SetSort(1, false)
+	if ws := m.widths(40); ws[1] == 0 || ws[3] != 12 {
+		t.Fatalf("sorted by a dropped column: widths %v", ws)
+	}
+	m.SetSort(-1, false)
 	// Narrower than Min with nothing left to drop: Shrink columns, then
 	// the flex column down to 4.
 	if ws := m.widths(20); ws[1] != 0 || ws[2] != len("state") || ws[3] != 5 {
