@@ -56,7 +56,15 @@ func TestAddConnectionSaves(t *testing.T) {
 	m = drive(t, m, typeKeys("redis://localhost:6390/2")...)
 	m = drive(t, m, keyMsg("tab"), keyMsg("tab"))
 	m = drive(t, m, typeKeys("env:LODE_CACHE_DEV_PASSWORD")...)
-	m = drive(t, m, keyMsg("tab"), right, right, ctrlS)
+	m = drive(t, m, keyMsg("tab"), right, right)
+	// Saving writes, re-reads and renames a file: on a busy CI runner that
+	// can take longer than drive's default wait, which would drop the
+	// result and leave the form on "saving…".
+	old := cmdTimeout
+	cmdTimeout = 2 * time.Second
+	t.Cleanup(func() { cmdTimeout = old })
+	m = drive(t, m, ctrlS)
+	cmdTimeout = old
 
 	if m.Home().Adding() {
 		t.Fatalf("form still open:\n%s", view(m))
