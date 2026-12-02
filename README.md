@@ -14,12 +14,10 @@ Terminal UI for MySQL, MariaDB, PostgreSQL, Redis/Valkey and Apache Kafka — pi
 
 ## Install
 
-The repository is private: every option needs read access to it, and Homebrew and `go install` use your SSH key on GitHub.
-
 **Homebrew** (macOS, Linux) — the repository is its own tap; the formula builds from source with Go:
 
 ```sh
-brew tap aurelius15/lode git@github.com:aurelius15/lode.git
+brew tap aurelius15/lode https://github.com/aurelius15/lode
 brew install aurelius15/lode/lode          # latest release
 brew install --HEAD aurelius15/lode/lode   # main
 ```
@@ -27,12 +25,10 @@ brew install --HEAD aurelius15/lode/lode   # main
 **Go** 1.27.4+:
 
 ```sh
-GOPRIVATE=github.com/aurelius15/* go install github.com/aurelius15/lode/cmd/lode@latest
+go install github.com/aurelius15/lode/cmd/lode@latest
 ```
 
-(git must reach GitHub over SSH: `git config --global url."git@github.com:".insteadOf "https://github.com/"`.)
-
-**Release archives**: `gh release download <tag> --repo aurelius15/lode` fetches `lode_<version>_<os>_<arch>.tar.gz` for darwin / linux × arm64 / amd64 and `checksums.txt`; put `lode` on your `PATH` (`manpages/lode.1.gz` goes to a `man1` directory). On macOS, a binary downloaded with a browser is quarantined: `xattr -d com.apple.quarantine lode`.
+**Release archives**: the [latest release](https://github.com/aurelius15/lode/releases/latest) has `lode_<version>_<os>_<arch>.tar.gz` for darwin / linux × arm64 / amd64 and `checksums.txt` (`shasum -a 256 -c checksums.txt --ignore-missing`); put `lode` on your `PATH` (`manpages/lode.1.gz` goes to a `man1` directory). On macOS, a binary downloaded with a browser is quarantined: `xattr -d com.apple.quarantine lode`.
 
 **From a clone**: `make install` (binary and man page under `PREFIX`, default `/usr/local`; needs Go, `CGO_ENABLED=0`).
 
@@ -176,4 +172,8 @@ make demo              # re-record docs/demo.gif with vhs
 go test ./internal/tui/... -run Golden -update   # refresh golden files
 ```
 
-CI runs the same targets on every pull request; the `ci-ok` check gates merges. Workflow, CI jobs and conventions: [docs/development.md](docs/development.md); releasing: [docs/releasing.md](docs/releasing.md). The product spec is [SPEC.md](SPEC.md) and the choices made along the way are in [docs/decisions.md](docs/decisions.md).
+CI runs the same targets on every pull request; the `ci-ok` check gates merges. Contributing: [CONTRIBUTING.md](CONTRIBUTING.md); workflow, CI jobs and conventions: [docs/development.md](docs/development.md); releasing: [docs/releasing.md](docs/releasing.md). The product spec is [SPEC.md](SPEC.md) and the choices made along the way are in [docs/decisions.md](docs/decisions.md). Report security issues privately, as [SECURITY.md](SECURITY.md) describes, not in a public issue.
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,67 @@
+name: Bug report
+description: Something in lode does not work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Leave real hosts, user names and passwords out of this report. For a
+        security issue (a leaked secret, read-only mode bypassed), use
+        [private vulnerability reporting](https://github.com/aurelius15/lode/security/advisories/new) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Keys pressed, the tab and the connection type. A config snippet with example hosts helps.
+      placeholder: |
+        1. lode my-conn --tab query
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: lode version
+      description: Output of `lode --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Engine
+      multiple: true
+      options:
+        - PostgreSQL
+        - MySQL
+        - MariaDB
+        - Redis / Valkey (standalone)
+        - Redis / Valkey (cluster)
+        - Kafka
+        - Not engine-specific
+    validations:
+      required: true
+  - type: input
+    id: engine-version
+    attributes:
+      label: Engine version
+      placeholder: e.g. PostgreSQL 17.2, Kafka 3.9 (MSK)
+  - type: input
+    id: platform
+    attributes:
+      label: OS and terminal
+      placeholder: e.g. macOS 26.1 arm64, Ghostty 1.2 / Ubuntu 24.04, tmux in GNOME Terminal
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Debug log
+      description: The relevant lines of `~/.local/state/lode/debug.log` from a run with `--debug`. It never contains passwords; check it for host names.
+      render: text

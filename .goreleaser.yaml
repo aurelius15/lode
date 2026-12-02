@@ -36,8 +36,7 @@ archives:
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     files:
       - README.md
-      # Picked up once the repository has a licence (docs/releasing.md).
-      - LICENSE*
+      - LICENSE
       - src: manpages/lode.1.gz
         dst: manpages
         strip_parent: true
@@ -61,6 +60,6 @@ release:
   prerelease: auto
   draft: false
 
-# No Homebrew cask: the repository is private, and Homebrew downloads
-# release assets anonymously (404). Formula/lode.rb in this repository
-# builds from source over SSH instead (docs/releasing.md).
+# No Homebrew cask: the archives are not signed or notarized, so macOS
+# would quarantine a cask's binary. Formula/lode.rb in this repository
+# builds from source instead (docs/releasing.md).

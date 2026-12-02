@@ -1,7 +1,7 @@
-# Homebrew formula for lode. The repository is private, so it is its own
-# tap and the source is fetched over SSH with your own GitHub access:
+# Homebrew formula for lode. The repository is its own tap; the formula
+# fetches the tagged source and builds it with Go:
 #
-#   brew tap aurelius15/lode git@github.com:aurelius15/lode.git
+#   brew tap aurelius15/lode https://github.com/aurelius15/lode
 #   brew install aurelius15/lode/lode          # the release below
 #   brew install --HEAD aurelius15/lode/lode   # main
 #
@@ -11,8 +11,9 @@
 class Lode < Formula
   desc "Terminal UI for MySQL, MariaDB, PostgreSQL, Redis/Valkey and Kafka"
   homepage "https://github.com/aurelius15/lode"
-  url "ssh://git@github.com/aurelius15/lode.git", tag: "v0.2.0", using: :git
-  head "ssh://git@github.com/aurelius15/lode.git", branch: "main", using: :git
+  url "https://github.com/aurelius15/lode.git", tag: "v0.2.0"
+  license "MIT"
+  head "https://github.com/aurelius15/lode.git", branch: "main"
 
   depends_on "go" => :build
 

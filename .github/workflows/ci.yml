@@ -109,11 +109,13 @@ jobs:
         if: always()
         run: make it-down
 
-  # macOS is the primary platform but runner minutes cost 10x on private
-  # repos, so it runs on main (after merge) and on demand, not on every PR.
+  # macOS is the primary platform. Its runner minutes cost 10x on private
+  # repositories, so while the repository is private it runs only on main
+  # (after merge) and on demand; once it is public (free runners) it runs on
+  # every PR too.
   macos:
     name: macos
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' || !github.event.repository.private
     runs-on: macos-latest
     timeout-minutes: 15
     steps:

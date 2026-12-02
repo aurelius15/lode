@@ -1,5 +1,5 @@
 # Release: pushing a `v*` tag on a commit of main runs the full CI
-# (ci.yml), then goreleaser publishes the (private) GitHub release:
+# (ci.yml), then goreleaser publishes the GitHub release:
 # archives, checksums, changelog. Homebrew installs come from
 # Formula/lode.rb, which must name the tag. See docs/releasing.md.
 name: Release

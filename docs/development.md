@@ -53,16 +53,18 @@ command.
 | `cross` | every PR and `main` | `make cross`, then `make release-check release-snapshot` (goreleaser; own job so it runs in parallel) |
 | `race` | every PR and `main` | `make race` (own job so it runs in parallel) |
 | `integration` | every PR and `main` | `make it` against the compose stack (Postgres 17, MySQL 8.4, MariaDB 11.4, Redis 7.4, Valkey 8, Redis cluster, Kafka 3.9) |
-| `macos` | `main` and manual runs | `make vet test build` on macOS (10× runner cost, so not per PR) |
+| `macos` | `main`, manual runs, and every PR once the repository is public | `make vet test build` on macOS (10× runner cost while private, so not per PR then) |
 | `ci-ok` | always | Gate: fails unless every job above passed or was skipped |
 
 Releases run [.github/workflows/release.yml](../.github/workflows/release.yml)
 on a pushed `v*` tag: the tag must be on `main`, the whole CI above runs
 on it, then goreleaser publishes. See [releasing.md](releasing.md).
 
-**`ci-ok` is the merge gate.** The repository's plan has no branch
-protection, so nothing enforces it: never merge a PR whose `ci-ok` is not
-green. New pushes to a PR cancel its older runs.
+**`ci-ok` is the merge gate.** Never merge a PR whose `ci-ok` is not
+green. A private repository on the free plan has no branch protection, so
+until the repository is public and its `main` ruleset requires `ci-ok`
+([releasing.md](releasing.md#repository-settings)), nothing enforces it.
+New pushes to a PR cancel its older runs.
 
 ## Milestone workflow
 

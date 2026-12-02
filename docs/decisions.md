@@ -1520,3 +1520,49 @@ from it. Newest milestone last.
   written through the link, which stays a link.
 - **After saving** the config is reloaded and re-checked like `r`, the
   filter is cleared and the new connection selected.
+
+## After v0.2.0 — public repository
+
+- **The repository goes public under MIT** (owner's decision; supersedes
+  M8's "private repository"). MIT matches the Charm libraries lode is
+  built on; every dependency is MIT, BSD or Apache-2.0 except the MySQL
+  driver (MPL-2.0, file-level copyleft on the driver's own files, which
+  lode uses unmodified). Release archives now ship `LICENSE` (named
+  explicitly in `.goreleaser.yaml`, so a missing file fails the build
+  instead of shipping without one).
+- **History is published as it is.** It was scanned for secrets (every
+  commit on every branch: only the compose test password and example
+  hosts). Rewriting authors would not hide them: GitHub keeps the pull
+  request refs, so only a new repository would, at the cost of the PR
+  history. Merged branches are deleted before the switch; new commits use
+  the owner's GitHub noreply address.
+- **Homebrew: the same source formula, over HTTPS.** `Formula/lode.rb`
+  fetches `https://github.com/aurelius15/lode.git` (tag / `main`) instead
+  of `ssh://`, declares `license "MIT"`, and the tap is added with the
+  HTTPS URL. It stays a source build in this repository rather than a
+  goreleaser cask in a separate tap: the archives are not signed or
+  notarized, so a cask's binary would be quarantined by macOS, and a
+  separate tap needs a token. Options for later are in
+  [releasing.md](releasing.md#notes).
+- **`go install` needs no setup**: the module is served by the public Go
+  module proxy, so `GOPRIVATE` and the SSH `insteadOf` rule are gone from
+  the docs.
+- **macOS CI on every PR once public.** The `macos` job's condition is
+  `github.event_name != 'pull_request' || !github.event.repository.private`:
+  macOS minutes cost 10x on a private repository but nothing on a public
+  one, so the switch needs no workflow change.
+- **Community files**: `CONTRIBUTING.md` (setup, `make ci` / `make it`,
+  goldens, conventions), `SECURITY.md` (GitHub private vulnerability
+  reporting, scope: credentials, read-only mode, hand-off),
+  issue templates for bugs and features (blank issues off, security
+  reports sent to the advisory form), and `.github/dependabot.yml`
+  (weekly, grouped: Go modules and GitHub Actions). Dependabot only bumps
+  versions of existing dependencies, so SPEC §3 still governs new ones.
+- **The `ci-ok` gate becomes enforceable**: a public repository on the
+  free plan has rulesets, so `main` requires a PR and the `ci-ok` check
+  (no approvals, so autonomous merges keep working). The settings are in
+  [releasing.md](releasing.md#repository-settings).
+- **v0.2.0 has no GitHub release.** Its release run stopped because the
+  `macos` CI job never got a runner (no steps ran; cancelled at its
+  15-minute timeout), so goreleaser was skipped. The first public release
+  is v0.2.1, which also carries the licence.
