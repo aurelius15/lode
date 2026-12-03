@@ -57,14 +57,15 @@ func TestAddConnectionSaves(t *testing.T) {
 	m = drive(t, m, keyMsg("tab"), keyMsg("tab"))
 	m = drive(t, m, typeKeys("env:LODE_CACHE_DEV_PASSWORD")...)
 	m = drive(t, m, keyMsg("tab"), right, right)
-	// Saving writes, re-reads and renames a file: on a busy CI runner that
-	// can take longer than drive's default wait, which would drop the
-	// result and leave the form on "saving…".
-	old := cmdTimeout
-	cmdTimeout = 2 * time.Second
-	t.Cleanup(func() { cmdTimeout = old })
-	m = drive(t, m, ctrlS)
-	cmdTimeout = old
+	// Saving fsyncs the config file, which can take longer than drive
+	// waits for a command (F_FULLFSYNC on macOS runners): run the save
+	// to completion, then let drive apply its result.
+	nm, cmd := m.Update(ctrlS)
+	m = nm.(Model)
+	if cmd == nil {
+		t.Fatal("ctrl+s started no save")
+	}
+	m = drive(t, m, cmd())
 
 	if m.Home().Adding() {
 		t.Fatalf("form still open:\n%s", view(m))
