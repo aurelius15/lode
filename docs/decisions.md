@@ -1562,7 +1562,5 @@ from it. Newest milestone last.
   free plan has rulesets, so `main` requires a PR and the `ci-ok` check
   (no approvals, so autonomous merges keep working). The settings are in
   [releasing.md](releasing.md#repository-settings).
-- **v0.2.0 has no GitHub release.** Its release run stopped because the
-  `macos` CI job never got a runner (no steps ran; cancelled at its
-  15-minute timeout), so goreleaser was skipped. The first public release
-  is v0.2.1, which also carries the licence.
+- **v0.2.1 is the first public release.** Tags up to v0.2.0 predate the
+  licence, so their archives carry none.

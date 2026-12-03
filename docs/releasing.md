@@ -86,9 +86,8 @@ In the web UI:
   contributors" for fork pull requests; workflow token read-only.
 - *Settings → General → Social preview*: a frame of [demo.gif](demo.gif).
 
-The repository was private through v0.2.0. v0.2.0 is a tag without a
-GitHub release (its release run stopped when the macOS CI job never got a
-runner); v0.2.1 is the first public release.
+The repository was private through v0.2.0; tags up to v0.2.0 predate the
+licence, so their archives carry none. v0.2.1 is the first public release.
 
 ## Cutting a release
 
