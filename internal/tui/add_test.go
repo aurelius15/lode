@@ -56,7 +56,16 @@ func TestAddConnectionSaves(t *testing.T) {
 	m = drive(t, m, typeKeys("redis://localhost:6390/2")...)
 	m = drive(t, m, keyMsg("tab"), keyMsg("tab"))
 	m = drive(t, m, typeKeys("env:LODE_CACHE_DEV_PASSWORD")...)
-	m = drive(t, m, keyMsg("tab"), right, right, ctrlS)
+	m = drive(t, m, keyMsg("tab"), right, right)
+	// Saving fsyncs the config file, which can take longer than drive
+	// waits for a command (F_FULLFSYNC on macOS runners): run the save
+	// to completion, then let drive apply its result.
+	nm, cmd := m.Update(ctrlS)
+	m = nm.(Model)
+	if cmd == nil {
+		t.Fatal("ctrl+s started no save")
+	}
+	m = drive(t, m, cmd())
 
 	if m.Home().Adding() {
 		t.Fatalf("form still open:\n%s", view(m))
