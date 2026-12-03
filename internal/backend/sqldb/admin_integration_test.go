@@ -228,15 +228,25 @@ func TestIntegrationAdminCancel(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("Cancel did not stop the statement")
 		}
-		// The session survives: it is still listed (idle) by its id.
-		ss, err := admin.Activity(ctx, true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if i := findID(ss, id); i < 0 {
-			t.Fatalf("session %s gone after cancel: %+v", id, ss)
-		} else if st := ss[i].State; st != "idle" && st != "Sleep" {
-			t.Errorf("session %s after cancel: %+v", id, ss[i])
+		// The session survives: it is still listed by its id and goes idle.
+		// MariaDB can show the killed statement ("Query · Writing to net")
+		// for a moment after the client got the error, so let it settle.
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			ss, err := admin.Activity(ctx, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			i := findID(ss, id)
+			if i < 0 {
+				t.Fatalf("session %s gone after cancel: %+v", id, ss)
+			}
+			if st := ss[i].State; st == "idle" || st == "Sleep" {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Errorf("session %s after cancel: %+v", id, ss[i])
+				break
+			}
 		}
 
 		// Terminate a second sleeper.
