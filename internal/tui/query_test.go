@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -346,6 +347,60 @@ func TestQueryExport(t *testing.T) {
 	}
 }
 
+// TestQueryExportFormatChoice: tab in the export dialog cycles CSV → JSON
+// lines → JSON, the default name's extension follows, and e starts at the
+// format of the last export.
+func TestQueryExportFormatChoice(t *testing.T) {
+	home := t.TempDir()
+	m := queryModel(t, Options{HomeDir: home}, "billing-dev")
+	m = run(t, m, "select * from users")
+	m = drive(t, m, keyMsg("esc"), keyMsg("e"))
+	if v := view(m); !strings.Contains(v, "format  ◂ CSV ▸") || !strings.Contains(v, "tab format") {
+		t.Fatalf("dialog:\n%s", v)
+	}
+	tab := tea.KeyMsg{Type: tea.KeyTab}
+	m = drive(t, m, tab)
+	if v := view(m); !strings.Contains(v, "◂ JSON lines ▸") || !strings.Contains(v, "billing-dev-20261130-182451.jsonl") {
+		t.Fatalf("tab once:\n%s", v)
+	}
+	m = drive(t, m, tab)
+	if v := view(m); !strings.Contains(v, "◂ JSON ▸") || !strings.Contains(v, "billing-dev-20261130-182451.json ") {
+		t.Fatalf("tab twice:\n%s", v)
+	}
+	m = drive(t, m, keyMsg("enter"))
+	if v := view(m); !strings.Contains(v, "exported 120 rows to ~/Downloads/billing-dev-20261130-182451.json") {
+		t.Fatalf("status:\n%s", v)
+	}
+	data, err := os.ReadFile(filepath.Join(home, "Downloads", "billing-dev-20261130-182451.json"))
+	if err != nil || !json.Valid(data) || !strings.HasPrefix(string(data), "[\n  {\n    \"id\": 1,\n    \"email\": \"user1@example.com\"") {
+		t.Fatalf("json: %v\n%.300s", err, data)
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal(data, &rows); err != nil || len(rows) != 120 {
+		t.Fatalf("rows: %v %d", err, len(rows))
+	}
+	// e now starts at JSON; a typed name keeps its extension when the
+	// format changes.
+	m = drive(t, m, keyMsg("e"))
+	if v := view(m); !strings.Contains(v, "◂ JSON ▸") {
+		t.Fatalf("remembered format:\n%s", v)
+	}
+	m = drive(t, m, tea.KeyMsg{Type: tea.KeyCtrlU}, paste("~/out/users.txt"), tea.KeyMsg{Type: tea.KeyShiftTab})
+	if v := view(m); !strings.Contains(v, "◂ JSON lines ▸") || !strings.Contains(v, "~/out/users.txt") {
+		t.Fatalf("typed name:\n%s", v)
+	}
+	m = drive(t, m, keyMsg("enter"))
+	data, err = os.ReadFile(filepath.Join(home, "out", "users.txt"))
+	if err != nil || !strings.HasPrefix(string(data), `{"id":1,"email":"user1@example.com"`) {
+		t.Fatalf("jsonl: %v\n%.300s", err, data)
+	}
+	// A cancelled dialog does not change the remembered format.
+	m = drive(t, m, keyMsg("e"), tab, keyMsg("esc"), keyMsg("e"))
+	if v := view(m); !strings.Contains(v, "◂ JSON lines ▸") {
+		t.Fatalf("after cancel:\n%s", v)
+	}
+}
+
 // TestQueryViewFitsTerminal extends TestViewFitsTerminal to the Query tab:
 // every state renders exactly the terminal size, with colours on. States
 // are checked as they are reached because workspaces are shared between
@@ -412,7 +467,7 @@ func TestQueryCancelDropsPreviousResult(t *testing.T) {
 	m = run(t, m, "select * from orders")
 	next, _ := m.Update(keyMsg("ctrl+c"))
 	m = drive(t, next.(Model), keyMsg("esc"), keyMsg("e"))
-	if v := view(m); !strings.Contains(v, "no rows to export") || strings.Contains(v, "Export as CSV") {
+	if v := view(m); !strings.Contains(v, "no rows to export") || strings.Contains(v, "Export result") {
 		t.Fatalf("export after cancel:\n%s", v)
 	}
 }

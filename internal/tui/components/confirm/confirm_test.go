@@ -81,6 +81,48 @@ func TestInput(t *testing.T) {
 	}
 }
 
+func TestChoices(t *testing.T) {
+	m := New(theme.New(), Options{Kind: Input, Title: "Export result", Value: "~/x.csv", Verb: "export",
+		Choices: []string{"CSV", "JSON lines", "JSON"}, Choice: 1, ChoiceName: "format"})
+	m.Focus()
+	if m.Choice() != 1 {
+		t.Fatalf("initial choice %d", m.Choice())
+	}
+	v := ansi.Strip(m.View(100))
+	for _, want := range []string{"format  ◂ JSON lines ▸", "> ~/x.csv", "tab format · enter export · esc cancel"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("view lacks %q:\n%s", want, v)
+		}
+	}
+	shiftTab := tea.KeyMsg{Type: tea.KeyShiftTab}
+	tab := tea.KeyMsg{Type: tea.KeyTab}
+	for _, step := range []struct {
+		k    tea.KeyMsg
+		want int
+	}{{tab, 2}, {tab, 0}, {shiftTab, 2}, {shiftTab, 1}} {
+		if r := keys(&m, step.k); r != None || m.Choice() != step.want {
+			t.Fatalf("%s: %v, choice %d, want %d", step.k, r, m.Choice(), step.want)
+		}
+	}
+	if m.Value() != "~/x.csv" {
+		t.Fatalf("tab changed the value: %q", m.Value())
+	}
+	m.SetValue("~/x.jsonl")
+	if r := keys(&m, enter); r != Confirmed || m.Value() != "~/x.jsonl" || m.Choice() != 1 {
+		t.Fatalf("enter: %v %q %d", r, m.Value(), m.Choice())
+	}
+	// An out-of-range Choice starts at the first option; without choices
+	// tab is ordinary input and no choice line is drawn.
+	if o := New(theme.New(), Options{Choices: []string{"a"}, Choice: 5}); o.Choice() != 0 {
+		t.Fatalf("out of range choice %d", o.Choice())
+	}
+	plain := New(theme.New(), Options{Kind: Input, Value: "x"})
+	plain.Focus()
+	if r := keys(&plain, tab); r != None || plain.Choice() != 0 || strings.Contains(ansi.Strip(plain.View(80)), "◂") {
+		t.Fatalf("no choices: %v\n%s", r, plain.View(80))
+	}
+}
+
 func TestViewFits(t *testing.T) {
 	m := New(theme.New(), Options{Title: strings.Repeat("long title ", 20), Body: []string{strings.Repeat("x", 300), "line\x1b[2Jclear"}})
 	for _, w := range []int{40, 78, 118, 198} {

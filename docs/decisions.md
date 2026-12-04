@@ -509,7 +509,8 @@ from it. Newest milestone last.
   but are never written.
 - Starting a statement drops the previous result, so `y`, `enter` and
   `e` / `E` never act on old rows while it runs or after it is cancelled.
-- **Export:** `e` CSV, `E` JSON lines, through a path prompt (the `confirm`
+- **Export:** `e` CSV, `E` JSON lines (after v0.3.0 one dialog with a
+  format choice, see the end of this file), through a path prompt (the `confirm`
   component's input kind) defaulting to
   `~/Downloads/<conn>-<YYYYMMDD-HHMMSS>.csv|.jsonl`; `~` is expanded,
   missing directories are created (0700), files are created 0600 and
@@ -1597,3 +1598,22 @@ from it. Newest milestone last.
 - **The add form** shows `username` for every type: optional for SQL and
   Redis (between `url` and `password`), required for Kafka plain / scram.
   It is never masked and may be a plain name.
+
+## After v0.3.0 — export format choice
+
+- **One export dialog with a format choice.** `e` used to export CSV and
+  `E` JSON lines, and the hint bar's `e/E export` hid which was which. The
+  Query tab's export dialog (title `Export result`) now has a
+  `format  ◂ CSV ▸` line above the path: `tab` / `shift+tab` cycle CSV →
+  JSON lines → JSON. The `confirm` component gained the choice
+  (`Options.Choices`, `Choice`, `ChoiceName`) for any dialog kind, drawn
+  like the form's choice fields; `←` `→` stay with the path's text cursor.
+- **The extension follows the format** only while the path ends in the
+  previous format's extension (`.csv` ↔ `.jsonl` ↔ `.json`); a name the
+  user typed with another extension is kept as it is.
+- **`e` starts at the last exported format** (CSV until something is
+  exported; per Query tab, in memory, a cancelled dialog does not count),
+  so a JSON user presses `tab` once. `E` stays and starts at JSON lines.
+- **JSON** is one array of the same row objects as JSON lines (same
+  value rules), indented by two spaces, one element per row, `[]` for no
+  rows, written row by row like the other formats.

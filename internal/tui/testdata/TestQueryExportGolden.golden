@@ -9,15 +9,15 @@
 │                                                                                                                      │
 │                                                                                                                      │
 ├ result · 120 rows ·╭────────────────────────────────────────────────────────────────────────────╮────────────────────┤
-│    id  email       │  Export as CSV                                                             │                    │
+│    id  email       │  Export result                                                             │                    │
 │ ▸   1  user1@exampl│                                                                            │                    │
 │     2  user2@exampl│  120 rows of orders-prod.                                                  │                    │
 │     3  user3@exampl│                                                                            │                    │
-│     4  user4@exampl│  > ~/Downloads/orders-prod-20261130-182451.csv                             │                    │
-│     5  user5@exampl│                                                                            │                    │
-│     6  user6@exampl│  enter export · esc cancel                                                 │                    │
-│     7  user7@exampl╰────────────────────────────────────────────────────────────────────────────╯                    │
-│     8  user8@example.com    User 8    {"plan": "free", "age": 28, "langs": ["…  0xdeadbeef08                         │
+│     4  user4@exampl│  format  ◂ CSV ▸                                                           │                    │
+│     5  user5@exampl│  > ~/Downloads/orders-prod-20261130-182451.csv                             │                    │
+│     6  user6@exampl│                                                                            │                    │
+│     7  user7@exampl│  tab format · enter export · esc cancel                                    │                    │
+│     8  user8@exampl╰────────────────────────────────────────────────────────────────────────────╯                    │
 │     9  user9@example.com    User 9    {"plan": "free", "age": 29, "langs": ["…  avatar-9                             │
 │    10  user10@example.com   User 10   {"plan": "free", "age": 30, "langs": ["…  NULL                                 │
 │    11  user11@example.com   User 11   {"plan": "free", "age": 31, "langs": ["…  NULL                                 │

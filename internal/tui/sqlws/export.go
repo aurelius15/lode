@@ -13,34 +13,65 @@ import (
 	"github.com/aurelius15/lode/internal/export"
 )
 
-// exportFormat is a Query-tab export format (SPEC §6.4).
+// exportFormat is a Query-tab export format (SPEC §6.4), in the order
+// the export dialog's format choice cycles through them.
 type exportFormat int
 
 const (
 	formatCSV exportFormat = iota
 	formatJSONL
+	formatJSON
+	numFormats
 )
 
 func (f exportFormat) ext() string {
-	if f == formatJSONL {
+	switch f {
+	case formatJSONL:
 		return "jsonl"
+	case formatJSON:
+		return "json"
 	}
 	return "csv"
 }
 
 func (f exportFormat) String() string {
-	if f == formatJSONL {
+	switch f {
+	case formatJSONL:
 		return "JSON lines"
+	case formatJSON:
+		return "JSON"
 	}
 	return "CSV"
+}
+
+// formatNames are the export dialog's choices, indexed by exportFormat.
+func formatNames() []string {
+	names := make([]string, numFormats)
+	for f := range numFormats {
+		names[f] = f.String()
+	}
+	return names
+}
+
+// withExt swaps path's extension for to's when it is from's, so a format
+// change in the dialog follows the default name but keeps any other
+// name the user typed.
+func withExt(path string, from, to exportFormat) string {
+	if base, ok := strings.CutSuffix(path, "."+from.ext()); ok {
+		return base + "." + to.ext()
+	}
+	return path
 }
 
 // writeExport writes rs to a new file at path (see export.WriteFile: 0600,
 // never overwriting).
 func writeExport(path string, f exportFormat, rs *sqldb.ResultSet) error {
 	return export.WriteFile(path, func(w io.Writer) error {
-		if f == formatJSONL {
+		switch f {
+		case formatJSONL:
 			return writeJSONL(w, rs)
+		case formatJSON:
+			return writeJSON(w, rs)
 		}
 		return writeCSV(w, rs)
 	})
@@ -97,12 +128,48 @@ func writeCSV(w io.Writer, rs *sqldb.ResultSet) error {
 	return nil
 }
 
-// writeJSONL writes one JSON object per row with the columns in result
-// order (a repeated column name gets a _2, _3 … suffix). NULL is null,
-// numbers and booleans are JSON numbers and booleans (NUMERIC / DECIMAL
-// text too, unchanged), JSON columns are embedded as JSON, binary values
-// that are not text are 0x… hex strings, everything else is a string.
+// writeJSONL writes one JSON object per row (see rowObjects), one per
+// line.
 func writeJSONL(w io.Writer, rs *sqldb.ResultSet) error {
+	return rowObjects(rs, func(obj []byte) error {
+		_, err := w.Write(append(obj, '\n'))
+		return err
+	})
+}
+
+// writeJSON writes one JSON array of the row objects (see rowObjects),
+// indented by two spaces; "[]" without rows.
+func writeJSON(w io.Writer, rs *sqldb.ResultSet) error {
+	if len(rs.Rows) == 0 {
+		_, err := io.WriteString(w, "[]\n")
+		return err
+	}
+	var buf bytes.Buffer
+	sep := "[\n  "
+	err := rowObjects(rs, func(obj []byte) error {
+		buf.Reset()
+		buf.WriteString(sep)
+		sep = ",\n  "
+		if err := json.Indent(&buf, obj, "  ", "  "); err != nil {
+			return err
+		}
+		_, err := w.Write(buf.Bytes())
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(w, "\n]\n")
+	return err
+}
+
+// rowObjects calls emit with each row as a compact JSON object, columns in
+// result order (a repeated column name gets a _2, _3 … suffix). NULL is
+// null, numbers and booleans are JSON numbers and booleans (NUMERIC /
+// DECIMAL text too, unchanged), JSON columns are embedded as JSON, binary
+// values that are not text are 0x… hex strings, everything else is a
+// string. The slice is reused after emit returns.
+func rowObjects(rs *sqldb.ResultSet, emit func(obj []byte) error) error {
 	keys := make([][]byte, len(rs.Fields))
 	seen := map[string]int{}
 	for i, f := range rs.Fields {
@@ -136,8 +203,8 @@ func writeJSONL(w io.Writer, rs *sqldb.ResultSet) error {
 			}
 			b = append(b, jv...)
 		}
-		b = append(b, '}', '\n')
-		if _, err := w.Write(b); err != nil {
+		b = append(b, '}')
+		if err := emit(b); err != nil {
 			return err
 		}
 	}

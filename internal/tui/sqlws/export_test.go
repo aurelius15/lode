@@ -75,6 +75,56 @@ func TestWriteJSONL(t *testing.T) {
 	}
 }
 
+func TestWriteJSON(t *testing.T) {
+	var b bytes.Buffer
+	if err := writeJSON(&b, sampleResult()); err != nil {
+		t.Fatal(err)
+	}
+	if !json.Valid(b.Bytes()) {
+		t.Fatalf("not valid JSON:\n%s", b.String())
+	}
+	// Same values as JSON lines, as one indented array.
+	var jl bytes.Buffer
+	if err := writeJSONL(&jl, sampleResult()); err != nil {
+		t.Fatal(err)
+	}
+	want := "[" + strings.Join(strings.Split(strings.TrimSuffix(jl.String(), "\n"), "\n"), ",") + "]"
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, b.Bytes()); err != nil || compact.String() != want {
+		t.Fatalf("values differ from JSON lines:\n got %s\nwant %s", compact.String(), want)
+	}
+	head := "[\n  {\n    \"id\": 1,\n    \"note\": \"plain\",\n    \"doc\": {\n      \"a\": [\n        1,\n"
+	if got := b.String(); !strings.HasPrefix(got, head) || !strings.HasSuffix(got, "\n  }\n]\n") {
+		t.Fatalf("layout:\n%s", got)
+	}
+
+	b.Reset()
+	if err := writeJSON(&b, &sqldb.ResultSet{Fields: []sqldb.Field{{Name: "id", Type: "INT8"}}}); err != nil || b.String() != "[]\n" {
+		t.Fatalf("no rows: %v %q", err, b.String())
+	}
+}
+
+func TestWithExt(t *testing.T) {
+	for _, c := range []struct {
+		path     string
+		from, to exportFormat
+		want     string
+	}{
+		{"~/Downloads/c-1.csv", formatCSV, formatJSONL, "~/Downloads/c-1.jsonl"},
+		{"~/Downloads/c-1.jsonl", formatJSONL, formatJSON, "~/Downloads/c-1.json"},
+		{"~/Downloads/c-1.json", formatJSON, formatCSV, "~/Downloads/c-1.csv"},
+		{"~/out/users.txt", formatCSV, formatJSON, "~/out/users.txt"},
+		{"~/out/users.json", formatJSONL, formatCSV, "~/out/users.json"},
+	} {
+		if got := withExt(c.path, c.from, c.to); got != c.want {
+			t.Errorf("withExt(%q, %v, %v) = %q, want %q", c.path, c.from, c.to, got, c.want)
+		}
+	}
+	if got := formatNames(); strings.Join(got, ",") != "CSV,JSON lines,JSON" {
+		t.Errorf("formatNames = %q", got)
+	}
+}
+
 func TestWriteExportFile(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "new", "dir")
 	path := filepath.Join(dir, "out.csv")

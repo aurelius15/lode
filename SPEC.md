@@ -221,7 +221,7 @@ Same four tabs for all three engines; engine differences live in the backend dia
 │ ▸ paid      18234                                                                    │
 │   pending   1203                                                                     │
 └──────────────────────────────────────────────────────────────────────────────────────┘
- ctrl+r run · ctrl+p/n history · esc results · enter row view · e export CSV
+ ctrl+r run · ctrl+p/n history · esc results · enter row view · e export csv/json
 ```
 
 - Editor (bubbles `textarea`) on top, result grid below; `esc` moves focus editor → grid, `i` returns to the editor.
@@ -230,7 +230,7 @@ Same four tabs for all three engines; engine differences live in the backend dia
 - Non-row statements show "N rows affected".
 - Grid: horizontal + vertical scroll, column width auto-fit with a max (truncate with `…`), NULL rendered dim as `NULL`.
 - `enter` on a row → **record view**: vertical `column: value` list, full values, JSON pretty-printed. Essential for wide tables.
-- `e` export current result to CSV (path prompt, default `~/Downloads/<conn>-<timestamp>.csv`); `E` exports JSON lines.
+- `e` export current result (path prompt with a format choice, `tab` cycles CSV / JSON lines / JSON; default `~/Downloads/<conn>-<timestamp>.csv`, the extension follows the format). `e` starts at the last format used, `E` at JSON lines.
 - History: per connection, persisted to `~/.local/state/lode/history/<conn>.sql`, last 500 entries.
 
 **Tab 3 — Activity** (auto-refresh every `refresh`, like witr's processes tab)

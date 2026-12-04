@@ -8,6 +8,9 @@
 //     terminating sessions); `enter` confirms, `esc` cancels.
 //   - Input: a one-line value such as a file path; `enter` confirms a
 //     non-empty value, `esc` cancels.
+//
+// Any kind can carry a choice (Options.Choices, such as an export format):
+// `tab` / `shift+tab` pick the next / previous option.
 package confirm
 
 import (
@@ -59,14 +62,21 @@ type Options struct {
 	Value string
 	// Danger draws the box in the error colour.
 	Danger bool
+	// Choices, when set, add a `◂ option ▸` line that tab / shift+tab
+	// cycle; Choice is the initially selected index.
+	Choices []string
+	Choice  int
+	// ChoiceName labels the choice line and its key hint ("format").
+	ChoiceName string
 }
 
 // Model is an open dialog.
 type Model struct {
-	theme *theme.Theme
-	opts  Options
-	input textinput.Model
-	err   string
+	theme  *theme.Theme
+	opts   Options
+	input  textinput.Model
+	choice int
+	err    string
 }
 
 // minWidth is the narrowest box content.
@@ -76,6 +86,13 @@ const minWidth = 36
 func New(t *theme.Theme, o Options) Model {
 	if o.Verb == "" {
 		o.Verb = "confirm"
+	}
+	if o.ChoiceName == "" {
+		o.ChoiceName = "option"
+	}
+	choice := 0
+	if o.Choice > 0 && o.Choice < len(o.Choices) {
+		choice = o.Choice
 	}
 	ti := textinput.New()
 	ti.Prompt = "> "
@@ -87,7 +104,7 @@ func New(t *theme.Theme, o Options) Model {
 		ti.SetValue(o.Value)
 		ti.CursorEnd()
 	}
-	return Model{theme: t, opts: o, input: ti}
+	return Model{theme: t, opts: o, input: ti, choice: choice}
 }
 
 // Kind returns the dialog's kind.
@@ -104,6 +121,16 @@ func (m *Model) Focus() tea.Cmd {
 // Value returns the typed text.
 func (m *Model) Value() string { return m.input.Value() }
 
+// SetValue replaces the text of an Input dialog, cursor at the end.
+func (m *Model) SetValue(s string) {
+	m.input.SetValue(s)
+	m.input.CursorEnd()
+}
+
+// Choice returns the selected index into Options.Choices (0 without
+// choices).
+func (m *Model) Choice() int { return m.choice }
+
 // Update handles a message; keys never leak to the view behind.
 func (m *Model) Update(msg tea.Msg) (Result, tea.Cmd) {
 	k, ok := msg.(tea.KeyMsg)
@@ -116,6 +143,16 @@ func (m *Model) Update(msg tea.Msg) (Result, tea.Cmd) {
 	}
 	if k.Type == tea.KeyEsc {
 		return Cancelled, nil
+	}
+	if n := len(m.opts.Choices); n > 0 {
+		switch k.Type {
+		case tea.KeyTab:
+			m.choice, m.err = (m.choice+1)%n, ""
+			return None, nil
+		case tea.KeyShiftTab:
+			m.choice, m.err = (m.choice+n-1)%n, ""
+			return None, nil
+		}
 	}
 	switch m.opts.Kind {
 	case YesNo:
@@ -167,19 +204,25 @@ func (m *Model) View(maxWidth int) string {
 		lines = append(lines, components.Fit(decode.SingleLine(l), inner))
 	}
 	var hints []components.Hint
+	if len(m.opts.Choices) > 0 {
+		opt := decode.SingleLine(m.opts.Choices[m.choice])
+		lines = append(lines, "", components.Fit(t.Dim.Render(m.opts.ChoiceName+"  ")+
+			t.Accent.Render("◂ ")+t.Bold.Render(opt)+t.Accent.Render(" ▸"), inner))
+		hints = append(hints, components.Hint{Key: "tab", Desc: m.opts.ChoiceName})
+	}
 	switch m.opts.Kind {
 	case YesNo:
-		hints = []components.Hint{{Key: "y", Desc: m.opts.Verb}, {Key: "n/esc", Desc: "cancel"}}
+		hints = append(hints, components.Hint{Key: "y", Desc: m.opts.Verb}, components.Hint{Key: "n/esc", Desc: "cancel"})
 	case Typed:
 		lines = append(lines, "", components.Fit("type "+decode.SingleLine(m.opts.Expect)+" to "+m.opts.Verb, inner))
 		fallthrough
 	case Input:
-		if m.opts.Kind == Input {
-			lines = append(lines, "")
+		if m.opts.Kind == Input && len(m.opts.Choices) == 0 {
+			lines = append(lines, "") // with choices the input sits right under them
 		}
 		m.input.Width = max(inner-lipgloss.Width(m.input.Prompt)-1, 4)
 		lines = append(lines, components.Fit(m.input.View(), inner))
-		hints = []components.Hint{{Key: "enter", Desc: m.opts.Verb}, {Key: "esc", Desc: "cancel"}}
+		hints = append(hints, components.Hint{Key: "enter", Desc: m.opts.Verb}, components.Hint{Key: "esc", Desc: "cancel"})
 	}
 	if m.err != "" {
 		lines = append(lines, t.Error.Render(components.Fit(m.err, inner)))

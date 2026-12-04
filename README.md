@@ -93,7 +93,7 @@ Everywhere: `↑↓` / `jk` move, `enter` open, `esc` back, `/` filter, `<` `>` 
 
 | Workspace | Tabs and their main keys |
 |---|---|
-| SQL | **Tables**: `enter` preview (`n`/`N` page, `enter` record), `d` DDL, `s` schema · **Query**: `i` edit, `ctrl+r` run, `ctrl+c` cancel, `ctrl+p`/`ctrl+n` history, `e`/`E` export · **Activity**: `a` idle sessions, `x` cancel query, `X` terminate · **Info** · `u` usql |
+| SQL | **Tables**: `enter` preview (`n`/`N` page, `enter` record), `d` DDL, `s` schema · **Query**: `i` edit, `ctrl+r` run, `ctrl+c` cancel, `ctrl+p`/`ctrl+n` history, `e` export (CSV, JSON lines or JSON) · **Activity**: `a` idle sessions, `x` cancel query, `X` terminate · **Info** · `u` usql |
 | Redis | **Keys**: `/` MATCH glob, `t` tree, `enter` value, `T` TTL, `x` delete, `D` db, `m` scan more · **Console**: `tab` complete, `↑↓` history, `SUBSCRIBE` until `esc` · **Activity**: `a` idle clients, `s` slowlog, `L` latency, `n` node, `x` kill · **Info**: `b` big keys · `u` redis-cli |
 | Kafka | **Topics**: `enter` messages, `p` produce, `a` internal topics · **Messages**: `o` start position, `f` follow / stop, `P` partition, `t` topic, `e` export · **Groups**: `enter` details, `o` reset offsets · **Brokers** · `k` kcat |
 

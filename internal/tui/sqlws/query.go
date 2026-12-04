@@ -35,7 +35,7 @@ var (
 	keyHistPrev   = key.NewBinding(key.WithKeys("ctrl+p"))
 	keyHistNext   = key.NewBinding(key.WithKeys("ctrl+n"))
 	keyEdit       = key.NewBinding(key.WithKeys("i"))
-	keyExportCSV  = key.NewBinding(key.WithKeys("e"))
+	keyExport     = key.NewBinding(key.WithKeys("e"))
 	keyExportJSON = key.NewBinding(key.WithKeys("E"))
 	keyIndent     = key.NewBinding(key.WithKeys("tab"))
 )
@@ -117,7 +117,8 @@ type Query struct {
 	dialogFor  dialogPurpose
 	pending    string           // statement awaiting confirmation
 	exportRS   *sqldb.ResultSet // result being exported
-	exportKind exportFormat
+	exportKind exportFormat     // format chosen in the open export dialog
+	lastExport exportFormat     // format of the last export; e starts there
 
 	hist        *history.Ring
 	store       *history.Store
@@ -278,8 +279,8 @@ func (q *Query) Key(msg tea.KeyMsg) (tea.Cmd, bool) {
 			return copyValue(q.setNote, &q.res.ResultSet, row, col), true
 		}
 		return nil, true
-	case key.Matches(msg, keyExportCSV):
-		return q.openExport(formatCSV), true
+	case key.Matches(msg, keyExport):
+		return q.openExport(q.lastExport), true
 	case key.Matches(msg, keyExportJSON):
 		return q.openExport(formatJSONL), true
 	}
@@ -401,7 +402,7 @@ func (q *Query) Hints() []components.Hint {
 		return hs
 	}
 	if q.hasRows() {
-		return []components.Hint{{Key: "i", Desc: "edit"}, {Key: "enter", Desc: "record"}, {Key: "y", Desc: "copy"}, {Key: "e/E", Desc: "export"}}
+		return []components.Hint{{Key: "i", Desc: "edit"}, {Key: "enter", Desc: "record"}, {Key: "y", Desc: "copy"}, {Key: "e", Desc: "export csv/json"}}
 	}
 	return []components.Hint{{Key: "i", Desc: "edit"}, {Key: "ctrl+r", Desc: "run"}}
 }
@@ -427,7 +428,8 @@ func (q *Query) Help() []components.HelpSection {
 		{Key: "← →", Desc: "move between columns"},
 		{Key: "enter", Desc: "record view of the row"},
 		{Key: "y", Desc: "copy the value"},
-		{Key: "e / E", Desc: "export as CSV / JSON lines"},
+		{Key: "e", Desc: "export (tab picks CSV, JSON lines or JSON)"},
+		{Key: "E", Desc: "export, starting at JSON lines"},
 		{Key: "esc", Desc: "back to connections"},
 	}}
 	if q.focus == focusEditor {
@@ -722,11 +724,14 @@ func (q *Query) openExport(f exportFormat) tea.Cmd {
 		body[0] = fmt.Sprintf("The first %s (query_row_limit) of %s.", n, decode.SingleLine(q.conn.Name))
 	}
 	d := confirm.New(q.theme, confirm.Options{
-		Kind:  confirm.Input,
-		Title: "Export as " + f.String(),
-		Body:  body,
-		Verb:  "export",
-		Value: q.defaultExportPath(f),
+		Kind:       confirm.Input,
+		Title:      "Export result",
+		Body:       body,
+		Verb:       "export",
+		Value:      q.defaultExportPath(f),
+		Choices:    formatNames(),
+		Choice:     int(f),
+		ChoiceName: "format",
 	})
 	q.dialog, q.dialogFor = &d, dialogExport
 	q.exportRS, q.exportKind = &q.res.ResultSet, f
@@ -741,11 +746,12 @@ func (q *Query) dialogKey(msg tea.KeyMsg) tea.Cmd {
 	res, cmd := q.dialog.Update(msg)
 	switch res {
 	case confirm.Confirmed:
-		value, purpose, stmt, rs, f := q.dialog.Value(), q.dialogFor, q.pending, q.exportRS, q.exportKind
+		value, purpose, stmt, rs, f := q.dialog.Value(), q.dialogFor, q.pending, q.exportRS, exportFormat(q.dialog.Choice())
 		q.closeDialog()
 		if purpose == dialogRun {
 			return q.start(stmt)
 		}
+		q.lastExport = f
 		path := expandHome(strings.TrimSpace(value), q.opts.Home)
 		return func() tea.Msg {
 			return exportDoneMsg{path: path, rows: len(rs.Rows), err: writeExport(path, f, rs)}
@@ -759,6 +765,12 @@ func (q *Query) dialogKey(msg tea.KeyMsg) tea.Cmd {
 			q.setNote("export cancelled", false)
 		}
 		return nil
+	}
+	if q.dialogFor == dialogExport {
+		if f := exportFormat(q.dialog.Choice()); f != q.exportKind {
+			q.dialog.SetValue(withExt(q.dialog.Value(), q.exportKind, f))
+			q.exportKind = f
+		}
 	}
 	return cmd
 }
