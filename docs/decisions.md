@@ -1564,3 +1564,36 @@ from it. Newest milestone last.
   [releasing.md](releasing.md#repository-settings).
 - **v0.2.1 is the first public release.** Tags up to v0.2.0 predate the
   licence, so their archives carry none.
+
+## After v0.2.1 — user name sources
+
+- **User names take the password sources.** `sasl.username` (Kafka) and a
+  new `username:` key (SQL, Redis) accept `keychain:`, `env:` and `cmd:`
+  like `password:`, or a plain name. Managed services often issue the
+  user name with the password (a Confluent API key and secret, a
+  generated database user), and keeping one in the keychain and the other
+  in the file split one credential in two. SPEC §4's "same password
+  sources" for SASL was ambiguous about the user name; it now says so.
+- **`username:` replaces the URL's user, never both.** A source cannot sit
+  in the URL (`postgres://env:PGUSER@…` reads as user `env`, password
+  `PGUSER`), hence a key of its own. Setting it next to a user in the URL
+  is an error, as for `password:`. On Kafka connections it warns like any
+  key the type does not use; the SASL user stays in `sasl.username`.
+- **Resolved once, with the password** (`backend.Credentials`): the user
+  name first, then the password, through the same caching resolver, so a
+  keychain prompt appears once per source. The result is a copy of the
+  connection with the resolved user in the URL (SQL, Redis; a password in
+  the URL is kept) or in `sasl.username` (Kafka), handed to the drivers
+  and the hand-offs unchanged; the backends and `internal/handoff` needed
+  no change. A source that resolves to an empty value is an error
+  (`username: env:X is empty`) rather than a login as nobody.
+- **User names are not secrets.** The home screen shows the configured
+  source (`env:PGUSER`), not the resolved name, since resolving there
+  would be I/O in `View` and could raise a keychain prompt. The resolved
+  name is not wrapped like a password: it can appear in server errors
+  (pgx says `user=…`) and in hand-off arguments (the usql URL,
+  redis-cli `--user`), as a user in the URL always did. A plain-text user
+  name gets no warning.
+- **The add form** shows `username` for every type: optional for SQL and
+  Redis (between `url` and `password`), required for Kafka plain / scram.
+  It is never masked and may be a plain name.

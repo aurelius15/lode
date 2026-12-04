@@ -92,7 +92,28 @@ func Open(c *config.Connection, o OpenOptions) (Conn, error) {
 	}
 }
 
-// OpenSQL resolves c's password with res and prepares a SQL backend. It
+// Credentials resolves c's user name and password sources with res. It
+// returns a copy of c that connects as the resolved user (see
+// config.Connection.WithUser), for drivers and hand-offs, and the resolved
+// password. A user name source that resolves to an empty value is an
+// error. Errors never contain the password.
+func Credentials(ctx context.Context, res *secret.Resolver, c *config.Connection) (config.Connection, secret.Value, error) {
+	src := c.UserSource()
+	user, err := res.Resolve(ctx, src)
+	if err != nil {
+		return config.Connection{}, secret.Value{}, fmt.Errorf("username: %w", err)
+	}
+	if user.IsEmpty() && src != "" {
+		return config.Connection{}, secret.Value{}, fmt.Errorf("username: %s is empty", src)
+	}
+	pw, err := res.Resolve(ctx, c.PasswordSource())
+	if err != nil {
+		return config.Connection{}, secret.Value{}, fmt.Errorf("password: %w", err)
+	}
+	return c.WithUser(user.Reveal()), pw, nil
+}
+
+// OpenSQL resolves c's credentials with res and prepares a SQL backend. It
 // does not connect: the first request does, bounded by its own context.
 // Secret resolution has the resolver's own timeout (it may wait for a
 // keychain or password-manager prompt) and stops early when ctx ends.
@@ -106,11 +127,11 @@ func OpenSQL(ctx context.Context, res *secret.Resolver, c *config.Connection, ti
 	if timeout <= 0 {
 		timeout = config.DefaultTimeout
 	}
-	pw, err := res.Resolve(ctx, c.PasswordSource())
+	rc, pw, err := Credentials(ctx, res, c)
 	if err != nil {
-		return nil, fmt.Errorf("password: %w", err)
+		return nil, err
 	}
-	db, err := sqldb.Open(c, pw, timeout)
+	db, err := sqldb.Open(&rc, pw, timeout)
 	if err != nil {
 		// Not `return sqldb.Open(…)`: a nil *DB in the interface is not nil.
 		return nil, err
@@ -118,7 +139,7 @@ func OpenSQL(ctx context.Context, res *secret.Resolver, c *config.Connection, ti
 	return db, nil
 }
 
-// OpenKafka resolves c's password with res and prepares a Kafka backend
+// OpenKafka resolves c's credentials with res and prepares a Kafka backend
 // (read-only connections refuse to produce). It does not connect: the
 // first request does, bounded by its own context.
 func OpenKafka(ctx context.Context, res *secret.Resolver, c *config.Connection, timeout time.Duration) (kafka.Kafka, error) {
@@ -131,18 +152,18 @@ func OpenKafka(ctx context.Context, res *secret.Resolver, c *config.Connection, 
 	if timeout <= 0 {
 		timeout = config.DefaultTimeout
 	}
-	pw, err := res.Resolve(ctx, c.PasswordSource())
+	rc, pw, err := Credentials(ctx, res, c)
 	if err != nil {
-		return nil, fmt.Errorf("password: %w", err)
+		return nil, err
 	}
-	cl, err := kafka.Open(c, kafka.Options{Timeout: timeout, Password: pw, ReadOnly: c.IsReadOnly()})
+	cl, err := kafka.Open(&rc, kafka.Options{Timeout: timeout, Password: pw, ReadOnly: c.IsReadOnly()})
 	if err != nil {
 		return nil, err
 	}
 	return cl, nil
 }
 
-// OpenRedis resolves c's password with res and prepares a Redis backend
+// OpenRedis resolves c's credentials with res and prepares a Redis backend
 // (read-only connections refuse writes). It does not connect: the first
 // request does, bounded by its own context.
 func OpenRedis(ctx context.Context, res *secret.Resolver, c *config.Connection, timeout time.Duration) (redis.Redis, error) {
@@ -155,11 +176,11 @@ func OpenRedis(ctx context.Context, res *secret.Resolver, c *config.Connection, 
 	if timeout <= 0 {
 		timeout = config.DefaultTimeout
 	}
-	pw, err := res.Resolve(ctx, c.PasswordSource())
+	rc, pw, err := Credentials(ctx, res, c)
 	if err != nil {
-		return nil, fmt.Errorf("password: %w", err)
+		return nil, err
 	}
-	cl, err := redis.Open(c, redis.Options{Password: pw, Timeout: timeout, ReadOnly: c.IsReadOnly()})
+	cl, err := redis.Open(&rc, redis.Options{Password: pw, Timeout: timeout, ReadOnly: c.IsReadOnly()})
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +234,7 @@ type Checker struct {
 	AWS kafka.CredentialsFunc
 }
 
-// NewChecker returns a checker using res for passwords.
+// NewChecker returns a checker using res for credentials.
 func NewChecker(res *secret.Resolver, timeout time.Duration) *Checker {
 	if timeout <= 0 {
 		timeout = config.DefaultTimeout
@@ -221,7 +242,7 @@ func NewChecker(res *secret.Resolver, timeout time.Duration) *Checker {
 	return &Checker{Secrets: res, Timeout: timeout}
 }
 
-// Check resolves the password, connects, pings and reads the server
+// Check resolves the credentials, connects, pings and reads the server
 // version. The connect / ping / version phase is bounded by c.Timeout;
 // resolving the secret has its own, longer timeout because it may wait for
 // the user (keychain or password-manager prompts).
@@ -237,11 +258,11 @@ func (ch *Checker) check(ctx context.Context, c *config.Connection) Result {
 	if !c.Valid {
 		return Result{Err: ErrInvalidConfig}
 	}
-	pw, err := ch.Secrets.Resolve(ctx, c.PasswordSource())
+	rc, pw, err := Credentials(ctx, ch.Secrets, c)
 	if err != nil {
-		return Result{Err: fmt.Errorf("password: %w", err)}
+		return Result{Err: err}
 	}
-	conn, err := Open(c, OpenOptions{Timeout: ch.Timeout, Password: pw, AWS: ch.AWS})
+	conn, err := Open(&rc, OpenOptions{Timeout: ch.Timeout, Password: pw, AWS: ch.AWS})
 	if err != nil {
 		return Result{Err: err}
 	}

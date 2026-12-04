@@ -69,7 +69,10 @@ func ManPage(version, date string) string {
 
 	m.section("PASSWORD SOURCES")
 	m.para("Passwords are resolved when a connection opens, never logged, never shown and " +
-		"never passed to other programs in their arguments.")
+		"never passed to other programs in their arguments. User names (username: and " +
+		"sasl.username:) take the same sources, or a plain name; they are resolved when a " +
+		"connection opens too, but are not secret: the resolved name may appear in server " +
+		"errors and in a hand-off tool's arguments.")
 	for _, s := range passwordSources {
 		m.tp(bold(s[0]))
 		m.text(s[1])
@@ -135,9 +138,11 @@ var configFields = [][2]string{
 	{"type", "One of " + joinTypes() + "."},
 	{"url", "SQL: postgres://, mysql:// or mariadb:// URL (the form usql accepts). Redis: " +
 		"redis:// or rediss:// (TLS); the user is the ACL user, the path the DB number."},
+	{"username", "SQL and Redis: the user name instead of the one in the URL (not both); a " +
+		"plain name or a source, see PASSWORD SOURCES."},
 	{"brokers", "Kafka: list of host:port seed brokers; with tls: true and sasl: (mechanism " +
-		"none, plain, scram-sha-256, scram-sha-512 or aws-msk-iam; username, password, " +
-		"region, profile)."},
+		"none, plain, scram-sha-256, scram-sha-512 or aws-msk-iam; username (a plain name or " +
+		"a source), password, region, profile)."},
 	{"password", "A password source, see PASSWORD SOURCES."},
 	{"env", "local, dev, stage or prod: colours the header; prod is read-only by default."},
 	{"readonly", "true or false; overrides the env default."},
@@ -149,7 +154,8 @@ var passwordSources = [][2]string{
 	{"keychain:service/account", "macOS keychain (security find-generic-password -s service -a account -w)."},
 	{"env:VAR", "The environment variable VAR."},
 	{"cmd:command", "Standard output of a shell command, trimmed, e.g. cmd:op read op://vault/item/password."},
-	{"plain text", "Allowed, but lode check and the home screen warn about it."},
+	{"plain text", "For a user name, the name itself. For a password, allowed, but lode check and " +
+		"the home screen warn about it."},
 }
 
 var environment = [][2]string{

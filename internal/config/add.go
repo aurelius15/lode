@@ -24,6 +24,7 @@ type Entry struct {
 	Name     string     `yaml:"name"`
 	Type     Type       `yaml:"type"`
 	URL      string     `yaml:"url,omitempty"`
+	Username string     `yaml:"username,omitempty"`
 	Password string     `yaml:"password,omitempty"`
 	Mode     string     `yaml:"mode,omitempty"`
 	Brokers  []string   `yaml:"brokers,omitempty,flow"`

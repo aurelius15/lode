@@ -44,7 +44,7 @@ lode                    # connection picker; a adds a connection
 lode orders-prod --tab query    # open a connection directly, on a tab
 ```
 
-To add a connection without writing YAML, press `a` on the picker: pick the type, fill in the fields it needs (URL, or brokers / TLS / SASL for Kafka), a password source, the env and read-only, then `ctrl+t` to test the connection and `ctrl+s` to append it to the config file. The rest of the file (comments, order, formatting) is left as it is.
+To add a connection without writing YAML, press `a` on the picker: pick the type, fill in the fields it needs (URL and an optional username, or brokers / TLS / SASL for Kafka), a password source, the env and read-only, then `ctrl+t` to test the connection and `ctrl+s` to append it to the config file. The rest of the file (comments, order, formatting) is left as it is.
 
 The config path is `--config`, else `$LODE_CONFIG`, else `~/.config/lode/config.yaml`:
 
@@ -79,11 +79,11 @@ connections:
     tls: true
     sasl:
       mechanism: scram-sha-512        # none | plain | scram-sha-256 | scram-sha-512 | aws-msk-iam
-      username: lode
+      username: env:KAFKA_USER        # a name or a source, like the password
       password: env:KAFKA_PASSWORD
 ```
 
-Passwords come from `keychain:<service>/<account>` (macOS keychain), `env:<VAR>` or `cmd:<shell command>` (its standard output); they are resolved on connect and never logged, shown, stored in history or passed in another program's arguments. A plain-text password works but `lode check` and the home screen warn about it. Invalid connections show their problems on the home screen; the others still open.
+Passwords come from `keychain:<service>/<account>` (macOS keychain), `env:<VAR>` or `cmd:<shell command>` (its standard output); they are resolved on connect and never logged, shown, stored in history or passed in another program's arguments. A plain-text password works but `lode check` and the home screen warn about it. User names take the same sources, or a plain name: `sasl.username` for Kafka, and for SQL and Redis an optional `username:` that replaces the user in the URL (not both). They are resolved on connect too, but they are not secrets: the home screen shows the source, and the resolved name can appear in server errors and in a hand-off tool's arguments. Invalid connections show their problems on the home screen; the others still open.
 
 ## Keys
 

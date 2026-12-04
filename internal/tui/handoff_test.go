@@ -11,6 +11,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/aurelius15/lode/internal/backend"
 	"github.com/aurelius15/lode/internal/config"
 	"github.com/aurelius15/lode/internal/handoff"
 	"github.com/aurelius15/lode/internal/secret"
@@ -48,9 +49,12 @@ func (r *handoffRig) options(t *testing.T) Options {
 			TempDir: t.TempDir(),
 			Environ: []string{"PATH=/usr/bin:/bin", "HOME=/home/lode"},
 		},
-		Secret: func(context.Context, config.Connection) (secret.Value, error) {
+		Credentials: func(_ context.Context, c config.Connection) (config.Connection, secret.Value, error) {
 			r.secrets++
-			return secret.New(handoffSecret), nil
+			if c.PasswordSource() == "" {
+				return c, secret.Value{}, nil
+			}
+			return c, secret.New(handoffSecret), nil
 		},
 		Exec: func(c tea.ExecCommand, fn tea.ExecCallback) tea.Cmd {
 			l := c.(*handoff.Launch)
@@ -317,4 +321,59 @@ func TestHandoffKcat(t *testing.T) {
 		t.Fatalf("messages args %q (topic %s)", args, topic)
 	}
 	mustContain(t, m, "back", "back from kcat")
+}
+
+// A user name from a source reaches the tools resolved (the usql URL, the
+// kcat config file), while the home screen shows the source.
+func TestHandoffUserSource(t *testing.T) {
+	cfg := config.Parse("test.yaml", []byte(`connections:
+  - name: orders-src
+    type: postgres
+    url: postgres://localhost:5432/orders?sslmode=disable
+    username: env:LODE_ORDERS_USER
+    password: env:LODE_ORDERS_PASSWORD
+  - name: events-src
+    type: kafka
+    brokers: [localhost:9093]
+    tls: true
+    sasl:
+      mechanism: scram-sha-512
+      username: env:LODE_EVENTS_USER
+      password: env:LODE_EVENTS_PASSWORD
+`))
+	if len(cfg.Problems) > 0 {
+		t.Fatalf("config problems: %v", cfg.Problems)
+	}
+	env := map[string]string{
+		"LODE_ORDERS_USER": "ops", "LODE_ORDERS_PASSWORD": handoffSecret,
+		"LODE_EVENTS_USER": "svc-events", "LODE_EVENTS_PASSWORD": handoffSecret,
+	}
+	res := secret.NewResolver(false)
+	res.LookupEnv = func(k string) (string, bool) {
+		v, ok := env[k]
+		return v, ok
+	}
+	rig := &handoffRig{tools: []string{handoff.ToolUsql, handoff.ToolKcat}}
+	opts := rig.options(t)
+	opts.Config = cfg
+	opts.Credentials = func(ctx context.Context, c config.Connection) (config.Connection, secret.Value, error) {
+		return backend.Credentials(ctx, res, &c)
+	}
+	m := newModel(t, opts, 120, 30)
+	mustContain(t, m, "user source", "user      env:LODE_ORDERS_USER")
+
+	m = drive(t, openByFilter(t, m, "orders-src"), keyMsg("u"))
+	l := rig.last(t).launch
+	if !slices.Contains(l.Cmd.Args, "postgres://ops@localhost:5432/orders?sslmode=disable") {
+		t.Fatalf("usql args %q", l.Cmd.Args)
+	}
+	checkNoSecret(t, l)
+
+	m = openByFilter(t, drive(t, m, keyMsg("h")), "events-src")
+	_ = drive(t, m, keyMsg("down"), keyMsg("k"))
+	last := rig.last(t)
+	if conf := last.files["kcat.conf"]; !strings.Contains(conf, "sasl.username=svc-events\n") {
+		t.Fatalf("kcat.conf:\n%s", conf)
+	}
+	checkNoSecret(t, last.launch)
 }

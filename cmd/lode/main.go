@@ -137,11 +137,11 @@ func runTUI(inv cli.Invocation, cfg *config.Config, log *slog.Logger, stderr io.
 		OpenSQL:   loggedOpenSQL(log, secrets),
 		OpenKafka: loggedOpenKafka(log, secrets),
 		OpenRedis: loggedOpenRedis(log, secrets),
-		// Hand-offs (usql, redis-cli, kcat) resolve the password through
-		// the same cache; it reaches the tool through a file or one
-		// environment variable, never argv (package handoff).
-		Secret: func(ctx context.Context, c config.Connection) (secret.Value, error) {
-			return secrets.Resolve(ctx, c.PasswordSource())
+		// Hand-offs (usql, redis-cli, kcat) resolve the credentials
+		// through the same cache; the password reaches the tool through a
+		// file or one environment variable, never argv (package handoff).
+		Credentials: func(ctx context.Context, c config.Connection) (config.Connection, secret.Value, error) {
+			return backend.Credentials(ctx, secrets, &c)
 		},
 		Editor: cli.EditorCommand,
 		Copy:   clipboard.Copy,

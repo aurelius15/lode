@@ -75,9 +75,10 @@ type Options struct {
 	StateDir string
 	// Now is the clock for default export file names; time.Now when nil.
 	Now func() time.Time
-	// Secret resolves a connection's password for hand-offs (usql,
-	// redis-cli, kcat). Nil: hand-offs run without a password.
-	Secret SecretFunc
+	// Credentials resolves a connection's user name and password for
+	// hand-offs (usql, redis-cli, kcat). Nil: hand-offs run as configured,
+	// without a password.
+	Credentials CredentialsFunc
 	// Handoff is the system environment of hand-offs (PATH lookup,
 	// temporary directory, environment); the zero value is the real one.
 	Handoff handoff.Env

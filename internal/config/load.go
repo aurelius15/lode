@@ -85,7 +85,7 @@ var knownTopLevel = []string{"defaults", "connections"}
 
 var knownDefaults = []string{"query_row_limit", "timeout", "refresh", "kafka_buffer", "redis_scan_limit", "redis_separator"}
 
-var knownConnection = []string{"name", "type", "url", "password", "env", "readonly", "mode", "brokers", "tls", "sasl"}
+var knownConnection = []string{"name", "type", "url", "username", "password", "env", "readonly", "mode", "brokers", "tls", "sasl"}
 
 var knownSASL = []string{"mechanism", "username", "password", "region", "profile"}
 
@@ -281,6 +281,7 @@ var sqlSchemes = map[string][]Type{
 
 func validateSQL(conn *Connection, m map[string]any, add addFunc) {
 	notFor(conn, m, add, "mode", "brokers", "tls", "sasl")
+	validateUser(conn, add)
 	u := requireURL(conn, add)
 	if u == nil {
 		return
@@ -300,8 +301,23 @@ func validateSQL(conn *Connection, m map[string]any, add addFunc) {
 	validatePassword(conn, conn.Password, "password", add)
 }
 
+// validateUser checks `username:` of a SQL or Redis connection: a valid
+// source, and not a second user next to the url's.
+func validateUser(conn *Connection, add addFunc) {
+	if conn.Username == "" {
+		return
+	}
+	if err := secret.Validate(conn.Username); err != nil {
+		add(SeverityError, "username: %v", err)
+	}
+	if conn.URLUser() != "" {
+		add(SeverityError, "username is set both in the url and in username:")
+	}
+}
+
 func validateRedis(conn *Connection, m map[string]any, add addFunc) {
 	notFor(conn, m, add, "brokers", "tls", "sasl")
+	validateUser(conn, add)
 	switch conn.Mode {
 	case "":
 		conn.Mode = ModeStandalone
@@ -334,7 +350,7 @@ func validateRedis(conn *Connection, m map[string]any, add addFunc) {
 }
 
 func validateKafka(conn *Connection, m map[string]any, add addFunc) {
-	notFor(conn, m, add, "url", "password", "mode")
+	notFor(conn, m, add, "url", "username", "password", "mode")
 	if len(conn.Brokers) == 0 {
 		add(SeverityError, "brokers is required (list of host:port)")
 	}
@@ -361,6 +377,8 @@ func validateKafka(conn *Connection, m map[string]any, add addFunc) {
 	case SASLPlain, SASLScramSHA256, SASLScramSHA512:
 		if s.Username == "" {
 			add(SeverityError, "sasl: %s needs a username", s.Mechanism)
+		} else if err := secret.Validate(s.Username); err != nil {
+			add(SeverityError, "sasl.username: %v", err)
 		}
 		if s.Password == "" {
 			add(SeverityError, "sasl: %s needs a password", s.Mechanism)

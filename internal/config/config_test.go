@@ -117,8 +117,8 @@ func TestParseFull(t *testing.T) {
 	if !orders.IsReadOnly() {
 		t.Error("prod connection should default to read-only")
 	}
-	if orders.Host() != "localhost:5432" || orders.Database() != "orders" || orders.User() != "app" {
-		t.Errorf("orders host/db/user = %q %q %q", orders.Host(), orders.Database(), orders.User())
+	if orders.Host() != "localhost:5432" || orders.Database() != "orders" || orders.UserSource() != "app" {
+		t.Errorf("orders host/db/user = %q %q %q", orders.Host(), orders.Database(), orders.UserSource())
 	}
 	if orders.Line != 8 {
 		t.Errorf("orders line = %d, want 8", orders.Line)
@@ -229,6 +229,10 @@ func TestValidationErrors(t *testing.T) {
 		{"type error", "connections:\n  - name: a\n    type: redis\n    url: redis://localhost\n    readonly: maybe\n", "error: a:"},
 		{"bad keychain", "connections:\n  - name: a\n    type: redis\n    url: redis://localhost\n    password: keychain:onlyservice\n", "keychain:<service>/<account>"},
 		{"password twice", "connections:\n  - name: a\n    type: redis\n    url: redis://u:p@localhost\n    password: env:X\n", "password is set both"},
+		{"user twice", "connections:\n  - name: a\n    type: postgres\n    url: postgres://app@localhost/x\n    username: env:U\n", "error: a: username is set both in the url and in username:"},
+		{"bad user source", "connections:\n  - name: a\n    type: mysql\n    url: mysql://localhost/x\n    username: 'cmd: '\n", "error: a: username: cmd: needs a command"},
+		{"bad redis user source", "connections:\n  - name: a\n    type: redis\n    url: redis://localhost\n    username: keychain:x\n", "error: a: username: keychain: source must be"},
+		{"bad sasl user source", "connections:\n  - name: a\n    type: kafka\n    brokers: [localhost:9092]\n    tls: true\n    sasl:\n      mechanism: plain\n      username: 'env:'\n      password: env:X\n", "error: a: sasl.username: env: needs a variable name"},
 		{"duplicate", "connections:\n  - name: a\n    type: redis\n    url: redis://localhost\n  - name: a\n    type: redis\n    url: redis://localhost\n", "duplicate connection name"},
 		{"bad defaults", "defaults:\n  timeout: -1s\nconnections: []\n", "timeout must be a positive duration"},
 		{"not a list", "connections: foo\n", "connections must be a list"},
@@ -439,5 +443,102 @@ func TestExampleConfigIsValid(t *testing.T) {
 		if src := conn.PasswordSource(); src != "" && !strings.HasPrefix(src, "env:") && !strings.HasPrefix(src, "cmd:") {
 			t.Errorf("%s: example config must use env: or cmd: passwords", conn.Name)
 		}
+	}
+}
+
+func TestUserSources(t *testing.T) {
+	c := parse(t, `
+connections:
+  - name: pg
+    type: postgres
+    url: postgres://localhost:5432/orders
+    username: env:PGUSER
+    password: env:PGPW
+  - name: cache
+    type: redis
+    url: redis://localhost:6379/0
+    username: keychain:lode/cache-user
+  - name: events
+    type: kafka
+    brokers: [localhost:9092]
+    tls: true
+    sasl:
+      mechanism: scram-sha-512
+      username: cmd:printenv KAFKA_USER
+      password: env:KAFKA_PW
+  - name: literal
+    type: mysql
+    url: mysql://localhost:3306/app
+    username: root
+  - name: url-user
+    type: mysql
+    url: mysql://root@localhost:3306/app
+`)
+	requireNoProblems(t, c)
+	want := map[string]string{
+		"pg":       "env:PGUSER",
+		"cache":    "keychain:lode/cache-user",
+		"events":   "cmd:printenv KAFKA_USER",
+		"literal":  "root",
+		"url-user": "root",
+	}
+	for name, src := range want {
+		conn, _ := c.Lookup(name)
+		if got := conn.UserSource(); got != src {
+			t.Errorf("%s: UserSource = %q, want %q", name, got, src)
+		}
+	}
+
+	// A user name on a Kafka connection belongs in sasl.
+	k := parse(t, "connections:\n  - name: k\n    type: kafka\n    brokers: [localhost:9092]\n    username: env:U\n")
+	requireProblem(t, k, "warning: k: username is not used by type kafka")
+}
+
+func TestWithUser(t *testing.T) {
+	c := parse(t, `
+connections:
+  - name: pg
+    type: postgres
+    url: postgres://localhost:5432/orders?sslmode=disable
+    username: env:PGUSER
+  - name: pw-in-url
+    type: redis
+    url: redis://:p%40ss@localhost:6379/2
+    username: env:RUSER
+  - name: events
+    type: kafka
+    brokers: [localhost:9092]
+    tls: true
+    sasl:
+      mechanism: plain
+      username: env:KUSER
+      password: env:KPW
+`)
+	pg, _ := c.Lookup("pg")
+	got := pg.WithUser("ops@corp/1")
+	if got.URL != "postgres://ops%40corp%2F1@localhost:5432/orders?sslmode=disable" || got.Username != "" {
+		t.Errorf("postgres: url %q username %q", got.URL, got.Username)
+	}
+	if got.UserSource() != "ops@corp/1" || got.Database() != "orders" || got.Host() != "localhost:5432" {
+		t.Errorf("postgres copy: user %q db %q host %q", got.UserSource(), got.Database(), got.Host())
+	}
+	if pg.Username != "env:PGUSER" || pg.URL != "postgres://localhost:5432/orders?sslmode=disable" {
+		t.Errorf("original changed: %+v", pg)
+	}
+
+	r, _ := c.Lookup("pw-in-url")
+	got = r.WithUser("reader")
+	if got.URLUser() != "reader" || got.URLPassword() != "p@ss" || got.RedisDB() != 2 {
+		t.Errorf("redis: url %q", got.URL)
+	}
+
+	k, _ := c.Lookup("events")
+	got = k.WithUser("svc-events")
+	if got.SASL.Username != "svc-events" || got.SASL.Password != "env:KPW" || k.SASL.Username != "env:KUSER" {
+		t.Errorf("kafka: copy %+v original %+v", got.SASL, k.SASL)
+	}
+
+	if same := pg.WithUser(""); same.URL != pg.URL || same.Username != pg.Username {
+		t.Errorf("empty user changed the connection: %+v", same)
 	}
 }

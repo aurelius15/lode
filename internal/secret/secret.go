@@ -1,11 +1,14 @@
-// Package secret resolves password sources from the config file.
+// Package secret resolves credential sources from the config file:
+// passwords, and user names (which are not secret, but may be kept with
+// the password in a keychain, a password manager or the environment).
 //
 // Supported sources:
 //
 //	keychain:<service>/<account>  macOS keychain via /usr/bin/security
 //	env:<VAR>                     environment variable
 //	cmd:<shell command>           stdout of `sh -c <command>`, trimmed
-//	anything else                 a plain-text password (discouraged)
+//	anything else                 the value itself (for a password: plain
+//	                              text, discouraged)
 //
 // Resolved values are wrapped in Value, which never prints its content.
 package secret

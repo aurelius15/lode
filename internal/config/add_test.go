@@ -113,6 +113,11 @@ func TestEntryCheck(t *testing.T) {
 		{"broker", Entry{Name: "a", Type: TypeKafka, Brokers: []string{"localhost"}}, "must be host:port"},
 		{"bad source", Entry{Name: "a", Type: TypeRedis, URL: "redis://localhost:6379/0", Password: "env:"},
 			"env: needs a variable name"},
+		{"user source", Entry{Name: "a", Type: TypePostgres, URL: "postgres://localhost:5432/x", Username: "env:PGUSER"}, ""},
+		{"user twice", Entry{Name: "a", Type: TypePostgres, URL: "postgres://app@localhost:5432/x", Username: "env:PGUSER"},
+			"username is set both"},
+		{"sasl user source", Entry{Name: "a", Type: TypeKafka, Brokers: []string{"localhost:9092"}, TLS: true,
+			SASL: &EntrySASL{Mechanism: SASLPlain, Username: "keychain:lode/kafka-user", Password: "env:X"}}, ""},
 		// Warnings come after errors.
 		{"warning", Entry{Name: "a", Type: TypeKafka, Brokers: []string{"localhost:9092"},
 			SASL: &EntrySASL{Mechanism: SASLPlain, Username: "u", Password: "env:X"}}, "sasl plain without tls"},

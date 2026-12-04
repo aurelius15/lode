@@ -54,7 +54,9 @@ func TestAddConnectionSaves(t *testing.T) {
 	m = drive(t, m, typeKeys("cache-dev")...)
 	m = drive(t, m, keyMsg("tab"))
 	m = drive(t, m, typeKeys("redis://localhost:6390/2")...)
-	m = drive(t, m, keyMsg("tab"), keyMsg("tab"))
+	m = drive(t, m, keyMsg("tab"), keyMsg("tab")) // mode, username
+	m = drive(t, m, typeKeys("env:LODE_CACHE_DEV_USER")...)
+	m = drive(t, m, keyMsg("tab"))
 	m = drive(t, m, typeKeys("env:LODE_CACHE_DEV_PASSWORD")...)
 	m = drive(t, m, keyMsg("tab"), right, right)
 	// Saving fsyncs the config file, which can take longer than drive
@@ -75,6 +77,7 @@ func TestAddConnectionSaves(t *testing.T) {
   - name: cache-dev
     type: redis
     url: redis://localhost:6390/2
+    username: env:LODE_CACHE_DEV_USER
     password: env:LODE_CACHE_DEV_PASSWORD
     env: dev
 `
@@ -108,6 +111,17 @@ func TestAddConnectionRefusals(t *testing.T) {
 	m = drive(t, m, ctrlS)
 	if v := view(m); !strings.Contains(v, `a connection named "orders-prod" already exists`) {
 		t.Fatalf("duplicate:\n%s", v)
+	}
+	// A user both in the url and in username.
+	m = drive(t, m, keyMsg("tab"))
+	m = drive(t, m, typeKeys("env:PGUSER")...)
+	m = drive(t, m, ctrlS)
+	if v := view(m); !strings.Contains(v, "username is set both in the url and in username:") {
+		t.Fatalf("two users:\n%s", v)
+	}
+	bs := tea.KeyMsg{Type: tea.KeyBackspace}
+	for range len("env:PGUSER") {
+		m = drive(t, m, bs)
 	}
 	m = drive(t, m, keyMsg("tab"))
 	m = drive(t, m, typeKeys("hunter2")...)

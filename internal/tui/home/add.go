@@ -80,6 +80,13 @@ var urlPlaceholders = map[config.Type]string{
 
 const passwordPlaceholder = "env:VAR, cmd:<command> or keychain:<service>/<account>"
 
+// userPlaceholder is the username field's hint: a name or a source.
+const userPlaceholder = "name, env:VAR, cmd:<command> or keychain:<service>/<account>"
+
+// urlUserPlaceholder is the username hint for SQL and Redis, where the
+// field replaces the url's user.
+const urlUserPlaceholder = "optional: name, env:VAR, cmd:<command> or keychain:<svc>/<acct>"
+
 // sourcePrefixes are the password source kinds. Anything else typed into
 // the password field may be the password itself, so it is masked.
 var sourcePrefixes = []string{"env:", "cmd:", "keychain:"}
@@ -120,7 +127,7 @@ func (m *Model) openAdd() tea.Cmd {
 			addBrokers:  {Label: "brokers", Placeholder: "localhost:9092, host2:9092"},
 			addTLS:      {Label: "tls", Kind: form.Choice, Options: tlsChoices},
 			addSASL:     {Label: "sasl", Kind: form.Choice, Options: config.SASLMechanisms},
-			addUser:     {Label: "username", Placeholder: "SASL user"},
+			addUser:     {Label: "username"},
 			addPassword: {Label: "password", Placeholder: passwordPlaceholder},
 			addRegion:   {Label: "region", Placeholder: "optional, e.g. eu-central-1"},
 			addProfile:  {Label: "profile", Placeholder: "optional AWS profile"},
@@ -150,12 +157,17 @@ func (m *Model) layoutAdd() tea.Cmd {
 	hide(addBrokers, !kafka)
 	hide(addTLS, !kafka)
 	hide(addSASL, !kafka)
-	hide(addUser, !kafka || !userPass)
+	hide(addUser, kafka && !userPass)
 	hide(addPassword, kafka && !userPass)
 	hide(addRegion, !kafka || !iam)
 	hide(addProfile, !kafka || !iam)
 
 	f.SetLabel(addURL, "url", urlPlaceholders[typ])
+	user := urlUserPlaceholder
+	if kafka {
+		user = userPlaceholder
+	}
+	f.SetLabel(addUser, "username", user)
 	pw := "optional: " + passwordPlaceholder
 	if kafka {
 		pw = passwordPlaceholder
@@ -222,7 +234,7 @@ func (m *Model) entry() config.Entry {
 		e.ReadOnly = &ro
 	}
 	if e.Type != config.TypeKafka {
-		e.URL, e.Password = val(addURL), val(addPassword)
+		e.URL, e.Username, e.Password = val(addURL), val(addUser), val(addPassword)
 		if e.Type == config.TypeRedis && modeChoices[f.Choice(addMode)] == config.ModeCluster {
 			e.Mode = config.ModeCluster
 		}

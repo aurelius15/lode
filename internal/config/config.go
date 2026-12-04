@@ -102,7 +102,7 @@ type Defaults struct {
 // SASL configures Kafka authentication.
 type SASL struct {
 	Mechanism string `yaml:"mechanism"`
-	Username  string `yaml:"username"`
+	Username  string `yaml:"username"` // a user name or its source, see package secret
 	Password  string `yaml:"password"` // a password source, see package secret
 	Region    string `yaml:"region"`
 	Profile   string `yaml:"profile"`
@@ -113,6 +113,7 @@ type Connection struct {
 	Name     string   `yaml:"name"`
 	Type     Type     `yaml:"type"`
 	URL      string   `yaml:"url"`
+	Username string   `yaml:"username"` // SQL and Redis: a user name or its source, instead of the url's
 	Password string   `yaml:"password"` // a password source, see package secret
 	Env      Env      `yaml:"env"`
 	ReadOnly *bool    `yaml:"readonly"`
@@ -197,18 +198,60 @@ func (c *Connection) Host() string {
 	return ""
 }
 
-// User returns the user name from the URL (SQL and Redis) or SASL config.
-func (c *Connection) User() string {
+// UserSource returns the configured user name: `sasl.username:` for
+// Kafka; `username:` or else the URL's user for SQL and Redis. It is a
+// literal name or a source (keychain:, env:, cmd:), safe to display; it
+// is resolved on connect (backend.Credentials).
+func (c *Connection) UserSource() string {
 	if c.Type == TypeKafka {
 		if c.SASL != nil {
 			return c.SASL.Username
 		}
 		return ""
 	}
+	if c.Username != "" {
+		return c.Username
+	}
+	return c.URLUser()
+}
+
+// URLUser returns the user name in the URL, "" if none.
+func (c *Connection) URLUser() string {
 	if u := c.ParsedURL(); u != nil && u.User != nil {
 		return u.User.Username()
 	}
 	return ""
+}
+
+// WithUser returns a copy of c that connects as user: in sasl.username for
+// Kafka, in the URL (keeping any password there) for SQL and Redis, with
+// `username:` cleared. An empty user leaves the copy as it is. The copy is
+// for drivers and hand-offs; c keeps the source for display.
+func (c *Connection) WithUser(user string) Connection {
+	out := *c
+	if user == "" {
+		return out
+	}
+	if c.Type == TypeKafka {
+		if c.SASL != nil {
+			s := *c.SASL
+			s.Username = user
+			out.SASL = &s
+		}
+		return out
+	}
+	u := c.ParsedURL()
+	if u == nil {
+		return out
+	}
+	if p, ok := u.User.Password(); ok {
+		u.User = url.UserPassword(user, p)
+	} else {
+		u.User = url.User(user)
+	}
+	out.URL = u.String()
+	out.Username = ""
+	return out
 }
 
 // Database returns the database name for SQL connections and the DB number

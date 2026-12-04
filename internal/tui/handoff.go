@@ -3,7 +3,6 @@ package tui
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -15,10 +14,12 @@ import (
 	"github.com/aurelius15/lode/internal/tui/workspace"
 )
 
-// SecretFunc resolves a connection's password source for a hand-off,
-// through the same caching resolver as the backends. It runs in a
-// tea.Cmd and may wait for a keychain prompt.
-type SecretFunc func(ctx context.Context, c config.Connection) (secret.Value, error)
+// CredentialsFunc resolves a connection's user name and password sources
+// for a hand-off, through the same caching resolver as the backends
+// (backend.Credentials): the copy of c that connects as the resolved user,
+// and the password. It runs in a tea.Cmd and may wait for a keychain
+// prompt.
+type CredentialsFunc func(ctx context.Context, c config.Connection) (config.Connection, secret.Value, error)
 
 // ExecFunc hands the terminal to an external command; tea.Exec in the
 // program, a recorder in tests.
@@ -96,7 +97,7 @@ var errQuitting = errors.New("lode is quitting")
 
 // handoff starts a hand-off: a command looks the tool up first (redis-cli
 // or valkey-cli, before any password prompt), and handoffFound then
-// resolves the password and writes the tool's temporary files in another
+// resolves the credentials and writes the tool's temporary files in another
 // command. Nothing blocks in Update.
 func (m *Model) handoff(msg workspace.HandoffMsg) tea.Cmd {
 	ws := m.workspaces[msg.Conn]
@@ -134,25 +135,24 @@ func (m *Model) handoffFound(msg handoffFoundMsg) tea.Cmd {
 	}
 	c, req := ws.Conn(), msg.req
 	ws.SetMessage("starting "+msg.tool+"…", false)
-	env, resolve, pending := m.opts.Handoff, m.opts.Secret, m.pending
+	env, resolve, pending := m.opts.Handoff, m.opts.Credentials, m.pending
 	return func() tea.Msg {
 		out := handoffReadyMsg{conn: c.Name, tool: msg.tool}
-		var pw secret.Value
-		if resolve != nil && c.PasswordSource() != "" {
-			p, err := resolve(context.Background(), c)
-			if err != nil {
-				out.err = fmt.Errorf("password: %w", err)
+		rc, pw := c, secret.Value{}
+		if resolve != nil {
+			var err error
+			if rc, pw, err = resolve(context.Background(), c); err != nil {
+				out.err = err
 				return out
 			}
-			pw = p
 		}
 		switch backend.KindOf(c.Type) {
 		case backend.KindSQL:
-			out.launch, out.err = handoff.Usql(env, &c, pw)
+			out.launch, out.err = handoff.Usql(env, &rc, pw)
 		case backend.KindRedis:
-			out.launch, out.err = handoff.RedisCLI(env, &c, pw, req.DB)
+			out.launch, out.err = handoff.RedisCLI(env, &rc, pw, req.DB)
 		default:
-			out.launch, out.err = handoff.Kcat(env, &c, pw, *req.Kcat)
+			out.launch, out.err = handoff.Kcat(env, &rc, pw, *req.Kcat)
 		}
 		if out.launch != nil {
 			out.tool = out.launch.Tool

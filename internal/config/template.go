@@ -11,7 +11,7 @@ import (
 // Template is written by `lode config edit` when no config file exists.
 const Template = `# lode configuration — see https://github.com/aurelius15/lode
 #
-# Password sources (never commit real passwords):
+# Password sources, also for user names (never commit real passwords):
 #   keychain:<service>/<account>   macOS keychain
 #   env:<VAR>                      environment variable
 #   cmd:<shell command>            stdout of a command, e.g. cmd:op read op://vault/item/password

@@ -97,6 +97,20 @@ func TestCheckRedisACLUser(t *testing.T) {
 	requireOK(t, check(t, c, map[string]string{"PW": "pw"}))
 }
 
+// The ACL user can come from a source instead of the url.
+func TestCheckRedisUserSource(t *testing.T) {
+	s := miniredis.RunT(t)
+	s.RequireUserAuth("reader", "pw")
+	c := conn(t, "  - {name: r, type: redis, url: 'redis://"+s.Addr()+"', username: 'env:RUSER', password: 'env:PW'}\n")
+	requireOK(t, check(t, c, map[string]string{"RUSER": "reader", "PW": "pw"}))
+	if r := check(t, c, map[string]string{"RUSER": "writer", "PW": "pw"}); r.OK {
+		t.Fatal("the wrong user should fail")
+	}
+	if r := check(t, c, map[string]string{"PW": "pw"}); r.OK || r.Err == nil || !strings.Contains(r.Err.Error(), "username: env:RUSER") {
+		t.Fatalf("missing user source: %+v", r)
+	}
+}
+
 func TestCheckRedisURLPassword(t *testing.T) {
 	s := miniredis.RunT(t)
 	s.RequireAuth("pw")
@@ -196,6 +210,53 @@ func TestCheckKafkaSASL(t *testing.T) {
 				t.Fatal("wrong SASL password should fail")
 			}
 		})
+	}
+}
+
+// The SASL user name can come from a source.
+func TestCheckKafkaSASLUserSource(t *testing.T) {
+	cl := kfake.MustCluster(kfake.NumBrokers(1), kfake.EnableSASL(), kfake.Superuser("SCRAM-SHA-512", "svc-events", "pw"))
+	t.Cleanup(cl.Close)
+	c := conn(t, "  - name: k\n    type: kafka\n    brokers: ['"+cl.ListenAddrs()[0]+"']\n"+
+		"    sasl: {mechanism: scram-sha-512, username: 'env:KUSER', password: 'env:KPW'}\n")
+	requireOK(t, check(t, c, map[string]string{"KUSER": "svc-events", "KPW": "pw"}))
+	if r := check(t, c, map[string]string{"KUSER": "someone-else", "KPW": "pw"}); r.OK {
+		t.Fatal("the wrong SASL user should fail")
+	}
+}
+
+func TestCredentials(t *testing.T) {
+	ctx := context.Background()
+	res := resolver(map[string]string{"PGUSER": "ops", "PW": "pw", "EMPTY": "", "KUSER": "svc"})
+
+	pg := conn(t, "  - {name: pg, type: postgres, url: 'postgres://localhost:5432/x', username: 'env:PGUSER', password: 'env:PW'}\n")
+	rc, pw, err := Credentials(ctx, res, pg)
+	if err != nil || rc.URL != "postgres://ops@localhost:5432/x" || pw.Reveal() != "pw" {
+		t.Fatalf("postgres: %q %v %v", rc.URL, pw, err)
+	}
+	if pg.UserSource() != "env:PGUSER" {
+		t.Errorf("the config connection changed: %+v", pg)
+	}
+
+	// A literal user and no password: nothing to resolve.
+	my := conn(t, "  - {name: my, type: mysql, url: 'mysql://root@localhost/app'}\n")
+	if rc, pw, err := Credentials(ctx, res, my); err != nil || rc.URL != my.URL || !pw.IsEmpty() {
+		t.Fatalf("mysql: %q %v %v", rc.URL, pw, err)
+	}
+
+	k := conn(t, "  - {name: k, type: kafka, brokers: ['localhost:1'], tls: true, sasl: {mechanism: plain, username: 'env:KUSER', password: 'env:PW'}}\n")
+	if rc, _, err := Credentials(ctx, res, k); err != nil || rc.SASL.Username != "svc" || k.SASL.Username != "env:KUSER" {
+		t.Fatalf("kafka: %+v %v", rc.SASL, err)
+	}
+
+	for src, want := range map[string]string{
+		"env:MISSING": "username: env:MISSING: environment variable MISSING is not set",
+		"env:EMPTY":   "username: env:EMPTY is empty",
+	} {
+		c := conn(t, "  - {name: r, type: redis, url: 'redis://localhost', username: '"+src+"'}\n")
+		if _, _, err := Credentials(ctx, res, c); err == nil || err.Error() != want {
+			t.Errorf("%s: err = %v, want %q", src, err, want)
+		}
 	}
 }
 

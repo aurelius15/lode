@@ -109,6 +109,7 @@ connections:
 - Secrets are resolved lazily (on connect), never logged, never shown in the UI, never placed in process argv.
 - Validate on load; show config errors on the home screen instead of exiting (the user can still open valid connections).
 - Kafka SASL `plain` / `scram-*` use `username` + `password` (same password sources).
+- User names take the same sources, or a plain name: `sasl.username` for Kafka; for SQL and Redis an optional `username:` key replaces the user in the URL (setting both is an error). They are resolved on connect with the password but are not secrets: the UI shows the source, and the resolved name may appear in server errors and hand-off arguments.
 - Redis: `redis://` or `rediss://` (TLS) URL; username in the URL is the ACL user (`default` if omitted); path is the DB number. `mode: cluster` takes the URL host as the seed node and discovers the rest; DB is always 0 in cluster mode.
 
 ## 5. CLI

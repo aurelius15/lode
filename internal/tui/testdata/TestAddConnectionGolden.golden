@@ -5,14 +5,14 @@
 │ ▸ ● orders-prod   postgres  PROD  RO                                │ database  orders                               │
 │   ● billing-dev   mariadb   DEV                                     │ user      app                                  │
 │   ✕ local-mysql   mysql     LOCAL                                   │ env       prod (read-only)                     │
-│   ● legacy-db     postgres  DEV                                     │ status    ● ok  16.4  23 ms                    │
-│ REDIS            ╭────────────────────────────────────────────────────────────────────────────────╮SWORD             │
-│   ● cache-prod   │  Add connection                                                                │                  │
-│   ● redis-local  │  appends to testdata/config.yaml                                               │                  │
-│ KAFKA            │                                                                                │                  │
-│   ● events-stage │  type       ◂ postgres ▸                                                       │                  │
-│   ✕ kafka-local  │  name       orders-dev                                                         │                  │
-│                  │  url        postgres://app@localhost:5432/orders                               │                  │
+│   ● legacy-db    ╭────────────────────────────────────────────────────────────────────────────────╮                  │
+│ REDIS            │  Add connection                                                                │SWORD             │
+│   ● cache-prod   │  appends to testdata/config.yaml                                               │                  │
+│   ● redis-local  │                                                                                │                  │
+│ KAFKA            │  type       ◂ postgres ▸                                                       │                  │
+│   ● events-stage │  name       orders-dev                                                         │                  │
+│   ✕ kafka-local  │  url        postgres://app@localhost:5432/orders                               │                  │
+│                  │  username   optional: name, env:VAR, cmd:<command> or keychain:<svc>/<acct>    │                  │
 │                  │  password   optional: env:VAR, cmd:<command> or keychain:<service>/<account>   │                  │
 │                  │  env        ◂ none ▸                                                           │                  │
 │                  │  read-only  ◂ auto (no) ▸                                                      │                  │

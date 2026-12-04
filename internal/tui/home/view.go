@@ -233,7 +233,7 @@ func (m *Model) connDetails(c *config.Connection, w int, kv func(k, v string), l
 		} else if db := c.Database(); db != "" {
 			kv("database", db)
 		}
-		if u := c.User(); u != "" {
+		if u := c.UserSource(); u != "" {
 			kv("user", u)
 		}
 	}

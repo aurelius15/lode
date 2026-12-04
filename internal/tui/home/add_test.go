@@ -75,9 +75,9 @@ func TestAddFormFieldsPerType(t *testing.T) {
 			t.Fatalf("fields %q, want %q\n%s", got, fields, formView(m))
 		}
 	}
-	want("type name url password env read-only")
+	want("type name url username password env read-only")
 	press(m, "right", "right", "right") // postgres → mysql → mariadb → redis
-	want("type name url mode password env read-only")
+	want("type name url mode username password env read-only")
 	press(m, "right") // kafka
 	want("type name brokers tls sasl env read-only")
 	press(m, "tab", "tab", "tab", "tab", "right", "right") // sasl: none → plain → scram-sha-256
@@ -92,12 +92,14 @@ func TestAddEntry(t *testing.T) {
 	typeIn(m, "cache-dev")
 	press(m, "tab")
 	typeIn(m, "rediss://localhost:6380/1")
-	press(m, "tab", "right", "tab") // cluster, password
+	press(m, "tab", "right", "tab") // cluster, username
+	typeIn(m, "env:CACHE_USER")
+	press(m, "tab") // password
 	typeIn(m, "env:CACHE_PW")
 	press(m, "tab", "right", "right", "right", "right", "tab", "right") // env prod, read-only yes
 	e := m.entry()
 	if e.Name != "cache-dev" || e.Type != config.TypeRedis || e.URL != "rediss://localhost:6380/1" ||
-		e.Mode != config.ModeCluster || e.Password != "env:CACHE_PW" || e.Env != config.EnvProd ||
+		e.Mode != config.ModeCluster || e.Username != "env:CACHE_USER" || e.Password != "env:CACHE_PW" || e.Env != config.EnvProd ||
 		e.ReadOnly == nil || !*e.ReadOnly || e.Brokers != nil || e.SASL != nil {
 		t.Fatalf("entry %+v", e)
 	}
@@ -113,13 +115,13 @@ func TestAddEntry(t *testing.T) {
 	}
 	press(m, "right", "tab", "tab") // kafka; brokers
 	typeIn(m, "localhost:9092, localhost:9093 localhost:9094")
-	press(m, "tab", "right", "tab", "right", "tab") // tls yes; sasl plain; username
-	typeIn(m, "lode")
-	// The password source typed for Redis carries over.
+	press(m, "tab", "right", "tab", "right") // tls yes; sasl plain
+	// The username and password sources typed for Redis carry over, into
+	// the sasl block.
 	e = m.entry()
-	if e.Type != config.TypeKafka || e.URL != "" || e.Password != "" || e.Mode != "" || !e.TLS ||
+	if e.Type != config.TypeKafka || e.URL != "" || e.Username != "" || e.Password != "" || e.Mode != "" || !e.TLS ||
 		strings.Join(e.Brokers, ",") != "localhost:9092,localhost:9093,localhost:9094" ||
-		e.SASL == nil || e.SASL.Mechanism != config.SASLPlain || e.SASL.Username != "lode" ||
+		e.SASL == nil || e.SASL.Mechanism != config.SASLPlain || e.SASL.Username != "env:CACHE_USER" ||
 		e.SASL.Password != "env:CACHE_PW" {
 		t.Fatalf("kafka entry %+v sasl %+v", e, e.SASL)
 	}
@@ -141,13 +143,15 @@ func TestAddMasksPasswords(t *testing.T) {
 		}
 	}
 	m := newHome(t)
-	press(m, "a", "tab", "tab", "tab") // password
+	press(m, "a", "tab", "tab", "tab") // username: a plain name is never masked
+	typeIn(m, "app")
+	press(m, "tab") // password
 	typeIn(m, "hunter2")
 	v := ansi.Strip(m.View())
-	if strings.Contains(v, "hunter2") || !strings.Contains(v, "•••••••") {
+	if strings.Contains(v, "hunter2") || !strings.Contains(v, "•••••••") || !strings.Contains(v, "username   app") {
 		t.Fatalf("password shown:\n%s", v)
 	}
-	press(m, "esc", "a", "tab", "tab", "tab")
+	press(m, "esc", "a", "tab", "tab", "tab", "tab")
 	typeIn(m, "env:PG_PASSWORD")
 	if v := ansi.Strip(m.View()); !strings.Contains(v, "env:PG_PASSWORD") {
 		t.Fatalf("source hidden:\n%s", v)
