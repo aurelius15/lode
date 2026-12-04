@@ -13,7 +13,7 @@ COMPOSE  := $(shell docker compose version >/dev/null 2>&1 && echo "docker compo
 export CGO_ENABLED := 0
 export LODE_TEST_PASSWORD ?= lode-test
 
-.PHONY: build install test lint it it-up it-down it-logs seed clean ci tidy vet race cross vuln man release-check release-snapshot release-dry demo
+.PHONY: build install test lint it it-names it-up it-down it-logs seed clean ci tidy vet race cross vuln man release-check release-snapshot release-dry demo
 
 build:
 	go build -trimpath -ldflags '$(LDFLAGS)' -o $(BINARY) $(PKG)
@@ -83,9 +83,19 @@ release-dry:
 demo: build seed
 	PATH="$(CURDIR):$$PATH" vhs docs/demo.tape
 
-# Integration tests against the seeded services in testdata/docker-compose.yml.
-it: seed
-	go test -tags integration -count=1 ./...
+# Integration tests against the seeded services in testdata/docker-compose.yml:
+# only the TestIntegration* tests of the packages that have them (files
+# tagged `integration`); the unit tests run in `make test`.
+IT_FILES = $(shell grep -rl --include='*_test.go' '^//go:build integration' cmd internal tools)
+IT_PKGS  = $(addprefix ./,$(sort $(dir $(IT_FILES))))
+
+it: it-names seed
+	go test -tags integration -count=1 -run '^TestIntegration' $(IT_PKGS)
+
+# Fails if an integration-tagged file has a test `make it` would skip.
+it-names:
+	@bad=$$(grep -Hn '^func Test' $(IT_FILES) /dev/null | grep -v -e ':func TestIntegration' -e ':func TestMain('); \
+	if [ -n "$$bad" ]; then echo "integration tests must be named TestIntegration*:"; echo "$$bad"; exit 1; fi
 
 it-up:
 	$(COMPOSE) up -d --wait

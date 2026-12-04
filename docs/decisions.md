@@ -1617,3 +1617,52 @@ from it. Newest milestone last.
 - **JSON** is one array of the same row objects as JSON lines (same
   value rules), indented by two spaces, one element per row, `[]` for no
   rows, written row by row like the other formats.
+
+## After v0.3.0 — faster CI and releases
+
+Before: about 8½ minutes per CI run and 12 to 16 per release. Where the
+time went, measured from the job logs:
+
+- **`internal/tui` tests waited on cursor blinks.** The synchronous test
+  driver (`drive` / `runCmd`) runs each command and gives up after
+  `cmdTimeout` (30 ms; 2 to 10 s in the integration tests). Every focus
+  and keystroke in a text input returns bubbles' 530 ms blink timer, whose
+  message the driver drops anyway, so the unit tests spent 99 of 127 s
+  and the integration tests 152 of 178 s waiting on blinks. That package
+  is the longest step of the test, race, macOS and integration jobs.
+- **The integration job ran the unit tests again** (`go test -tags
+  integration ./...`), `internal/tui` included.
+- **The build cache was frozen.** actions/setup-go keys its cache on
+  `go.sum` alone and shares it between jobs, so it was written once, by
+  the first job to finish, and then only restored: the race, cross and
+  macOS builds and the release's goreleaser build (3½ min) were cold.
+
+What changed:
+
+- **`components.CursorMode`.** Every text input and area is made with
+  `components.NewTextInput` / `NewTextArea`, which set the cursor to
+  `CursorMode` (blinking). The `internal/tui` tests' `TestMain` sets it
+  static, which renders the same under the driver (it never delivers a
+  blink) and returns no blink timers. golangci-lint's `forbidigo` rejects
+  `textinput.New` / `textarea.New` anywhere else, so a new input cannot
+  bring the waits back. A test-only knob in the product code, chosen over
+  teaching the driver to recognise blink commands: those wrapped by the
+  workspace (`wrapTab`) are opaque closures.
+- **`make it` runs only `TestIntegration*`**, in the packages with
+  `integration`-tagged files; `make it-names` fails if such a file has a
+  test named otherwise, which `make it` would skip.
+- **A cache per job** (`.github/actions/setup-go`): Go from go.mod with
+  setup-go's cache off, and `GOMODCACHE` + `GOCACHE` restored from the
+  newest entry of the same job on main (keyed by OS, arch, Go version,
+  job, `go.sum` and commit). Only pushes to main save one, as the job's
+  last step: other refs' caches cannot be read by pull requests, and
+  saving them would only evict main's from the 10 GB repository budget
+  (about 6 × 300–500 MB per push to main). The release's goreleaser job
+  restores the `cross` job's cache, which built the same four platforms.
+- **The compose Redis cluster has `init: true`**: `tail` as PID 1
+  ignored SIGTERM, so `make it-down` waited 10 s for the kill.
+- **Not changed: the release still runs the whole CI on the tag**, though
+  the tagged commit already passed it on main. Reusing that result would
+  save runner minutes but little time (a tag pushed right after the
+  merge runs both at once) and would make the release depend on another
+  workflow's run.

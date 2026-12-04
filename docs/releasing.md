@@ -55,7 +55,9 @@ On a pushed tag `v*`:
    macOS). Any failure stops the release.
 3. **goreleaser** — `goreleaser release --clean` with `contents: write`
    (this job only): builds and creates the GitHub release with the
-   archives and checksums.
+   archives and checksums. It restores the build cache of CI's `cross`
+   job on `main`, which built the same four platforms, so the build takes
+   seconds rather than minutes.
 
 Every pull request already runs `goreleaser check` and
 `goreleaser release --snapshot --clean` in the CI `cross` job, so a broken

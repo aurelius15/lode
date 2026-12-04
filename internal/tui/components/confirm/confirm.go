@@ -94,7 +94,7 @@ func New(t *theme.Theme, o Options) Model {
 	if o.Choice > 0 && o.Choice < len(o.Choices) {
 		choice = o.Choice
 	}
-	ti := textinput.New()
+	ti := components.NewTextInput()
 	ti.Prompt = "> "
 	ti.CharLimit = 4096
 	switch o.Kind {

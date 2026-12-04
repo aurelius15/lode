@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/aurelius15/lode/internal/tui/components"
 	"github.com/aurelius15/lode/internal/tui/theme"
 )
 
@@ -42,7 +43,7 @@ type Model struct {
 
 // New returns an empty filter.
 func New(t *theme.Theme) Model {
-	ti := textinput.New()
+	ti := components.NewTextInput()
 	ti.Prompt = "/ "
 	ti.Placeholder = "filter"
 	ti.CharLimit = 128

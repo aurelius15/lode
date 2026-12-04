@@ -151,7 +151,7 @@ func NewQuery(t *theme.Theme, c config.Connection, sess *Session, o QueryOptions
 	if err != nil {
 		flavor = sqldb.Postgres
 	}
-	ta := textarea.New()
+	ta := components.NewTextArea()
 	ta.ShowLineNumbers = false
 	ta.Prompt = ""
 	ta.Placeholder = "type SQL · ctrl+r runs it"

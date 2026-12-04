@@ -25,7 +25,8 @@ How lode is built, tested and shipped. The product spec is
 | `make race` | Tests with the race detector (cgo on for tests only) |
 | `make cross` | Compile darwin/linux × amd64/arm64 |
 | `make vuln` | `govulncheck` against the module |
-| `make it` | Start `testdata/docker-compose.yml`, seed it and run `-tags integration` tests |
+| `make it` | Start `testdata/docker-compose.yml`, seed it and run the `TestIntegration*` tests (`-tags integration`) of the packages that have them; the unit tests are `make test`'s |
+| `make it-names` | Fails if an `integration`-tagged test file has a test not named `TestIntegration*` (which `make it` would skip) |
 | `make seed` | Start the services and (re)load the sample data: `testdata/seed` for SQL, `tools/kafkaseed` for Kafka, `tools/redisseed` for Redis, Valkey and the cluster (idempotent) |
 | `make it-down` / `make it-logs` | Stop the services / show their logs |
 | `make man` | Generate `manpages/lode.1.gz` from the CLI's own definitions (`tools/genman`; not committed) |
@@ -55,6 +56,13 @@ command.
 | `integration` | every PR and `main` | `make it` against the compose stack (Postgres 17, MySQL 8.4, MariaDB 11.4, Redis 7.4, Valkey 8, Redis cluster, Kafka 3.9) |
 | `macos` | `main`, manual runs, and every PR once the repository is public | `make vet test build` on macOS (10× runner cost while private, so not per PR then) |
 | `ci-ok` | always | Gate: fails unless every job above passed or was skipped |
+
+Each job sets Go up with
+[.github/actions/setup-go](../.github/actions/setup-go/action.yml): the
+version in `go.mod` and a module + build cache of its own, restored from
+the newest one that job saved on `main`. Only pushes to `main` save
+caches (the job's last step), so a PR starts from `main`'s warm build.
+The release's goreleaser job restores the `cross` job's cache.
 
 Releases run [.github/workflows/release.yml](../.github/workflows/release.yml)
 on a pushed `v*` tag: the tag must be on `main`, the whole CI above runs
@@ -106,7 +114,11 @@ step in the PR and the brief, and say so instead of working around it.
 - Engine-specific SQL lives only in the dialect files, one named constant per
   query with a comment saying which versions it was checked against.
 - Reuse components (`splitlist`, `grid`, `filterbar`, `confirm`, …) across
-  tabs instead of per-tab widgets.
+  tabs instead of per-tab widgets. Make text inputs and areas with
+  `components.NewTextInput` / `NewTextArea` (lint enforces it): the TUI
+  tests turn their cursor blink off, which keeps `internal/tui` fast.
+- Integration tests go in files tagged `//go:build integration` and are
+  named `TestIntegration*` (`make it-names` checks).
 - Dependencies: only those in SPEC §3 unless there is a clear reason, which
   goes into `docs/decisions.md`. Use the latest release of anything new.
 - Never put real hosts, credentials or secrets in code, tests, fixtures or
