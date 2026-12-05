@@ -1666,3 +1666,44 @@ What changed:
   save runner minutes but little time (a tag pushed right after the
   merge runs both at once) and would make the release depend on another
   workflow's run.
+
+## After v0.3.1 — integration packages side by side
+
+`make it` runs the integration packages at the same time against the one
+compose stack. Some tests compared what a server held before and after,
+and saw what another package created meanwhile: the TUI's offset-reset
+wizard group (`lode-it-wizard-…`) in the Kafka backend's "browsing
+created no consumer group" check (SPEC §11, `TestIntegrationBrowseAndProduce`,
+failing at random), and the SQL backend's scratch tables in the TUI's
+"public · 7 tables". `make it` then ran one package at a time (`-p 1`),
+which cost about 10 s of tests, serialised the test builds too, and
+left `go test -tags integration` over several packages flaky.
+
+- **Test-made names carry a prefix, and checks leave those out.** What an
+  integration test creates on the shared services is named `lode_it_…`
+  (SQL tables and views) or `lode-it…` (Kafka topics and groups, Redis
+  keys and channels): names the seed and lode never use
+  ([development.md](development.md#conventions)). `-p 1` is gone.
+- **Consumer groups.** Both SPEC §11 checks (the Kafka backend's and the
+  TUI's `TestIntegrationKafkaWorkspace`, which raced the backend's own
+  `itGroup` groups the same way) fail on a group that appeared while
+  browsing unless it starts with `lode-it-`. Groups that disappeared
+  meanwhile are ignored: browsing cannot delete one.
+- **Table count.** The TUI test expects the seed's seven tables plus the
+  `lode_it_` rows on screen; both come from the one listing the header
+  counts, so the sum is exact whatever the SQL tests hold at that moment.
+- **Not chosen: looking for the group lode would use.** Browsing assigns
+  partitions directly (`kgo.ConsumePartitions`) and has no group id, so
+  there is no name to look for; a group lode created by mistake would get
+  some other name, which the before/after listing catches.
+- **Not chosen: new groups with offsets in the browsed topic.** The TUI
+  browses the seeded `lode.orders`, where the other tests' groups commit
+  offsets too.
+- **Gap.** A group that browsing created and named `lode-it-…` would
+  pass; only an id copied from the backend test's topic (`lode-it-<n>`)
+  could have that name.
+- **The wizard test leaked its group.** It closed its Kafka client with
+  `defer`, which runs before `t.Cleanup`, so the group's deletion failed
+  unseen and every local `make it` left a `lode-it-wizard-…` group behind
+  (CI starts from a fresh stack). The client now closes in a cleanup
+  registered before the deletion's.

@@ -14,11 +14,11 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
-// itGroup commits offsets for a new, uniquely named group (no members:
-// Empty) and deletes it when the test ends.
-func itGroup(t *testing.T, adm *kadm.Client, prefix string, offs map[string]map[int32]int64) string {
+// itGroup commits offsets for a new group, lode-it-<purpose>-<nanos> (no
+// members: Empty), and deletes it when the test ends.
+func itGroup(t *testing.T, adm *kadm.Client, purpose string, offs map[string]map[int32]int64) string {
 	t.Helper()
-	id := fmt.Sprintf("%s-%d", prefix, time.Now().UnixNano())
+	id := fmt.Sprintf("%s%s-%d", itGroupPrefix, purpose, time.Now().UnixNano())
 	var os kadm.Offsets
 	for tp, ps := range offs {
 		for p, o := range ps {
@@ -114,7 +114,7 @@ func TestIntegrationSeededGroups(t *testing.T) {
 func TestIntegrationResetEmptyGroup(t *testing.T) {
 	c, adm, _ := itClient(t)
 	ctx := ctxT(t)
-	id := itGroup(t, adm, "lode-it-reset", map[string]map[int32]int64{"lode.orders": {0: 10, 1: 10, 2: 10, 3: 10, 4: 10, 5: 10}})
+	id := itGroup(t, adm, "reset", map[string]map[int32]int64{"lode.orders": {0: 10, 1: 10, 2: 10, 3: 10, 4: 10, 5: 10}})
 
 	plan, err := c.PlanReset(ctx, id, ResetSpec{Topic: "lode.orders", Partition: AllPartitions, Target: ResetShift, N: 5})
 	if err != nil {
@@ -169,7 +169,7 @@ func TestIntegrationResetEmptyGroup(t *testing.T) {
 func TestIntegrationResetRefusesNonEmptyGroup(t *testing.T) {
 	c, adm, _ := itClient(t)
 	ctx := ctxT(t)
-	id := itGroup(t, adm, "lode-it-live", map[string]map[int32]int64{"lode.logs": {0: 7, 1: 7, 2: 7}})
+	id := itGroup(t, adm, "live", map[string]map[int32]int64{"lode.logs": {0: 7, 1: 7, 2: 7}})
 
 	member, err := kgo.NewClient(kgo.SeedBrokers(itBroker), kgo.ConsumerGroup(id), kgo.ConsumeTopics("lode.logs"),
 		kgo.DisableAutoCommit(), kgo.ClientID("lode-it-member"))
