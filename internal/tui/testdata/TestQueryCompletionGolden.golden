@@ -1,0 +1,30 @@
+ ● orders-prod  postgres 16.4  PROD   READ-ONLY                                   1 Tables  2 Query  3 Activity  4 Info 
+┌ query ───────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ select o.id, u.email                                                                                                 │
+│ from orders o                                                                                                        │
+│ join users u on u.id = o.                                                                                            │
+│                        ┌──────────────────────────────────────┐                                                      │
+│                        │ created_at  timestamp with time zone │                                                      │
+│                        │ id          bigint                   │                                                      │
+│                        │ meta        json                     │                                                      │
+│                        │ status      text                     │                                                      │
+├ result ────────────────│ total       numeric(10,2)            │──────────────────────────────────────────────────────┤
+│ ctrl+r runs the editor'│ user_id     bigint                   │                                                      │
+│                        └──────────────────────────────────────┘                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+                                                                              tab complete · ↑↓ choose · esc close list 

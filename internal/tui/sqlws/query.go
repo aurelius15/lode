@@ -22,6 +22,7 @@ import (
 	"github.com/aurelius15/lode/internal/tui/components"
 	"github.com/aurelius15/lode/internal/tui/components/confirm"
 	"github.com/aurelius15/lode/internal/tui/components/grid"
+	"github.com/aurelius15/lode/internal/tui/components/suggest"
 	"github.com/aurelius15/lode/internal/tui/keys"
 	"github.com/aurelius15/lode/internal/tui/session"
 	"github.com/aurelius15/lode/internal/tui/theme"
@@ -132,6 +133,8 @@ type Query struct {
 
 	// lastEditorH remembers the layout for mouse events.
 	lastEditorH int
+
+	cmp completion
 }
 
 var _ workspace.Tab = (*Query)(nil)
@@ -169,7 +172,7 @@ func NewQuery(t *theme.Theme, c config.Connection, sess *Session, o QueryOptions
 	ta.Blur() // applies BlurredStyle
 	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot))
 	sp.Style = t.Accent
-	return &Query{
+	q := &Query{
 		theme:  t,
 		conn:   c,
 		sess:   sess,
@@ -181,6 +184,8 @@ func NewQuery(t *theme.Theme, c config.Connection, sess *Session, o QueryOptions
 		store:  history.NewStore(o.HistoryDir, "sql"),
 		spin:   sp,
 	}
+	q.cmp = newCompletion(q)
+	return q
 }
 
 func (q *Query) setNote(s string, isErr bool) { q.note, q.noteErr = s, isErr }
@@ -208,11 +213,18 @@ func (q *Query) Activate() tea.Cmd {
 // Deactivate implements workspace.Tab. A running statement keeps running:
 // it is the user's operation, and running it again on return could repeat
 // a write. ctrl+c in this tab cancels it; closing the workspace does too.
-func (q *Query) Deactivate() { q.editor.Blur() }
+func (q *Query) Deactivate() {
+	q.closeCompletion()
+	q.editor.Blur()
+}
 
 // Cancel implements workspace.Tab: ctrl+c closes an open dialog or
 // cancels the running statement (on the server).
 func (q *Query) Cancel() bool {
+	if q.cmp.popup.Open() && !q.req.Busy {
+		q.closeCompletion()
+		return true
+	}
 	if q.dialog != nil {
 		q.closeDialog()
 		return true
@@ -244,25 +256,43 @@ func (q *Query) Key(msg tea.KeyMsg) (tea.Cmd, bool) {
 		}
 		return q.rec.key(msg)
 	}
+	if q.focus == focusEditor && q.cmp.popup.Open() {
+		switch q.cmp.popup.Key(msg) {
+		case suggest.Accept:
+			return q.acceptCompletion(), true
+		case suggest.Moved:
+			return nil, true
+		case suggest.Dismiss:
+			q.closeCompletion()
+			return nil, true
+		}
+	}
 	if key.Matches(msg, keyRun) {
+		q.closeCompletion()
 		return q.run(), true
 	}
 	if key.Matches(msg, keyHistPrev, keyHistNext) {
+		q.closeCompletion()
 		return q.walkHistory(key.Matches(msg, keyHistPrev)), true
 	}
 	if q.focus == focusEditor {
 		switch {
 		case key.Matches(msg, keys.Esc):
+			if q.cmp.wanted {
+				q.closeCompletion() // names were still loading
+				return nil, true
+			}
 			q.focus = focusResult
 			q.editor.Blur()
 			return nil, true
 		case key.Matches(msg, keyIndent):
-			q.editor.InsertString(indent)
-			return nil, true
+			return q.tabKey(), true
+		case key.Matches(msg, keyComplete):
+			return q.refreshCompletion(true), true
 		}
 		var cmd tea.Cmd
 		q.editor, cmd = q.editor.Update(msg)
-		return cmd, true
+		return tea.Batch(cmd, q.editorKey(msg)), true
 	}
 	switch {
 	case key.Matches(msg, keyEdit):
@@ -304,6 +334,10 @@ func (q *Query) Update(msg tea.Msg) tea.Cmd {
 	case queryMsg:
 		q.onQuery(msg)
 		return nil
+	case catalogMsg:
+		return q.onCatalog(msg)
+	case columnsMsg:
+		return q.onColumns(msg)
 	case historyLoadedMsg:
 		return q.onHistoryLoaded(msg)
 	case historySavedMsg:
@@ -333,6 +367,7 @@ func (q *Query) Update(msg tea.Msg) tea.Cmd {
 	}
 	var cmd tea.Cmd
 	q.editor, cmd = q.editor.Update(msg)
+	q.syncEditorTop()
 	return cmd
 }
 
@@ -362,6 +397,9 @@ func (q *Query) View(w, h int) string {
 	)
 	if q.dialog != nil {
 		return q.dialog.Over(base, w, h)
+	}
+	if q.focus == focusEditor {
+		return q.completionOver(base, w, h)
 	}
 	return base
 }
@@ -394,8 +432,10 @@ func (q *Query) Hints() []components.Hint {
 		return nil
 	case q.rec != nil:
 		return q.rec.hints()
+	case q.focus == focusEditor && q.cmp.popup.Open():
+		return []components.Hint{{Key: "tab", Desc: "complete"}, {Key: "↑↓", Desc: "choose"}, {Key: "esc", Desc: "close list"}}
 	case q.focus == focusEditor:
-		hs := []components.Hint{{Key: "ctrl+r", Desc: "run"}, {Key: "ctrl+p/n", Desc: "history"}, {Key: "esc", Desc: "results"}}
+		hs := []components.Hint{{Key: "ctrl+r", Desc: "run"}, {Key: "tab", Desc: "complete"}, {Key: "ctrl+p/n", Desc: "history"}, {Key: "esc", Desc: "results"}}
 		if q.req.Busy {
 			hs = append([]components.Hint{{Key: "ctrl+c", Desc: "cancel"}}, hs...)
 		}
@@ -417,7 +457,9 @@ func (q *Query) Help() []components.HelpSection {
 		{Key: "ctrl+c", Desc: "cancel the running statement (quit when idle)"},
 		{Key: "ctrl+p / ctrl+n", Desc: "previous / next statement from history"},
 		{Key: "esc", Desc: "leave the editor for the result"},
-		{Key: "tab", Desc: "insert two spaces"},
+		{Key: "tab", Desc: "complete after a word, else two spaces"},
+		{Key: "ctrl+space", Desc: "list completions here"},
+		{Key: "list: tab ↑↓ esc", Desc: "accept / choose (then enter) / close"},
 		{Key: "ctrl+a / ctrl+e", Desc: "start / end of line"},
 		{Key: "ctrl+k / ctrl+u", Desc: "delete to end / start of line"},
 	}}
@@ -510,6 +552,9 @@ func (q *Query) onQuery(msg queryMsg) {
 		return
 	}
 	q.res, q.err = msg.res, nil
+	if sqldb.MayWrite(q.flavor, msg.stmt) {
+		q.schemaChanged()
+	}
 	cols := make([]string, len(msg.res.Fields))
 	for i, f := range msg.res.Fields {
 		cols[i] = f.Name
@@ -657,6 +702,7 @@ func (q *Query) walkHistory(prev bool) tea.Cmd {
 			return cmd
 		}
 		q.editor.SetValue(s)
+		q.cmp.top = 0 // SetValue scrolls the textarea to the top
 		return cmd
 	}
 	s, ok := q.hist.Next()
@@ -665,6 +711,7 @@ func (q *Query) walkHistory(prev bool) tea.Cmd {
 		return cmd
 	}
 	q.editor.SetValue(s)
+	q.cmp.top = 0
 	return cmd
 }
 
@@ -780,6 +827,9 @@ func (q *Query) dialogKey(msg tea.KeyMsg) tea.Cmd {
 func (q *Query) mouse(m tea.MouseMsg) tea.Cmd {
 	if q.dialog != nil {
 		return nil
+	}
+	if m.Action == tea.MouseActionPress {
+		q.closeCompletion()
 	}
 	if q.rec != nil {
 		return q.rec.update(m)

@@ -18,15 +18,15 @@ import (
 type commandCache struct {
 	mu    sync.Mutex
 	table map[string]CommandFlags // "get", "config|set"
-	names []string
+	specs []CommandSpec
 }
 
 // commands returns the command table, reading COMMAND on first use.
-func (c *Client) commands(ctx context.Context) (map[string]CommandFlags, []string, error) {
+func (c *Client) commands(ctx context.Context) (map[string]CommandFlags, []CommandSpec, error) {
 	c.cmds.mu.Lock()
 	defer c.cmds.mu.Unlock()
 	if c.cmds.table != nil {
-		return c.cmds.table, c.cmds.names, nil
+		return c.cmds.table, c.cmds.specs, nil
 	}
 	v, err := c.client().Do(ctx, "COMMAND").Result()
 	if err != nil {
@@ -37,23 +37,72 @@ func (c *Client) commands(ctx context.Context) (map[string]CommandFlags, []strin
 		return nil, nil, errors.New("COMMAND: unexpected reply")
 	}
 	table := map[string]CommandFlags{}
-	var names []string
+	var specs []CommandSpec
 	for _, e := range entries {
 		f, subs, ok := parseCommandInfo(e)
 		if !ok {
 			continue
 		}
 		table[f.Name] = f
-		names = append(names, strings.ToUpper(f.Name))
+		spec := commandSpec(e, f.Name)
 		for _, s := range subs {
 			if sf, _, ok := parseCommandInfo(s); ok {
 				table[sf.Name] = sf
+				spec.Subcommands = append(spec.Subcommands, commandSpec(s, sf.Name))
 			}
 		}
+		if len(spec.Subcommands) == 0 {
+			// Before Redis 7 COMMAND lists no subcommands.
+			for _, sub := range knownSubcommands[f.Name] {
+				spec.Subcommands = append(spec.Subcommands, CommandSpec{Name: sub})
+			}
+		}
+		sort.Slice(spec.Subcommands, func(i, j int) bool { return spec.Subcommands[i].Name < spec.Subcommands[j].Name })
+		specs = append(specs, spec)
 	}
-	sort.Strings(names)
-	c.cmds.table, c.cmds.names = table, names
-	return table, names, nil
+	sort.Slice(specs, func(i, j int) bool { return specs[i].Name < specs[j].Name })
+	c.cmds.table, c.cmds.specs = table, specs
+	return table, specs, nil
+}
+
+// commandSpec reads the name and key positions of a COMMAND entry; a
+// subcommand ("config|get") is named by its own word.
+func commandSpec(e any, name string) CommandSpec {
+	parts, _ := e.([]any)
+	if i := strings.IndexByte(name, '|'); i >= 0 {
+		name = name[i+1:]
+	}
+	spec := CommandSpec{Name: strings.ToUpper(name)}
+	num := func(i int) int {
+		if i < len(parts) {
+			if n, ok := parts[i].(int64); ok {
+				return int(n)
+			}
+		}
+		return 0
+	}
+	spec.FirstKey, spec.LastKey, spec.KeyStep = num(3), num(4), num(5)
+	return spec
+}
+
+// knownSubcommands are the subcommands of common container commands,
+// for servers whose COMMAND reply lists none (Redis 6.2). Checked against
+// Redis 6.2.
+var knownSubcommands = map[string][]string{
+	"acl":      {"CAT", "DELUSER", "GENPASS", "GETUSER", "LIST", "LOG", "SETUSER", "USERS", "WHOAMI"},
+	"client":   {"GETNAME", "ID", "INFO", "KILL", "LIST", "NO-EVICT", "PAUSE", "SETNAME", "TRACKINGINFO", "UNPAUSE"},
+	"cluster":  {"COUNTKEYSINSLOT", "INFO", "KEYSLOT", "MYID", "NODES", "SHARDS", "SLOTS"},
+	"command":  {"COUNT", "DOCS", "GETKEYS", "INFO", "LIST"},
+	"config":   {"GET", "RESETSTAT", "REWRITE", "SET"},
+	"latency":  {"DOCTOR", "HISTORY", "LATEST", "RESET"},
+	"memory":   {"DOCTOR", "MALLOC-STATS", "PURGE", "STATS", "USAGE"},
+	"object":   {"ENCODING", "FREQ", "IDLETIME", "REFCOUNT"},
+	"pubsub":   {"CHANNELS", "NUMPAT", "NUMSUB", "SHARDCHANNELS", "SHARDNUMSUB"},
+	"script":   {"EXISTS", "FLUSH", "KILL", "LOAD"},
+	"slowlog":  {"GET", "LEN", "RESET"},
+	"xgroup":   {"CREATE", "CREATECONSUMER", "DELCONSUMER", "DESTROY", "SETID"},
+	"xinfo":    {"CONSUMERS", "GROUPS", "STREAM"},
+	"function": {"DELETE", "DUMP", "FLUSH", "KILL", "LIST", "LOAD", "RESTORE", "STATS"},
 }
 
 // parseCommandInfo reads one COMMAND entry: [name, arity, flags, first,
@@ -115,9 +164,9 @@ func (c *Client) Flags(ctx context.Context, args []string) (CommandFlags, error)
 }
 
 // Commands implements Console.
-func (c *Client) Commands(ctx context.Context) ([]string, error) {
-	_, names, err := c.commands(ctx)
-	return names, err
+func (c *Client) Commands(ctx context.Context) ([]CommandSpec, error) {
+	_, specs, err := c.commands(ctx)
+	return specs, err
 }
 
 // Check implements Console.

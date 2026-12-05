@@ -18,6 +18,7 @@ import (
 	"github.com/aurelius15/lode/internal/history"
 	"github.com/aurelius15/lode/internal/tui/components"
 	"github.com/aurelius15/lode/internal/tui/components/confirm"
+	"github.com/aurelius15/lode/internal/tui/components/suggest"
 	"github.com/aurelius15/lode/internal/tui/keys"
 	"github.com/aurelius15/lode/internal/tui/session"
 	"github.com/aurelius15/lode/internal/tui/theme"
@@ -46,10 +47,6 @@ type (
 		plan  redis.Plan
 		ran   bool
 		reply redis.Reply
-		err   error
-	}
-	namesMsg struct {
-		names []string
 		err   error
 	}
 	historyLoadedMsg struct {
@@ -128,9 +125,7 @@ type Console struct {
 	histLoaded  bool
 	histLoading bool
 
-	names        []string
-	namesLoading bool
-	completeNext bool
+	cmp completion
 
 	run      session.Slot
 	runEntry *entry
@@ -176,6 +171,7 @@ func NewConsole(o Options, sess *Session, sh *shared) *Console {
 		hist:     history.NewRing(history.DefaultMax),
 		store:    history.NewStore(o.HistoryDir, "redis"),
 		spin:     sp,
+		cmp:      completion{popup: suggest.New(t)},
 	}
 }
 
@@ -210,6 +206,7 @@ func (c *Console) Activate() tea.Cmd {
 // in the background); a running command finishes.
 func (c *Console) Deactivate() {
 	c.active = false
+	c.closeCompletion()
 	if c.sub != nil {
 		c.stopSub("left the tab")
 	}
@@ -219,6 +216,10 @@ func (c *Console) Deactivate() {
 // Cancel implements workspace.Tab: ctrl+c ends a subscription or cancels
 // the running command.
 func (c *Console) Cancel() bool {
+	if c.cmp.popup.Open() && !c.run.Busy {
+		c.closeCompletion()
+		return true
+	}
 	if c.sub != nil {
 		c.stopSub("ctrl+c")
 		return true
@@ -267,8 +268,20 @@ func (c *Console) Key(msg tea.KeyMsg) (tea.Cmd, bool) {
 }
 
 func (c *Console) inputKey(msg tea.KeyMsg) (tea.Cmd, bool) {
+	if c.cmp.popup.Open() {
+		switch c.cmp.popup.Key(msg) {
+		case suggest.Accept:
+			return c.acceptCompletion(), true
+		case suggest.Moved:
+			return nil, true
+		case suggest.Dismiss:
+			c.closeCompletion()
+			return nil, true
+		}
+	}
 	switch {
 	case msg.Type == tea.KeyEnter:
+		c.closeCompletion()
 		return c.submit(), true
 	case msg.Type == tea.KeyUp:
 		if s, ok := c.hist.Prev(c.input.Value()); ok {
@@ -285,7 +298,9 @@ func (c *Console) inputKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		}
 		return nil, true
 	case msg.Type == tea.KeyTab:
-		return c.complete(), true
+		return c.tabKey(), true
+	case key.Matches(msg, keyComplete):
+		return c.refreshCompletion(true), true
 	case key.Matches(msg, keyClear):
 		c.entries, c.scroll = nil, 0
 		return nil, true
@@ -297,6 +312,10 @@ func (c *Console) inputKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		}
 		return nil, true
 	case key.Matches(msg, keys.Esc):
+		if c.cmp.wanted {
+			c.closeCompletion() // commands or keys were still loading
+			return nil, true
+		}
 		if len(c.entries) == 0 {
 			return nil, false
 		}
@@ -306,7 +325,7 @@ func (c *Console) inputKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	}
 	var cmd tea.Cmd
 	c.input, cmd = c.input.Update(msg)
-	return cmd, true
+	return tea.Batch(cmd, c.afterInput(msg)), true
 }
 
 func (c *Console) scrollKey(msg tea.KeyMsg) (tea.Cmd, bool) {
@@ -402,19 +421,12 @@ func (c *Console) Update(msg tea.Msg) tea.Cmd {
 		return cmd
 	case execMsg:
 		return c.onExec(msg)
-	case namesMsg:
-		c.namesLoading = false
-		if msg.err != nil {
-			c.setNote("no completion: "+errText(msg.err), true)
-			c.completeNext = false
-			return nil
-		}
-		c.names = msg.names
-		if c.completeNext {
-			c.completeNext = false
-			return c.complete()
-		}
-		return nil
+	case commandsMsg:
+		return c.onCommands(msg)
+	case keysTick:
+		return c.onKeysTick(msg)
+	case keysMsg:
+		return c.onKeys(msg)
 	case historyLoadedMsg:
 		c.histLoading = false
 		if msg.err != nil {
@@ -438,6 +450,9 @@ func (c *Console) Update(msg tea.Msg) tea.Cmd {
 	case subBatchMsg:
 		return c.onSubBatch(msg)
 	case tea.MouseMsg:
+		if msg.Action == tea.MouseActionPress {
+			c.closeCompletion()
+		}
 		switch {
 		case c.dialog != nil:
 		case c.page != nil:
@@ -468,6 +483,9 @@ func (c *Console) View(w, h int) string {
 		base = c.subView(w, h)
 	default:
 		base = c.scrollback(w, h)
+		if c.focus == focusInput {
+			base = c.completionOver(base, w, h)
+		}
 	}
 	if c.dialog != nil {
 		return c.dialog.Over(base, w, h)
@@ -500,6 +518,8 @@ func (c *Console) Hints() []components.Hint {
 		return []components.Hint{{Key: "esc", Desc: "unsubscribe"}}
 	case c.focus == focusScroll:
 		return []components.Hint{{Key: "↑↓", Desc: "select reply"}, {Key: "enter", Desc: "full reply"}, {Key: "y", Desc: "copy"}, {Key: "i", Desc: "input"}}
+	case c.cmp.popup.Open():
+		return []components.Hint{{Key: "tab", Desc: "complete"}, {Key: "↑↓", Desc: "choose"}, {Key: "esc", Desc: "close list"}}
 	}
 	return []components.Hint{
 		{Key: "enter", Desc: "run"}, {Key: "↑↓", Desc: "history"}, {Key: "tab", Desc: "complete"},
@@ -512,7 +532,9 @@ func (c *Console) Help() []components.HelpSection {
 	ks := []components.Hint{
 		{Key: "enter", Desc: "run the command"},
 		{Key: "↑↓", Desc: "history (saved per connection)"},
-		{Key: "tab", Desc: "complete the command name"},
+		{Key: "tab", Desc: "complete command, subcommand or key"},
+		{Key: "ctrl+space", Desc: "list completions here"},
+		{Key: "list: tab ↑↓ esc", Desc: "accept / choose (then enter) / close"},
 		{Key: "ctrl+l", Desc: "clear the scrollback"},
 		{Key: "esc", Desc: "leave the input: ↑↓ select a reply,"},
 		{Key: "", Desc: "enter shows it all, y copies, i returns"},
@@ -693,64 +715,6 @@ func (c *Console) saveHistory() tea.Cmd {
 	}
 	store, name, version, entries := c.store, c.conn.Name, c.hist.Version(), c.hist.Persisted()
 	return func() tea.Msg { return historySavedMsg{err: store.Save(name, version, entries)} }
-}
-
-// complete completes the command name (the first word) from COMMAND.
-func (c *Console) complete() tea.Cmd {
-	v := c.input.Value()
-	if strings.ContainsAny(strings.TrimLeft(v, " "), " \t") {
-		c.setNote("tab completes command names", false)
-		return nil
-	}
-	if c.names == nil {
-		c.completeNext = true
-		if c.namesLoading {
-			return nil
-		}
-		c.namesLoading = true
-		sess := c.sess
-		return func() tea.Msg {
-			var msg namesMsg
-			msg.err = sess.Do(context.Background(), func(ctx context.Context, b redis.Redis) error {
-				var err error
-				msg.names, err = b.Commands(ctx)
-				return err
-			})
-			return msg
-		}
-	}
-	prefix := strings.ToUpper(strings.TrimSpace(v))
-	var matches []string
-	for _, n := range c.names {
-		if strings.HasPrefix(n, prefix) {
-			matches = append(matches, n)
-		}
-	}
-	switch len(matches) {
-	case 0:
-		c.setNote("no command starts with "+decode.SingleLine(prefix), false)
-	case 1:
-		c.input.SetValue(matches[0] + " ")
-		c.input.CursorEnd()
-	default:
-		common := matches[0]
-		for _, m := range matches[1:] {
-			for !strings.HasPrefix(m, common) {
-				common = common[:len(common)-1]
-			}
-		}
-		if len(common) > len(prefix) {
-			c.input.SetValue(common)
-			c.input.CursorEnd()
-		}
-		shown := matches[:min(len(matches), 12)]
-		note := strings.Join(shown, " ")
-		if len(matches) > len(shown) {
-			note += fmt.Sprintf(" … (%d)", len(matches))
-		}
-		c.setNote(note, false)
-	}
-	return nil
 }
 
 // --- subscriptions ---

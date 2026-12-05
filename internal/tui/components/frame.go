@@ -210,24 +210,33 @@ func Wrap(s string, w int) []string {
 
 // Overlay draws box centred over base, which is width × height cells.
 func Overlay(base, box string, width, height int) string {
+	x := max((width-lipgloss.Width(box))/2, 0)
+	y := max((height-len(strings.Split(box, "\n")))/2, 0)
+	return OverlayAt(base, box, x, y, width, height)
+}
+
+// OverlayAt draws box over base, which is width × height cells, with its
+// top-left corner at cell (x, y). Rows of the box below the base are
+// dropped; columns past width are cut.
+func OverlayAt(base, box string, x, y, width, height int) string {
 	lines := strings.Split(base, "\n")
 	for len(lines) < height {
 		lines = append(lines, "")
 	}
 	boxLines := strings.Split(box, "\n")
-	bw := lipgloss.Width(box)
-	bh := len(boxLines)
-	x := max((width-bw)/2, 0)
-	y := max((height-bh)/2, 0)
+	bw := min(lipgloss.Width(box), max(width-x, 0))
 	for i, bl := range boxLines {
 		row := y + i
+		if row < 0 {
+			continue
+		}
 		if row >= len(lines) {
 			break
 		}
 		base := PadRight(lines[row], width)
 		left := ansi.Cut(base, 0, x)
 		right := ansi.Cut(base, x+bw, width)
-		lines[row] = left + ansi.ResetStyle + PadRight(bl, bw) + ansi.ResetStyle + right
+		lines[row] = left + ansi.ResetStyle + PadRight(ansi.Cut(bl, 0, bw), bw) + ansi.ResetStyle + right
 	}
 	return strings.Join(lines, "\n")
 }

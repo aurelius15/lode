@@ -58,9 +58,9 @@ type Console interface {
 	// COMMAND reply (the subcommand's for container commands such as
 	// CONFIG SET).
 	Flags(ctx context.Context, args []string) (CommandFlags, error)
-	// Commands returns the command names for completion, upper-case and
-	// sorted.
-	Commands(ctx context.Context) ([]string, error)
+	// Commands describes the server's commands for completion (from the
+	// cached COMMAND reply), sorted by name.
+	Commands(ctx context.Context) ([]CommandSpec, error)
 	// Subscribe subscribes to channels (or patterns, or shard channels)
 	// and delivers messages until ctx ends, then unsubscribes and closes
 	// the channel.
@@ -234,6 +234,21 @@ type CommandFlags struct {
 	ACL []string
 	// Tips are the command tips (request_policy:all_shards, …; Redis 7+).
 	Tips []string
+}
+
+// CommandSpec describes a command for the Console's completion.
+type CommandSpec struct {
+	// Name is upper-case: "GET", "CONFIG"; a subcommand's is its own word
+	// ("GET" of CONFIG GET).
+	Name string
+	// Subcommands of a container command, sorted by name.
+	Subcommands []CommandSpec
+	// FirstKey, LastKey and KeyStep are COMMAND's key positions: the
+	// index of the first and last key argument (the command is 0; a
+	// negative last counts from the end, -1 being the last argument) and
+	// the step between keys. FirstKey 0 means the command takes no key
+	// at a fixed position.
+	FirstKey, LastKey, KeyStep int
 }
 
 // Has reports whether the command has a flag or ACL category.

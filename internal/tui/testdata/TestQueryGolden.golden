@@ -27,4 +27,4 @@
 │    15       16  cancelled   48.15  2026-02-01 04:15:00+00:00  {"source":"app","items":1}                             │
 │    16       17  pending     51.36  2026-02-01 04:32:00+00:00  {"source":"web","items":2}                             │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
- 250 rows · 38 ms                                                           ctrl+r run · ctrl+p/n history · esc results 
+ 250 rows · 38 ms                                            ctrl+r run · tab complete · ctrl+p/n history · esc results 

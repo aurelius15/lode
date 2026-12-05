@@ -123,6 +123,16 @@ FROM information_schema.TABLES
 WHERE TABLE_SCHEMA IN (%s)
 ORDER BY TABLE_SCHEMA, TABLE_NAME`
 
+// mysqlCatalogQuery lists the tables and views of every database the
+// user can see (system databases included) for the Query editor's
+// completion; the parameter is the row limit. Checked against MySQL 8.0,
+// 8.4 and MariaDB 10.6, 11.4.
+const mysqlCatalogQuery = `
+SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE
+FROM information_schema.TABLES
+ORDER BY TABLE_SCHEMA, TABLE_NAME
+LIMIT ?`
+
 // mysqlRelationQuery returns kind, row estimate and size of one table.
 // Checked against MySQL 8.0, 8.4 and MariaDB 10.6, 11.4.
 const mysqlRelationQuery = `

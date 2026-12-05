@@ -31,6 +31,7 @@ func init() {
 	// there.
 	redisws.DetailDelay = 0
 	redisws.MetaDelay = 0
+	redisws.KeyCompleteDelay = 0
 	redisws.BatchWindow = 0
 }
 
@@ -516,11 +517,11 @@ func TestRedisConsoleConfirmAndHistory(t *testing.T) {
 func TestRedisConsoleCompletionAndScrollback(t *testing.T) {
 	m := redisModel(t, Options{}, "redis-local", 120, 30)
 	m = drive(t, m, keyMsg("2"), paste("hgeta"), tea.KeyMsg{Type: tea.KeyTab})
-	requireView(t, m, "> HGETALL ")
+	requireView(t, m, "> hgetall ")
 	m = drive(t, m, paste("user:1:session"), keyMsg("enter"))
 	requireView(t, m, `1# "created" => "2026-11-30T17:58:02Z"`)
 	m = drive(t, m, paste("HS"), tea.KeyMsg{Type: tea.KeyTab})
-	requireView(t, m, "HSCAN HSET HSETNX")
+	requireView(t, m, "│ HSCAN", "│ HSET", "│ HSETNX", "tab complete · ↑↓ choose · esc close list")
 	// A long reply is cut; esc, enter shows it all.
 	m = drive(t, m, tea.KeyMsg{Type: tea.KeyCtrlU}, paste("LRANGE queue:jobs 0 -1"), keyMsg("enter"))
 	requireView(t, m, "… 230 more lines · esc, then enter shows all")

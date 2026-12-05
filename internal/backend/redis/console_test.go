@@ -214,7 +214,17 @@ func TestExecReplies(t *testing.T) {
 	if r := run("INCRBYFLOAT f 1.5"); r.Kind != ReplyString || r.Str != "1.5" {
 		t.Errorf("float string: %+v", r)
 	}
-	if names, err := cl.Commands(ctx); err != nil || !slices.Contains(names, "HGETALL") {
-		t.Errorf("commands: %d names, %v", len(names), err)
+	specs, err := cl.Commands(ctx)
+	i := slices.IndexFunc(specs, func(s CommandSpec) bool { return s.Name == "HGETALL" })
+	if err != nil || i < 0 || specs[i].FirstKey != 1 || specs[i].LastKey != 1 || specs[i].KeyStep != 1 {
+		t.Errorf("commands: %d specs, %v", len(specs), err)
+	}
+	// miniredis answers like Redis 5: subcommands come from the fallback.
+	i = slices.IndexFunc(specs, func(s CommandSpec) bool { return s.Name == "CONFIG" })
+	if i < 0 || !slices.ContainsFunc(specs[i].Subcommands, func(s CommandSpec) bool { return s.Name == "GET" }) {
+		t.Errorf("CONFIG subcommands: %+v", specs[i])
+	}
+	if !slices.IsSortedFunc(specs, func(a, b CommandSpec) int { return strings.Compare(a.Name, b.Name) }) {
+		t.Error("specs are not sorted")
 	}
 }

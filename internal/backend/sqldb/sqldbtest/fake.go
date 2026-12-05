@@ -235,6 +235,27 @@ func (f *Fake) OrderIndex(ctx context.Context, ns, table, column string) (string
 	return "", nil
 }
 
+// Catalog implements sqldb.Completer: every table, the default namespace
+// as the path (with pg_catalog first on Postgres).
+func (f *Fake) Catalog(ctx context.Context) (*sqldb.Catalog, error) {
+	if err := f.enter(ctx, "Catalog"); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cat := &sqldb.Catalog{Path: []string{f.defaultNS}}
+	if f.flavor == sqldb.Postgres {
+		cat.Path = []string{"pg_catalog", f.defaultNS}
+	}
+	for _, t := range f.tables {
+		cat.Tables = append(cat.Tables, sqldb.CatalogTable{Namespace: t.Namespace, Name: t.Name, Kind: t.Kind})
+	}
+	slices.SortFunc(cat.Tables, func(a, b sqldb.CatalogTable) int {
+		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
+	})
+	return cat, nil
+}
+
 // SetQuery replaces the default answers of Query.
 func (f *Fake) SetQuery(fn func(stmt string, limit int) (*sqldb.QueryResult, error)) {
 	f.mu.Lock()

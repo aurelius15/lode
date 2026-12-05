@@ -414,3 +414,62 @@ func TestIntegrationClusterFanOut(t *testing.T) {
 		t.Fatalf("INFO per node: %+v %v", r, err)
 	}
 }
+
+// Completion: COMMAND's names, subcommands and key positions, and the
+// bounded prefix search of keys (SCAN MATCH, never KEYS) on each server.
+func TestIntegrationCompletion(t *testing.T) {
+	for _, tg := range targets {
+		t.Run(tg.name, func(t *testing.T) {
+			cl := itOpen(t, tg, true)
+			ctx := context.Background()
+			keysBefore := keysCalls(t, cl, "keys")
+
+			specs, err := cl.Commands(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			byName := map[string]CommandSpec{}
+			for _, s := range specs {
+				byName[s.Name] = s
+			}
+			if s := byName["HGETALL"]; s.FirstKey != 1 || s.LastKey != 1 || s.KeyStep != 1 {
+				t.Errorf("HGETALL: %+v", s)
+			}
+			if s := byName["MSET"]; s.FirstKey != 1 || s.LastKey != -1 || s.KeyStep != 2 {
+				t.Errorf("MSET: %+v", s)
+			}
+			// OBJECT ENCODING's key is its own spec's (the subcommand counts
+			// as argument 1).
+			var enc *CommandSpec
+			for i, s := range byName["OBJECT"].Subcommands {
+				if s.Name == "ENCODING" {
+					enc = &byName["OBJECT"].Subcommands[i]
+				}
+			}
+			if enc == nil || enc.FirstKey != 2 {
+				t.Errorf("OBJECT ENCODING: %+v", byName["OBJECT"].Subcommands)
+			}
+
+			// user:12 and user:120–129, three keys each.
+			keys, complete, err := KeysWithPrefix(ctx, cl, "user:12")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !complete || len(keys) != 33 || keys[0] != "user:120:cart" || keys[32] != "user:12:session" {
+				t.Errorf("user:12: complete %v, %d keys %v", complete, len(keys), keys)
+			}
+			// Glob characters in the prefix match themselves.
+			if keys, _, err := KeysWithPrefix(ctx, cl, "user:1?"); err != nil || len(keys) != 0 {
+				t.Errorf("user:1?: %v %v", keys, err)
+			}
+			// A broad prefix stops early.
+			keys, complete, err = KeysWithPrefix(ctx, cl, "user:")
+			if err != nil || complete || len(keys) < PrefixMax {
+				t.Errorf("user: complete %v, %d keys, %v", complete, len(keys), err)
+			}
+			if after := keysCalls(t, cl, "keys"); after != keysBefore {
+				t.Errorf("KEYS ran %d times", after-keysBefore)
+			}
+		})
+	}
+}

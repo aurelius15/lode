@@ -1824,3 +1824,117 @@ suitable index that query reads and sorts the whole table for every page.
 - **Not in this change:** ordering by several columns, and ordering the
   Query tab's result (its statement is the user's; a client-side sort of a
   capped result would mislead).
+
+## After v0.4.0 — completion in the Query editor and the Console
+
+SPEC §7.3 completes Redis command names with `tab`, and the Query editor
+completes nothing. This change completes as you type in both, using the
+server's own names.
+
+- **What completes.**
+  - Query editor:
+    - The dialect's keywords and functions. At the start of a statement,
+      only the keywords that can start one.
+    - Table, view and schema (or database) names where a table goes:
+      after FROM, JOIN, UPDATE, INTO, TABLE, TRUNCATE, ONLY and LATERAL;
+      after DESC / DESCRIBE / EXPLAIN at the start of a statement on MySQL;
+      after a comma in FROM. Of the keywords, only ONLY and LATERAL are
+      offered there.
+    - Columns of the tables the statement names, through aliases: `o.`
+      lists the columns of `orders o`.
+    - `schema.` lists that schema's tables, and `schema.table.` lists the
+      table's columns.
+    - Nothing completes inside a string literal or a comment.
+  - Console:
+    - Command names, as the first word.
+    - Subcommands of container commands (`CONFIG GET`).
+    - Keys wherever the command takes a key, from COMMAND's first, last
+      and step key positions (or the subcommand's own).
+    - Nothing completes in a value.
+- **When it opens.**
+  - The list opens by itself while a word is typed (a qualifier's dot
+    counts) and narrows as you type. It closes when the word is already
+    the only candidate, on any key other than typing or deleting, on
+    `esc`, and on a click.
+  - `tab` after a word completes: a single candidate is taken at once,
+    and several open the list. Elsewhere in the editor `tab` still
+    indents.
+  - `ctrl+space`, which the terminal sends as ctrl+@, opens the list at
+    the cursor even with nothing typed. `tab` is the main key, because
+    macOS takes ctrl+space to switch input sources.
+  - In the list:
+    - `tab` takes the highlighted item.
+    - `↑↓` and `pgup` / `pgdn` choose.
+    - `enter` takes the item only after `↑↓` moved the highlight, so a
+      typed word followed by `enter` still inserts a newline or runs the
+      command.
+    - `esc` closes only the list; a second `esc` leaves the editor as
+      before.
+- **Case and quoting.**
+  - Keywords and commands follow the case of the typed prefix
+    (`sel` → `select`, `SEL` → `SELECT`).
+  - With nothing typed, they follow the statement's first word, or for
+    Redis subcommands the command. Otherwise they are upper case.
+  - Names are inserted as the engine needs them: bare when it reads them
+    back unchanged, quoted otherwise. Postgres uses `"…"`, and also for
+    names with upper-case letters, which it would fold. MySQL / MariaDB
+    use backticks. Reserved words are always quoted.
+  - Redis keys that need it are quoted with redis-cli's rules.
+- **SQL names.**
+  - One catalog query per Query tab, on the first completion. It returns
+    the name, kind and schema of the tables, views, materialized views and
+    foreign tables the user can see:
+    - Postgres: `pg_class`, limited to schemas with USAGE, without
+      partitions or temporary schemas.
+    - MySQL / MariaDB: `information_schema.TABLES`.
+  - The catalog is capped at 20,000 entries (`sqldb.CatalogLimit`). Past
+    that, the list says "more tables than lode lists".
+  - The catalog also returns the search path: Postgres
+    `current_schemas(true)`, or the current database on MySQL. It ranks
+    unqualified names and resolves them.
+  - Tables outside the path are offered qualified once a prefix is typed.
+  - Columns come from `Describe`, one table at a time, once a statement
+    names it. They are not in the catalog, so the first load stays small
+    on big schemas.
+  - A statement that may write (`sqldb.MayWrite`) marks the names stale,
+    and the next completion reloads them. DDL run elsewhere shows up after
+    such a statement or when the connection is opened again.
+- **Ranking.**
+  - Where a table goes: tables on the search path, then those of system
+    schemas, then schemas, then qualified tables outside the path, then
+    keywords.
+  - Elsewhere: columns, aliases, functions, then keywords.
+  - Prefix matches come before substring matches. Substring matching
+    applies to names only, from two characters on.
+  - The list holds at most 200 items.
+- **Redis keys.**
+  - Keys are searched with SCAN MATCH `<prefix>*` (glob characters
+    escaped), never KEYS (`redis.KeysWithPrefix`). Each search:
+    - runs at most 10 steps of COUNT 500, on every master in a cluster;
+    - stops once it has 100 keys;
+    - starts 150 ms after the last keystroke, within the request timeout.
+  - A longer prefix narrows the last search's keys without asking again
+    when that search reached the end of the keyspace. Otherwise it
+    searches again, and meanwhile narrows the keys it already has.
+  - An incomplete search says "more keys may match". An error, such as an
+    ACL user without SCAN, stops key completion with a note.
+  - Keys are not filtered by type, which would take a TYPE call per key.
+  - COMMAND is loaded once per Console, on the first completion. It gives
+    names, key positions and subcommands. Redis 7+ lists subcommands
+    itself; for 6.2 lode has a short built-in list of the common container
+    commands' subcommands, without key positions.
+- **The list.**
+  - A bordered box below the word, or above it when it does not fit. In
+    the Console it is always above, since the input is the last line.
+  - Labels line up under the word, up to 8 rows. Each row shows the name
+    and a detail: keyword, function, table or view, or the column type
+    (`table · type` when the statement names several tables).
+  - A footer shows the position, plus a note while names load.
+  - Names pass through `decode.SingleLine`, so control characters in a
+    server's names never reach the terminal.
+  - The box stays off the frame's side borders.
+- **Not in this change:**
+  - completion in the Keys tab's MATCH filter;
+  - columns of subqueries and CTEs;
+  - function signatures;
+  - filtering keys by type.

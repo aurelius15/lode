@@ -119,6 +119,30 @@ JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = ANY($1) AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
 ORDER BY n.nspname, c.relname`
 
+// pgCatalogQuery lists the tables, partitioned tables, views,
+// materialised views and foreign tables of every schema the user may use
+// (system schemas included, temporary ones and partitions left out) for
+// the Query editor's completion; $1 is the row limit. Checked against
+// Postgres 13–17.
+const pgCatalogQuery = `
+SELECT n.nspname, c.relname, c.relkind::text
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
+  AND NOT c.relispartition
+  AND has_schema_privilege(n.oid, 'USAGE')
+  AND n.nspname NOT LIKE 'pg\_temp\_%'
+  AND n.nspname NOT LIKE 'pg\_toast\_temp\_%'
+ORDER BY n.nspname, c.relname
+LIMIT $1`
+
+// pgSearchPathQuery lists the schemas unqualified names resolve in, in
+// order: the existing schemas of search_path plus the implicit pg_catalog
+// (and the session's temporary schema, which has no tables lode can
+// complete). Checked against Postgres 13–17.
+const pgSearchPathQuery = `
+SELECT s FROM unnest(current_schemas(true)) WITH ORDINALITY AS t(s, i) ORDER BY i`
+
 // pgRelationQuery returns kind, row estimate, relpages, server version
 // number and total size of one relation. Checked against Postgres 13–17.
 const pgRelationQuery = `
