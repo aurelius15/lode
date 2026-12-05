@@ -261,6 +261,13 @@ func TestQueryCancel(t *testing.T) {
 }
 
 func TestQueryHistoryPersists(t *testing.T) {
+	// Every run saves the history file in a command; the default
+	// cmdTimeout drops one that the race detector on a busy runner slows
+	// past 30 ms, so the file was read before the save and the late save
+	// raced the TempDir cleanup. Wait for the saves.
+	old := cmdTimeout
+	cmdTimeout = 5 * time.Second
+	t.Cleanup(func() { cmdTimeout = old })
 	state := t.TempDir()
 	m := queryModel(t, Options{StateDir: state}, "billing-dev")
 	m = run(t, m, "select 1")
