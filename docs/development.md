@@ -93,6 +93,11 @@ without waiting for human approval, as long as every gate passes.
    `M<n>: <summary>` becomes the commit on `main`. Then stop; the next
    milestone starts from the new `main`.
 
+Features outside the milestones go further: an agent asked for a feature
+takes it from branch to merged PR, then cuts the release (formula PR, tag,
+Release workflow, Homebrew check) without stopping between steps. The
+agent-side rules are in [.claude/rules/](../.claude/rules/).
+
 If a milestone needs something only a human can provide (a token, a new
 repository, a paid service), finish everything else, document the missing
 step in the PR and the brief, and say so instead of working around it.
