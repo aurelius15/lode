@@ -26,9 +26,18 @@ workflow run) gets two things, armed together:
 
 - **Watch**: one background command (Bash, `run_in_background`) that exits
   when the gate resolves; its exit wakes the session.
-  - PR: `sleep 30 && gh pr checks <n> --required --watch --interval 60`
-    (the sleep lets the checks register; `--required` is `ci-ok`, which
-    waits for every other job).
+  - PR: watch the `ci.yml` run for the pushed commit; `ci-ok` is its last
+    job, so the run ends when `ci-ok` does:
+
+    ```sh
+    sleep 20; run=$(gh run list --workflow ci.yml --commit "$(git rev-parse HEAD)" \
+      --limit 1 --json databaseId --jq '.[0].databaseId')
+    gh run watch "$run" --exit-status --interval 60
+    ```
+
+    Not `gh pr checks <n> --required --watch`: `ci-ok` waits for every
+    other job, so until then there is no required check and the command
+    exits at once with "no required checks reported".
   - Workflow run: `gh run watch <run-id> --exit-status --interval 60`.
 - **30-minute fallback**: a one-shot `CronCreate` about 30 minutes out
   (`date -v+30M '+%M %H %d %m'` gives minute, hour, day, month;
