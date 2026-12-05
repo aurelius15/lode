@@ -1666,3 +1666,66 @@ What changed:
   save runner minutes but little time (a tag pushed right after the
   merge runs both at once) and would make the release depend on another
   workflow's run.
+
+## After v0.3.1 — releases from the formula bump
+
+Before, a release took two steps: merge the PR that bumps the formula's
+`tag:`, then a person tags the merge commit and pushes the tag, which
+runs `release.yml`. Between the two, stable `brew install` failed (the
+formula named a tag that did not exist), for as long as the person took.
+
+- **Merging the bump publishes the release.** A `release` job at the end
+  of `ci.yml` runs on pushes to `main` (not forks), after `ci-ok`: if the
+  tag the formula names does not exist, it creates the annotated tag
+  (`lode X.Y.Z`, tagger `github-actions[bot]`) on that commit, pushes it
+  and runs goreleaser (with the `cross` job's cache and
+  `GORELEASER_CURRENT_TAG`). It is a job of the same run, not
+  `release.yml` on the tag, because a tag pushed with the `GITHUB_TOKEN`
+  starts no workflow. That is a gain, too: the commit's CI has just
+  passed, so the CI does not run a second time on the tag. The stable
+  `brew install` gap shrinks to the length of a CI run.
+- **The version comes from the formula, checked against the tags.**
+  `tools/formulatag` (`make formula-tag`, in `make ci` and the `cross`
+  job, which hands the tag to `release` as a job output) requires
+  exactly one `tag: "…"` in the formula, a stable semantic version
+  `vMAJOR.MINOR.PATCH` (no leading zeros, pre-release or build part), and
+  not below the highest stable tag on `origin` (`git ls-remote`, so a
+  shallow clone does): the formula is what `brew install` builds, so it
+  only moves forward. Running it on every PR makes a bad bump fail its
+  `ci-ok` before it can merge; the `release` job needs no checks of its
+  own. Whether the bump skips versions is not checked (a minor bump
+  resets the patch). A Go tool with unit tests rather than shell in the
+  workflow, like the other `tools/`. A stable tag pushed by hand above
+  the formula's (which `release.yml` then refuses) fails every PR's
+  check until it is deleted, as the manual path's recovery says anyway.
+- **Each tag is published once, by whoever created it.** A person's tag
+  runs `release.yml` (unchanged: on `main`, the formula names it, the
+  whole CI, goreleaser); the `release` job publishes only tags it pushed
+  itself. Its `git push` of the tag is the lock: if a person pushed the
+  tag first, the push fails, the job sees the tag on GitHub and stops
+  with a notice. A shared concurrency group with `release.yml` was not
+  used: `release.yml` calls `ci.yml`, so the nested `release` job would
+  wait on its own caller's group.
+- **Re-runs.** On a push where the tag exists, the job publishes only if
+  the tagger is `github-actions[bot]`, the tag is on this commit and no
+  GitHub release exists: that is a re-run after goreleaser failed, and it
+  resumes. A released tag, or a tag a person pushed, is left alone; a
+  bot tag on another commit with no release gets a warning to re-run that
+  commit's run. A partial release (goreleaser failed after creating it)
+  counts as released, so it is deleted by hand before the re-run; telling
+  it from a complete one was not worth the code. A failed CI run on the
+  bump creates no tag, and the next commit of `main` whose CI passes,
+  still naming the release, is tagged instead.
+- **Pre-releases take the manual path only.** The formula names stable
+  releases, or `brew install` would give everyone the release candidate.
+  `release.yml` now accepts a tag `vX.Y.Z-<pre-release>` on `main`
+  without the formula naming it (goreleaser's `prerelease: auto` marks
+  the GitHub release), and rejects tags that are not versions. Its
+  changelog and the next stable one's are cut at the pre-release tag, as
+  goreleaser does; setting `GORELEASER_PREVIOUS_TAG` to skip it was left
+  until a pre-release is actually cut.
+- **`release.yml` grants its `ci.yml` call `contents: write`.** A called
+  workflow cannot ask for more than its caller grants, and GitHub checks
+  that when the run starts, before any `if`: the `release` job counts
+  though it is skipped on a tag (its `if` needs `refs/heads/main`).
+  `ci.yml`'s own `contents: read` keeps every other job read-only.

@@ -1,8 +1,10 @@
-# CI for lode. Every job calls a Makefile target, so `make ci` (+ `make it`;
-# goreleaser installed for the release dry run) reproduces it locally.
-# `ci-ok` is the single gate: a PR may be merged only
-# when it is green. See docs/development.md. release.yml calls this
-# workflow on a `v*` tag before goreleaser publishes anything.
+# CI for lode. Every check job calls a Makefile target, so `make ci`
+# (+ `make it`; goreleaser installed for the release dry run) reproduces
+# it locally. `ci-ok` is the single gate: a PR may be merged only
+# when it is green. See docs/development.md. On a push to main, the
+# release job then publishes the release the Homebrew formula names if
+# it is new (docs/releasing.md). release.yml calls this workflow on a
+# `v*` tag pushed by hand before goreleaser publishes anything.
 name: CI
 
 on:
@@ -23,7 +25,7 @@ env:
   CGO_ENABLED: "0"
 
 jobs:
-  # Every job but ci-ok sets Go up with .github/actions/setup-go: its own
+  # Every check job sets Go up with .github/actions/setup-go: its own
   # module and build cache, restored from the newest one of main. On a
   # push to main the job's last step saves the cache for this commit
   # (the step anchored here as save-go-cache).
@@ -65,18 +67,26 @@ jobs:
         run: make build
       - *save-go-cache
 
-  # The four release platforms, then the goreleaser check and snapshot on
-  # the same build cache (seconds): it checks .goreleaser.yaml and builds
-  # the archives and the man page exactly as a release would, without
-  # publishing. release.yml's goreleaser job restores this job's cache.
+  # The release tag Formula/lode.rb names (checked: a stable version not
+  # below the latest release, so a bad bump fails its PR), the four
+  # release platforms, then the goreleaser check and snapshot on the same
+  # build cache (seconds): it checks .goreleaser.yaml and builds the
+  # archives and the man page exactly as a release would, without
+  # publishing. The release jobs (below, and release.yml's) restore this
+  # job's cache.
   cross:
     name: cross
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.formula.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
       - id: go
         uses: ./.github/actions/setup-go
+      - id: formula
+        name: release tag of the Homebrew formula
+        run: make -s formula-tag >> "$GITHUB_OUTPUT"
       - name: cross-compile release platforms
         run: make cross
       - uses: goreleaser/goreleaser-action@v7
@@ -153,3 +163,79 @@ jobs:
               *) echo "::error::a required job ended with '$r'"; exit 1 ;;
             esac
           done
+
+  # Release from the formula (docs/releasing.md): on a push to main whose
+  # Formula/lode.rb names a tag that does not exist yet, once ci-ok
+  # passed, tag this commit and publish the release with goreleaser. Here
+  # and not through release.yml, because a tag pushed with the
+  # GITHUB_TOKEN starts no workflow. release.yml publishes the tags people
+  # push; this job publishes only the tags it creates (tagger
+  # github-actions[bot]), so no tag is published twice. A re-run of a
+  # run whose tag this job pushed, but whose release is missing,
+  # publishes it. On every other push it stops after the tag step.
+  release:
+    name: release
+    needs: [ci-ok, cross]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # push the tag, create the release and upload its assets
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # every tag; the changelog needs the previous one
+      - id: tag
+        name: tag a new release
+        env:
+          TAG: ${{ needs.cross.outputs.tag }}
+          BOT: 41898282+github-actions[bot]@users.noreply.github.com
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$TAG" ]; then
+            echo "::error::the cross job gave no tag"
+            exit 1
+          fi
+          publish=false
+          if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            git -c user.name='github-actions[bot]' -c user.email="$BOT" \
+              tag -a "$TAG" -m "lode ${TAG#v}" "$GITHUB_SHA"
+            # Fails if the tag exists by now: whoever pushed it publishes it.
+            if git push origin "refs/tags/$TAG"; then
+              echo "::notice::tagged $GITHUB_SHA as $TAG"
+              publish=true
+            elif git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+              echo "::notice::$TAG was pushed meanwhile, by hand: release.yml publishes it"
+            else
+              exit 1
+            fi
+          else
+            tagger=$(git for-each-ref --format='%(taggeremail)' "refs/tags/$TAG")
+            commit=$(git rev-parse "refs/tags/$TAG^{commit}")
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "$TAG is released: nothing to publish"
+            elif [ "$tagger" != "<$BOT>" ]; then
+              echo "::notice::$TAG was tagged by hand ($tagger): release.yml publishes it"
+            elif [ "$commit" != "$GITHUB_SHA" ]; then
+              echo "::warning::$TAG is tagged on $commit but has no release: re-run the release job of that commit's CI run"
+            else
+              echo "::notice::$TAG is tagged on this commit but has no release (a re-run): publishing it"
+              publish=true
+            fi
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+      # As in release.yml: the cross job's build cache, which built the
+      # same four platforms.
+      - if: steps.tag.outputs.publish == 'true'
+        uses: ./.github/actions/setup-go
+        with:
+          cache: cross
+      - if: steps.tag.outputs.publish == 'true'
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GORELEASER_CURRENT_TAG: ${{ needs.cross.outputs.tag }}

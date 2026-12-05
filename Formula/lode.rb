@@ -5,9 +5,9 @@
 #   brew install aurelius15/lode/lode          # the release below
 #   brew install --HEAD aurelius15/lode/lode   # main
 #
-# A release bumps the tag below in the PR that is then tagged
-# (docs/releasing.md); the release workflow refuses a tag that does not
-# match it.
+# Merging a PR that bumps the tag below releases it: CI on main tags the
+# merge commit and publishes the release (docs/releasing.md). It names
+# stable releases only, never below the latest; CI checks both.
 class Lode < Formula
   desc "Terminal UI for MySQL, MariaDB, PostgreSQL, Redis/Valkey and Kafka"
   homepage "https://github.com/aurelius15/lode"
