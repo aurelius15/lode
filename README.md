@@ -148,18 +148,9 @@ export LODE_TEST_PASSWORD=lode-test
 
 ## Status
 
-v1 is feature-complete (SPEC §10):
+Every engine, tab and safety feature in [SPEC.md](SPEC.md) is built. Changes ship as [releases](https://github.com/aurelius15/lode/releases) (the release notes list them); `brew upgrade aurelius15/lode/lode` picks them up.
 
-| # | Scope | Status |
-|---|---|---|
-| M1 | Config, secrets, `lode ls` / `lode check`, connection picker | done |
-| M2 | SQL Tables tab, Data view, record view | done |
-| M3 | SQL Query tab: editor, grid, cancel, history, export | done |
-| M4 | Kafka Topics, Messages, produce | done |
-| M5 | Kafka Groups with lag, offset reset wizard | done |
-| M6 | Redis Keys tab and Console | done |
-| M7 | Activity / Info / Brokers tabs, `ctrl+o` switcher, hand-off, read-only end to end | done |
-| M8 | Releases (goreleaser, Homebrew tap), man page, README | done |
+Not supported yet: SSH tunnels, Schema Registry / Avro / Protobuf, Redis Sentinel and ElastiCache IAM auth, Kafka TLS beyond the system roots (CA file, client certificates), editing rows or values in a form, other backends. Ideas and requests are welcome as [issues](https://github.com/aurelius15/lode/issues).
 
 ## Development
 
@@ -169,10 +160,10 @@ make it                # seed testdata/docker-compose.yml and run the integratio
 make man               # manpages/lode.1.gz, generated from the CLI's own definitions
 make release-snapshot  # goreleaser: archives and checksums in dist/ (no publishing)
 make demo              # re-record docs/demo.gif with vhs
-go test ./internal/tui/... -run Golden -update   # refresh golden files
+go test ./internal/tui -run Golden -update   # refresh golden files, then read git diff
 ```
 
-CI runs the same targets on every pull request; the `ci-ok` check gates merges. Contributing: [CONTRIBUTING.md](CONTRIBUTING.md); workflow, CI jobs and conventions: [docs/development.md](docs/development.md); releasing: [docs/releasing.md](docs/releasing.md). The product spec is [SPEC.md](SPEC.md) and the choices made along the way are in [docs/decisions.md](docs/decisions.md). Report security issues privately, as [SECURITY.md](SECURITY.md) describes, not in a public issue.
+CI runs the same targets on every pull request; the `ci-ok` check gates merges. Contributing: [CONTRIBUTING.md](CONTRIBUTING.md); workflow, CI jobs and conventions: [docs/development.md](docs/development.md); releasing: [docs/releasing.md](docs/releasing.md). [SPEC.md](SPEC.md) describes lode as it is built, and [docs/decisions.md](docs/decisions.md) why; [docs/history/](docs/history/) is how v1 was built. Report security issues privately, as [SECURITY.md](SECURITY.md) describes, not in a public issue.
 
 ## License
 

@@ -231,5 +231,4 @@ previous tag).
   ```
 
   `HOMEBREW_NO_AUTOREMOVE=1` keeps `brew uninstall` from also removing
-  unrelated orphaned formulae. While the repository is private the
-  HTTPS fetch needs git credentials for GitHub.
+  unrelated orphaned formulae.

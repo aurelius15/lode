@@ -1,7 +1,35 @@
 # Decisions
 
-Choices made where SPEC.md is silent or where the implementation deviates
-from it. Newest milestone last.
+Why lode is the way it is: the choices made where the spec was silent,
+and where the build departed from the original plan. A log, newest last:
+sections are added, not rewritten, so a later section can supersede an
+earlier one (the public repository after v0.2.0 supersedes M8's private
+one, for example). [SPEC.md](../SPEC.md) says what lode does now; when
+the two disagree, SPEC.md and the code are right and this file explains
+how they got there. "SPEC §n" refers to SPEC.md's sections.
+
+A change that makes a choice adds a section at the end, headed
+`## After v<latest release> — <topic>` ([development.md](development.md#workflow)).
+
+## Contents
+
+- [M1 — config, secrets, CLI and connection picker](#m1--config-secrets-cli-and-connection-picker)
+- [Process and CI (between M1 and M2)](#process-and-ci-between-m1-and-m2)
+- [M2 — SQL Tables tab, Data view and record view](#m2--sql-tables-tab-data-view-and-record-view)
+- [M3 — SQL Query tab](#m3--sql-query-tab)
+- [M4 — Kafka Topics, Messages and produce](#m4--kafka-topics-messages-and-produce)
+- [M5 — Kafka Groups tab and offset reset](#m5--kafka-groups-tab-and-offset-reset)
+- [M6 — Redis Keys tab and Console](#m6--redis-keys-tab-and-console)
+- [M7 — Activity, Info and Brokers tabs, switcher, hand-off, read-only end to end](#m7--activity-info-and-brokers-tabs-switcher-hand-off-read-only-end-to-end)
+- [M8 — goreleaser, Homebrew tap, README with GIF, man page](#m8--goreleaser-homebrew-tap-readme-with-gif-man-page)
+- [After v1 — adding connections from the picker](#after-v1--adding-connections-from-the-picker)
+- [After v0.2.0 — public repository](#after-v020--public-repository)
+- [After v0.2.1 — user name sources](#after-v021--user-name-sources)
+- [After v0.3.0 — export format choice](#after-v030--export-format-choice)
+- [After v0.3.0 — faster CI and releases](#after-v030--faster-ci-and-releases)
+- [After v0.3.1 — integration packages side by side](#after-v031--integration-packages-side-by-side)
+- [After v0.3.1 — releases from the formula bump](#after-v031--releases-from-the-formula-bump)
+- [After v0.3.1 — ordering the Data view by a column](#after-v031--ordering-the-data-view-by-a-column)
 
 ## M1 — config, secrets, CLI and connection picker
 
@@ -1476,7 +1504,9 @@ from it. Newest milestone last.
   development. The detailed per-tab behaviour moved to `man lode` and
   `?` in the app.
 - **SPEC §11 terminals / themes** cannot be checked by an agent: the
-  manual steps are in `docs/tasks/M8.md`.
+  manual steps were in the M8 brief (now
+  [history/milestones/M8.md](history/milestones/M8.md)) and are kept in
+  [development.md](development.md#manual-check-terminals-and-themes).
 
 ## After v1 — adding connections from the picker
 
