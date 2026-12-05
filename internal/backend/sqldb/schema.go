@@ -2,8 +2,10 @@ package sqldb
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"slices"
+	"strings"
 )
 
 // AllNamespaces asks Tables for every non-system namespace.
@@ -189,6 +191,154 @@ func (d *DB) DDL(ctx context.Context, ns, table string) (ddl DDL, err error) {
 		return err
 	})
 	return ddl, err
+}
+
+// OrderIndex implements Browser. The Data view sorts by the column and
+// then by the primary key (see OrderKeys), so an index serves the order
+// when it holds those columns in that order: its parts, followed on InnoDB
+// by the primary-key columns every secondary index ends with. On
+// Postgres an index that only starts with the column serves it too when
+// the runs of equal values are small (pgSmallRuns): the planner sorts
+// each run by the key on the way.
+func (d *DB) OrderIndex(ctx context.Context, ns, table, column string) (name string, err error) {
+	err = d.read(ctx, func(ctx context.Context) error {
+		pk, _, err := d.primaryKey(ctx, ns, table)
+		if err != nil {
+			return err
+		}
+		keys, _ := OrderKeys(pk, false, Order{Column: column})
+		parts, appendPK, err := d.orderIndexParts(ctx, ns, table)
+		if err != nil {
+			return err
+		}
+		if name = servingIndex(parts, keys, appendPK); name != "" || d.flavor != Postgres {
+			return nil
+		}
+		lead, unique := leadingIndex(parts, column)
+		if lead == "" {
+			return nil
+		}
+		small, err := d.pgSmallRuns(ctx, ns, table, column, unique)
+		if small {
+			name = lead
+		}
+		return err
+	})
+	return name, err
+}
+
+// indexPart is one key column of an index as OrderIndex reads it.
+type indexPart struct {
+	index           string
+	primary, unique bool
+	// column is the column's name, or "" when the part cannot return rows
+	// in a plain ORDER BY of a column (an expression, a prefix, another
+	// operator class, collation or NULLS placement).
+	column string
+	desc   bool
+}
+
+// orderIndexParts reads the parts of the indexes that can return rows in
+// order, and whether the engine appends the primary key to secondary
+// indexes (InnoDB).
+func (d *DB) orderIndexParts(ctx context.Context, ns, table string) ([]indexPart, bool, error) {
+	q := mysqlOrderIndexPartsQuery
+	switch d.flavor {
+	case Postgres:
+		q = pgOrderIndexPartsQuery
+	case MariaDB:
+		q = mariadbOrderIndexPartsQuery
+	}
+	rows, err := d.on(ctx).QueryContext(ctx, q, ns, table)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = rows.Close() }()
+	var (
+		parts    []indexPart
+		appendPK bool
+	)
+	for rows.Next() {
+		var p indexPart
+		if d.flavor == Postgres {
+			err = rows.Scan(&p.index, &p.primary, &p.unique, &p.column, &p.desc)
+		} else {
+			var engine sql.NullString
+			err = rows.Scan(&p.index, &p.unique, &p.column, &p.desc, &engine)
+			p.primary = p.index == "PRIMARY"
+			appendPK = strings.EqualFold(engine.String, "InnoDB")
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		parts = append(parts, p)
+	}
+	return parts, appendPK, rows.Err()
+}
+
+// splitParts groups parts (ordered by index) per index.
+func splitParts(parts []indexPart) [][]indexPart {
+	var out [][]indexPart
+	for i, p := range parts {
+		if i == 0 || p.index != parts[i-1].index {
+			out = append(out, nil)
+		}
+		out[len(out)-1] = append(out[len(out)-1], p)
+	}
+	return out
+}
+
+// servingIndex returns the first index that holds rows in keys order,
+// read forwards or backwards: its parts — followed, when appendPK is set,
+// by the primary-key parts it lacks, as InnoDB stores every secondary
+// index — start with keys, all stored in one direction.
+func servingIndex(parts []indexPart, keys []string, appendPK bool) string {
+	if len(keys) == 0 {
+		return ""
+	}
+	groups := splitParts(parts)
+	var pk []indexPart
+	for _, g := range groups {
+		if g[0].primary {
+			pk = g
+		}
+	}
+	for _, g := range groups {
+		cols := g
+		if appendPK && !g[0].primary {
+			cols = slices.Clone(g)
+			for _, p := range pk {
+				if !slices.ContainsFunc(g, func(q indexPart) bool { return q.column == p.column }) {
+					cols = append(cols, p)
+				}
+			}
+		}
+		if len(cols) < len(keys) {
+			continue
+		}
+		ok := true
+		for i, k := range keys {
+			if cols[i].column != k || cols[i].desc != cols[0].desc {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return g[0].index
+		}
+	}
+	return ""
+}
+
+// leadingIndex returns the first index whose first part is column, and
+// whether it is unique.
+func leadingIndex(parts []indexPart, column string) (string, bool) {
+	for _, g := range splitParts(parts) {
+		if g[0].column == column {
+			return g[0].index, g[0].unique
+		}
+	}
+	return "", false
 }
 
 // strings runs a query returning one text column.

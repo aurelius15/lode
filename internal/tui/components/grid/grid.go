@@ -216,12 +216,7 @@ func (m *Model) handleMouse(msg tea.MouseMsg) bool {
 	case msg.Button == tea.MouseButtonWheelDown:
 		m.moveRow(wheelRows)
 	case msg.Button == tea.MouseButtonLeft:
-		col := -1
-		for i, z := range m.zones {
-			if z.Contains(msg.X) {
-				col = m.firstCol + i
-			}
-		}
+		col := m.ColumnAt(msg.X)
 		if msg.Y >= 1 {
 			if r := m.top + msg.Y - 1; r < len(m.rows) {
 				m.row = r
@@ -237,6 +232,17 @@ func (m *Model) handleMouse(msg tea.MouseMsg) bool {
 		return false
 	}
 	return true
+}
+
+// ColumnAt returns the column the last render drew at x (relative to the
+// grid's left edge), or -1 for the gutter, a gap or past the last column.
+func (m *Model) ColumnAt(x int) int {
+	for i, z := range m.zones {
+		if z.Contains(x) {
+			return m.firstCol + i
+		}
+	}
+	return -1
 }
 
 func (m *Model) moveRow(d int) {

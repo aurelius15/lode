@@ -189,6 +189,107 @@ JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum
 WHERE ix.indrelid = ` + pgRelation + ` AND ix.indisprimary AND k.ord <= ix.indnkeyatts
 ORDER BY k.ord`
 
+// pgOrderIndexPartsQuery lists the key columns of the relation's ($1, $2)
+// indexes that can return rows in order — valid, non-partial indexes of an
+// access method that returns ordered rows (btree) — one row per key column
+// in index order, primary key first, then unique indexes: index name,
+// primary, unique, the column's name when the part sorts like a plain
+// ORDER BY of it (the type's default operator class, the column's
+// collation, NULLS LAST ascending or NULLS FIRST descending; empty otherwise
+// and for expressions) and whether it is stored descending. Partitioned
+// tables report their partitioned indexes. Checked against Postgres 13–17.
+const pgOrderIndexPartsQuery = `
+SELECT ic.relname, ix.indisprimary, ix.indisunique,
+       CASE WHEN oc.opcdefault AND ix.indcollation[k.ord::int - 1] = a.attcollation
+                 AND ix.indoption[k.ord::int - 1] IN (0, 3)
+            THEN a.attname::text ELSE '' END,
+       ix.indoption[k.ord::int - 1] = 3
+FROM pg_index ix
+JOIN pg_class ic ON ic.oid = ix.indexrelid
+CROSS JOIN LATERAL unnest(ix.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord)
+JOIN pg_opclass oc ON oc.oid = ix.indclass[k.ord::int - 1]
+LEFT JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum AND k.attnum > 0
+WHERE ix.indrelid = ` + pgRelation + `
+  AND ix.indisvalid AND ix.indpred IS NULL
+  AND pg_indexam_has_property(ic.relam, 'can_order')
+  AND k.ord <= ix.indnkeyatts
+ORDER BY ix.indisprimary DESC, ix.indisunique DESC, ic.relname, k.ord`
+
+// pgOrderRunQuery returns what bounds the runs of rows sharing one value
+// of column $3 of the relation ($1, $2): NOT NULL, the planner's row
+// estimate, and from its statistics (NULL when never analysed) the
+// distinct values (negative: a fraction of the rows), the NULL fraction and
+// the frequency of the most common value. Partitioned tables use their
+// inherited statistics. Checked against Postgres 13–17.
+const pgOrderRunQuery = `
+SELECT a.attnotnull, c.reltuples::float8, s.n_distinct::float8, s.null_frac::float8,
+       s.most_common_freqs[1]::float8
+FROM pg_class c
+JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = $3::text AND NOT a.attisdropped
+LEFT JOIN LATERAL (
+    SELECT st.n_distinct, st.null_frac, st.most_common_freqs
+    FROM pg_stats st
+    WHERE st.schemaname = $1::text AND st.tablename = $2::text AND st.attname = $3::text
+    ORDER BY st.inherited DESC
+    LIMIT 1) s ON true
+WHERE c.oid = ` + pgRelation
+
+// pgSmallRun is the largest run of equal values that an index on the
+// column alone still serves an order by it (then the key) well: Postgres
+// reads such an index and sorts each run by the key (Incremental Sort),
+// which costs about the rows of the runs a page touches.
+const pgSmallRun = 1000
+
+// pgSmallRuns reports whether no run of rows sharing one value of column
+// (NULL included) exceeds pgSmallRun rows: the column is NOT NULL and
+// unique, or the planner's statistics say so. Unknown statistics count as
+// large runs.
+func (d *DB) pgSmallRuns(ctx context.Context, ns, table, column string, unique bool) (bool, error) {
+	var (
+		notNull                     bool
+		rows                        float64
+		distinct, nullFrac, topFreq sql.NullFloat64
+	)
+	err := d.on(ctx).QueryRowContext(ctx, pgOrderRunQuery, ns, table, column).
+		Scan(&notNull, &rows, &distinct, &nullFrac, &topFreq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if unique && notNull {
+		return true, nil
+	}
+	run, ok := pgLargestRun(rows, distinct, nullFrac, topFreq)
+	return ok && run <= pgSmallRun, nil
+}
+
+// pgLargestRun estimates the largest run of rows sharing one value from
+// the statistics of pgOrderRunQuery; ok is false when they are missing.
+func pgLargestRun(rows float64, distinct, nullFrac, topFreq sql.NullFloat64) (float64, bool) {
+	if !distinct.Valid || distinct.Float64 == 0 {
+		return 0, false
+	}
+	rows = max(rows, 0)
+	var run float64
+	if nd := distinct.Float64; nd < 0 {
+		run = -1 / nd // rows per value
+	} else {
+		if rows == 0 {
+			return 0, false // reltuples unknown
+		}
+		run = rows / nd
+	}
+	if topFreq.Valid {
+		run = max(run, topFreq.Float64*rows)
+	}
+	if nullFrac.Valid {
+		run = max(run, nullFrac.Float64*rows)
+	}
+	return run, true
+}
+
 // pgDDLRelationQuery returns what the reconstructed DDL needs about the
 // relation itself: kind, quoted qualified name, partition key, view
 // definition, persistence ('u' = unlogged), whether it is a partition, its

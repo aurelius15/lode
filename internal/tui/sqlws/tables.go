@@ -110,6 +110,21 @@ type subview interface {
 	resume() tea.Cmd
 }
 
+// modal is a subview that can open a dialog, which takes every key while
+// open (esc included).
+type modal interface {
+	dialogOpen() bool
+	// cancel handles ctrl+c before the view's request is stopped (closing
+	// the dialog, say) and reports whether it did.
+	cancel() bool
+}
+
+// dialogOpen reports whether v has an open dialog.
+func dialogOpen(v subview) bool {
+	m, ok := v.(modal)
+	return ok && m.dialogOpen()
+}
+
 type detail struct {
 	det *sqldb.TableDetail
 	err error
@@ -241,6 +256,9 @@ func (t *Tables) Deactivate() {
 // Cancel implements workspace.Tab: ctrl+c cancels the visible view's load.
 func (t *Tables) Cancel() bool {
 	if n := len(t.stack); n > 0 {
+		if m, ok := t.stack[n-1].(modal); ok && m.cancel() {
+			return true
+		}
 		if t.stack[n-1].slot().Stop() {
 			t.setNote("cancelled — r retries", false)
 			return true
@@ -270,14 +288,20 @@ func (t *Tables) Cancel() bool {
 // errCancelled marks details whose loading the user cancelled.
 var errCancelled = errors.New("cancelled — r retries")
 
-// Capturing implements workspace.Tab.
-func (t *Tables) Capturing() bool { return len(t.stack) == 0 && t.list.Filtering() }
+// Capturing implements workspace.Tab: the filter and dialogs take plain
+// keys.
+func (t *Tables) Capturing() bool {
+	if n := len(t.stack); n > 0 {
+		return dialogOpen(t.stack[n-1])
+	}
+	return t.list.Filtering()
+}
 
 // Key implements workspace.Tab.
 func (t *Tables) Key(msg tea.KeyMsg) (tea.Cmd, bool) {
 	t.note = ""
 	if n := len(t.stack); n > 0 {
-		if key.Matches(msg, keys.Esc) {
+		if key.Matches(msg, keys.Esc) && !dialogOpen(t.stack[n-1]) {
 			t.pop()
 			return nil, true
 		}
@@ -341,12 +365,14 @@ func (t *Tables) Update(msg tea.Msg) tea.Cmd {
 	case pageMsg:
 		msg.v.onPage(msg)
 		return nil
+	case orderIndexMsg:
+		return t.withSpinner(msg.v.onOrderIndex(msg))
 	case ddlMsg:
 		msg.v.onDDL(msg)
 		return nil
 	case tea.MouseMsg:
 		if n := len(t.stack); n > 0 {
-			return t.stack[n-1].update(msg)
+			return t.withSpinner(t.stack[n-1].update(msg))
 		}
 		prev := t.list.SelectedKey()
 		cmd, _ := t.list.Update(msg)

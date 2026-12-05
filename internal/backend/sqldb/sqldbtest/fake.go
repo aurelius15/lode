@@ -3,6 +3,7 @@
 package sqldbtest
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -155,7 +156,9 @@ func (f *Fake) DDL(ctx context.Context, ns, table string) (sqldb.DDL, error) {
 }
 
 // Page implements sqldb.Browser. It pages by offset whatever the cursor
-// kind, but reports key columns like the real backend.
+// kind, but reports key columns like the real backend. Rows in an Order
+// are sorted by that column (NULLs last, ties in key order) and Desc
+// reverses them.
 func (f *Fake) Page(ctx context.Context, ns, table string, after sqldb.PageCursor, size int) (*sqldb.ResultSet, sqldb.PageCursor, error) {
 	if err := f.enter(ctx, "Page"); err != nil {
 		return nil, sqldb.PageCursor{}, err
@@ -167,14 +170,69 @@ func (f *Fake) Page(ctx context.Context, ns, table string, after sqldb.PageCurso
 	if size <= 0 {
 		size = sqldb.DefaultPageSize
 	}
-	start := min(after.Offset, len(rs.Rows))
-	end := min(start+size, len(rs.Rows))
-	out := &sqldb.ResultSet{Fields: rs.Fields, Rows: rs.Rows[start:end], Elapsed: 3 * time.Millisecond}
-	next := sqldb.PageCursor{KeyColumns: f.keys[key(ns, table)], Offset: end, Done: end >= len(rs.Rows)}
-	if !next.Done && len(next.KeyColumns) > 0 {
-		next.After = []any{rs.Rows[end-1][0]}
+	rows := rs.Rows
+	if o := after.Order; !o.IsZero() {
+		col := slices.IndexFunc(rs.Fields, func(fl sqldb.Field) bool { return fl.Name == o.Column })
+		if col < 0 {
+			return nil, sqldb.PageCursor{}, fmt.Errorf("column %q does not exist", o.Column)
+		}
+		rows = slices.Clone(rows)
+		slices.SortStableFunc(rows, func(a, b []any) int { return compare(a[col], b[col]) })
+		if o.Desc {
+			slices.Reverse(rows)
+		}
+	}
+	start := min(after.Offset, len(rows))
+	end := min(start+size, len(rows))
+	out := &sqldb.ResultSet{Fields: rs.Fields, Rows: rows[start:end], Elapsed: 3 * time.Millisecond}
+	keys, offsetOnly := sqldb.OrderKeys(f.keys[key(ns, table)], false, after.Order)
+	next := sqldb.PageCursor{Order: after.Order, KeyColumns: keys, OffsetOnly: offsetOnly, Offset: end, Done: end >= len(rows)}
+	if !next.Done && next.Keyset() {
+		next.After = []any{rows[end-1][0]}
 	}
 	return out, next, nil
+}
+
+// compare orders two sample values of one column; NULL sorts last.
+func compare(a, b any) int {
+	switch {
+	case a == nil && b == nil:
+		return 0
+	case a == nil:
+		return 1
+	case b == nil:
+		return -1
+	}
+	switch a := a.(type) {
+	case int64:
+		if b, ok := b.(int64); ok {
+			return cmp.Compare(a, b)
+		}
+	case time.Time:
+		if b, ok := b.(time.Time); ok {
+			return a.Compare(b)
+		}
+	}
+	return strings.Compare(fmt.Sprint(a), fmt.Sprint(b))
+}
+
+// OrderIndex implements sqldb.Browser: the first btree index of the
+// table's details whose first column is column (the real backends are
+// stricter).
+func (f *Fake) OrderIndex(ctx context.Context, ns, table, column string) (string, error) {
+	if err := f.enter(ctx, "OrderIndex"); err != nil {
+		return "", err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if d, ok := f.details[key(ns, table)]; ok {
+		for _, ix := range d.Indexes {
+			if len(ix.Columns) > 0 && ix.Columns[0] == column && ix.Method == "btree" {
+				return ix.Name, nil
+			}
+		}
+	}
+	return "", nil
 }
 
 // SetQuery replaces the default answers of Query.

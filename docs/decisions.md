@@ -1770,3 +1770,57 @@ formula named a tag that did not exist), for as long as the person took.
   that when the run starts, before any `if`: the `release` job counts
   though it is skipped on a tag (its `if` needs `refs/heads/main`).
   `ci.yml`'s own `contents: read` keeps every other job read-only.
+
+## After v0.3.1 — ordering the Data view by a column
+
+SPEC §6.1 sorts every list client-side; the Data view pages a table on the
+server, so ordering it is a new ORDER BY, and on a big table without a
+suitable index that query reads and sorts the whole table for every page.
+
+- **Keys.** `o` orders the Data view by the selected column ascending, `O`
+  descending; the same key again goes back to the default order (primary
+  key, or the server's natural order). Separate keys rather than one that
+  cycles, so a descending order of an unindexed column costs one query, not
+  two. A click on the header of the selected column cycles ascending →
+  descending → default (SPEC §6.1 "click a column header to sort"); a click
+  on another header only selects that column, as before, so a stray click
+  never starts a query. The order resets to page 1 and keeps the column
+  cursor; the header shows `▲` / `▼` and the title `ordered by <col> ▲`.
+  The order lives with the Data view: leaving it and opening the table
+  again starts in the default order.
+- **Pages stay stable.** The ORDER BY is the column followed by the primary
+  key as tie-breakers (`sqldb.OrderKeys`), all in one direction, so OFFSET
+  pages neither repeat nor skip rows with equal values, and one index —
+  read backwards for DESC — can serve all of it. An order by the key's
+  first column is the key itself and keeps keyset paging (with `<` for
+  DESC); any other column pages with OFFSET. Tables without a primary key
+  order by the column alone, so equal values may shift between pages, as
+  their default OFFSET paging already may. NULLs sort where the server puts
+  them (Postgres: last ascending, first descending; MySQL / MariaDB: the
+  other way round): an explicit `NULLS LAST` would keep Postgres from using
+  a plain index for DESC.
+- **When lode asks first.** Before the first page in a new order, lode asks
+  the server (`sqldb.Browser.OrderIndex`, once per column and Data view)
+  for an index that serves exactly that ORDER BY: one whose parts start
+  with the column and the key's columns, all stored in one direction —
+  on InnoDB counting the primary key every secondary index ends with, so
+  an index on the column alone serves it there, but `(status, created_at)`
+  does not serve `ORDER BY status, id` (MySQL sorts the whole table, as
+  EXPLAIN shows). Indexes that cannot return rows in a plain ORDER BY
+  order do not count: partial, expression, hash, prefix, invisible or
+  ignored, another operator class, collation or NULLS placement, MEMORY's
+  HASH indexes. On Postgres an index that only starts with the column also
+  counts when its runs of equal values are small (no value, NULL included,
+  on more than 1,000 rows by the planner's statistics, or a NOT NULL
+  unique column): the planner reads the index and sorts each run by the
+  key (Incremental Sort, Postgres 13+), which EXPLAIN shows costs about the
+  rows a page touches; with few distinct values it sorts a large run first.
+  Without such an index, and unless the table is small (row estimate up
+  to 10,000), a dialog explains why the order may be slow — no index, a
+  view or foreign table lode cannot judge, or an index check that failed —
+  with the row estimate and the request timeout; `y` orders anyway, `n` /
+  `esc` / `ctrl+c` keep the current order. Paging an accepted order does
+  not ask again. Sorting is a read, so read-only connections order too.
+- **Not in this change:** ordering by several columns, and ordering the
+  Query tab's result (its statement is the user's; a client-side sort of a
+  capped result would mislead).

@@ -67,6 +67,145 @@ func TestPageQueryMySQL(t *testing.T) {
 	}
 }
 
+func TestOrderKeys(t *testing.T) {
+	cases := []struct {
+		pk         []string
+		pkOffset   bool
+		order      Order
+		want       string
+		offsetOnly bool
+	}{
+		{[]string{"id"}, false, Order{}, "id", false},
+		{nil, false, Order{}, "", false},
+		{[]string{"amount"}, true, Order{}, "amount", true},
+		{[]string{"id"}, false, Order{Column: "id", Desc: true}, "id", false},
+		{[]string{"order_id", "line_no"}, false, Order{Column: "order_id"}, "order_id,line_no", false},
+		{[]string{"amount"}, true, Order{Column: "amount", Desc: true}, "amount", true},
+		{[]string{"id"}, false, Order{Column: "created_at"}, "created_at,id", true},
+		{[]string{"order_id", "line_no"}, false, Order{Column: "line_no"}, "line_no,order_id", true},
+		{nil, false, Order{Column: "level", Desc: true}, "level", true},
+	}
+	for _, c := range cases {
+		keys, offsetOnly := OrderKeys(c.pk, c.pkOffset, c.order)
+		if strings.Join(keys, ",") != c.want || offsetOnly != c.offsetOnly {
+			t.Errorf("OrderKeys(%v, %v, %+v) = %v %v, want %s %v", c.pk, c.pkOffset, c.order, keys, offsetOnly, c.want, c.offsetOnly)
+		}
+	}
+	if !(Order{}).IsZero() || (Order{Column: "id"}).IsZero() {
+		t.Error("IsZero")
+	}
+}
+
+func TestPageQueryOrder(t *testing.T) {
+	desc := Order{Column: "id", Desc: true}
+	q, args := pageQuery(Postgres, "public", "orders", PageCursor{Order: desc, KeyColumns: []string{"id"}}, 101)
+	if q != `SELECT * FROM "public"."orders" ORDER BY "id" DESC LIMIT 101` || args != nil {
+		t.Errorf("first descending keyset page: %s %v", q, args)
+	}
+	cur := PageCursor{Order: Order{Column: "order_id", Desc: true}, KeyColumns: []string{"order_id", "line_no"}, After: []any{int64(7), int64(2)}, Offset: 100}
+	q, args = pageQuery(Postgres, "public", "order_items", cur, 101)
+	want := `SELECT * FROM "public"."order_items" WHERE ("order_id", "line_no") < ($1, $2) ORDER BY "order_id" DESC, "line_no" DESC LIMIT 101`
+	if q != want || fmt.Sprint(args) != "[7 2]" {
+		t.Errorf("descending keyset page:\n got %s %v\nwant %s", q, args, want)
+	}
+	cur = PageCursor{Order: Order{Column: "a", Desc: true}, KeyColumns: []string{"a", "b"}, After: []any{1, "x"}}
+	q, args = pageQuery(MySQL, "lode", "t", cur, 51)
+	want = "SELECT * FROM `lode`.`t` WHERE ((`a` < ?) OR (`a` = ? AND `b` < ?)) ORDER BY `a` DESC, `b` DESC LIMIT 51"
+	if q != want || fmt.Sprint(args) != "[1 1 x]" {
+		t.Errorf("MySQL descending keyset page:\n got %s %v\nwant %s", q, args, want)
+	}
+	// Any other column pages with OFFSET, the key breaking ties in the
+	// same direction.
+	cur = PageCursor{Order: Order{Column: "created at", Desc: true}, KeyColumns: []string{"created at", "id"}, OffsetOnly: true, After: []any{"x", 1}, Offset: 200}
+	q, args = pageQuery(Postgres, "public", "orders", cur, 101)
+	if q != `SELECT * FROM "public"."orders" ORDER BY "created at" DESC, "id" DESC LIMIT 101 OFFSET 200` || args != nil {
+		t.Errorf("ordered OFFSET page: %s %v", q, args)
+	}
+	cur = PageCursor{Order: Order{Column: "level"}, KeyColumns: []string{"level"}, OffsetOnly: true}
+	q, _ = pageQuery(MariaDB, "lode", "events_log", cur, 101)
+	if q != "SELECT * FROM `lode`.`events_log` ORDER BY `level` LIMIT 101" {
+		t.Errorf("first ordered page without a key: %s", q)
+	}
+	if !(PageCursor{Order: desc}).first() {
+		t.Error("a cursor with only an order is the first page")
+	}
+}
+
+func TestServingIndex(t *testing.T) {
+	part := func(index, col string, desc bool) indexPart {
+		return indexPart{index: index, primary: index == "PRIMARY", column: col, desc: desc}
+	}
+	parts := []indexPart{
+		part("PRIMARY", "id", false),
+		part("ix_user", "user_id", false),
+		part("ix_status", "status", false), part("ix_status", "created_at", false),
+		part("ix_e", "e", true),
+		part("ix_g", "g", true), part("ix_g", "id", true),
+		part("ix_expr", "", false),
+		part("ix_h", "h", false), part("ix_h", "", false),
+	}
+	cases := []struct {
+		keys     []string
+		appendPK bool
+		want     string
+	}{
+		{[]string{"id"}, true, "PRIMARY"},
+		{[]string{"id"}, false, "PRIMARY"},
+		{[]string{"user_id", "id"}, true, "ix_user"}, // InnoDB: (user_id, id)
+		{[]string{"user_id", "id"}, false, ""},       // Postgres, MyISAM
+		{[]string{"status", "id"}, true, ""},         // (status, created_at, id)
+		{[]string{"e", "id"}, true, ""},              // (e DESC, id ASC): no one direction
+		{[]string{"g", "id"}, true, "ix_g"},          // the key is in the index already
+		{[]string{"g", "id"}, false, "ix_g"},         // both descending: read backwards
+		{[]string{"h", "id"}, true, ""},              // expression part
+		{[]string{"status", "created_at"}, false, "ix_status"},
+		{[]string{"total", "id"}, true, ""},
+		{nil, true, ""},
+	}
+	for _, c := range cases {
+		if got := servingIndex(parts, c.keys, c.appendPK); got != c.want {
+			t.Errorf("servingIndex(%v, appendPK %v) = %q, want %q", c.keys, c.appendPK, got, c.want)
+		}
+	}
+	if got := servingIndex(parts[1:2], []string{"user_id", "id"}, true); got != "" {
+		t.Errorf("without a primary key nothing is appended: %q", got)
+	}
+	parts[1].unique = true
+	if name, unique := leadingIndex(parts, "user_id"); name != "ix_user" || !unique {
+		t.Errorf("leadingIndex(user_id) = %q %v", name, unique)
+	}
+	if name, _ := leadingIndex(parts, "created_at"); name != "" {
+		t.Errorf("leadingIndex(created_at) = %q, a second part does not lead", name)
+	}
+}
+
+func TestPgLargestRun(t *testing.T) {
+	f := func(v float64) sql.NullFloat64 { return sql.NullFloat64{Float64: v, Valid: true} }
+	var unknown sql.NullFloat64
+	cases := []struct {
+		name                  string
+		rows                  float64
+		distinct, nulls, freq sql.NullFloat64
+		want                  float64
+		ok                    bool
+	}{
+		{"never analysed", 1000, unknown, unknown, unknown, 0, false},
+		{"distinct unknown", 1000, f(0), f(0), unknown, 0, false},
+		{"unique", 1e6, f(-1), f(0), unknown, 1, true},
+		{"half distinct", 1e6, f(-0.5), f(0), unknown, 2, true},
+		{"four values", 1.2e6, f(4), f(0), f(0.4), 480000, true},
+		{"many values", 1e6, f(5000), f(0), unknown, 200, true},
+		{"many NULLs", 1e6, f(-0.9), f(0.1), unknown, 100000, true},
+		{"rows unknown", -1, f(4), f(0), unknown, 0, false},
+	}
+	for _, c := range cases {
+		got, ok := pgLargestRun(c.rows, c.distinct, c.nulls, c.freq)
+		if ok != c.ok || ok && (got < c.want*0.999 || got > c.want*1.001) {
+			t.Errorf("%s: %v %v, want %v %v", c.name, got, ok, c.want, c.ok)
+		}
+	}
+}
+
 func TestPlaceholders(t *testing.T) {
 	if got := placeholders(Postgres, 3); got != "$1, $2, $3" {
 		t.Errorf("postgres: %s", got)

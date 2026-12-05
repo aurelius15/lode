@@ -27,4 +27,4 @@
 │    24       25  pending     77.04  2026-02-01 06:48:00+00:00  {"source":"web","items":1}                             │
 │    25       26  paid        80.25  2026-02-01 07:05:00+00:00  {"source":"app","items":2}                             │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
- 100 rows · 3ms                                 n/N page · ←→ columns · enter record · y copy value · esc back · ? help 
+ 100 rows · 3ms                     n/N page · ←→ columns · o/O order · enter record · y copy value · esc back · ? help 

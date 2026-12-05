@@ -1,0 +1,30 @@
+ ● orders-prod  postgres 16.4  PROD   READ-ONLY                                   1 Tables  2 Query  3 Activity  4 Info 
+┌ public.orders · rows 1–100 of ≈1.2M · page 1 · ordered by id ▼ ──────────────────────────────────────────────────────┐
+│   id ▼  user_id  status      total  created_at                 meta                                                  │
+│ ▸  250       11  shipped    802.50  2026-02-03 22:50:00+00:00  {"source":"web","items":2}                            │
+│    249       10  paid       799.29  2026-02-03 22:33:00+00:00  {"source":"app","items":1}                            │
+│    248        9  pending    796.08  2026-02-03 22:16:00+00:00  {"source":"web","items":3}                            │
+│    247        8  cancelled  792.87  2026-02-03 21:59:00+00:00  {"source":"app","items":2}                            │
+│    246        7  shipped    789.66  2026-02-03 21:42:00+00:00  {"source":"web","items":1}                            │
+│    245        6  paid       786.45  2026-02-03 21:25:00+00:00  {"source":"app","items":3}                            │
+│    244        5  pending    783.24  2026-02-03 21:08:00+00:00  {"source":"web","items":2}                            │
+│    243        4  cancelled  780.03  2026-02-03 20:51:00+00:00  {"source":"app","items":1}                            │
+│    242        3  shipped    NULL    2026-02-03 20:34:00+00:00  {"source":"web","items":3}                            │
+│    241        2  paid       773.61  2026-02-03 20:17:00+00:00  {"source":"app","items":2}                            │
+│    240        1  pending    770.40  2026-02-03 20:00:00+00:00  {"source":"web","items":1}                            │
+│    239      120  cancelled  767.19  2026-02-03 19:43:00+00:00  {"source":"app","items":3}                            │
+│    238      119  shipped    763.98  2026-02-03 19:26:00+00:00  {"source":"web","items":2}                            │
+│    237      118  paid       760.77  2026-02-03 19:09:00+00:00  {"source":"app","items":1}                            │
+│    236      117  pending    757.56  2026-02-03 18:52:00+00:00  {"source":"web","items":3}                            │
+│    235      116  cancelled  754.35  2026-02-03 18:35:00+00:00  {"source":"app","items":2}                            │
+│    234      115  shipped    751.14  2026-02-03 18:18:00+00:00  {"source":"web","items":1}                            │
+│    233      114  paid       747.93  2026-02-03 18:01:00+00:00  {"source":"app","items":3}                            │
+│    232      113  pending    744.72  2026-02-03 17:44:00+00:00  {"source":"web","items":2}                            │
+│    231      112  cancelled  NULL    2026-02-03 17:27:00+00:00  {"source":"app","items":1}                            │
+│    230      111  shipped    738.30  2026-02-03 17:10:00+00:00  {"source":"web","items":3}                            │
+│    229      110  paid       735.09  2026-02-03 16:53:00+00:00  {"source":"app","items":2}                            │
+│    228      109  pending    731.88  2026-02-03 16:36:00+00:00  {"source":"web","items":1}                            │
+│    227      108  cancelled  728.67  2026-02-03 16:19:00+00:00  {"source":"app","items":3}                            │
+│    226      107  shipped    725.46  2026-02-03 16:02:00+00:00  {"source":"web","items":2}                            │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ 100 rows · 3ms                     n/N page · ←→ columns · o/O order · enter record · y copy value · esc back · ? help 

@@ -31,16 +31,35 @@ type ResultSet struct {
 	Elapsed time.Duration
 }
 
-// PageCursor says where a page starts. The zero value is the first page.
+// Order sorts the Data view's pages by one column. The zero value is the
+// default order: the primary key, or the server's natural order without
+// one.
+type Order struct {
+	Column string
+	Desc   bool
+}
+
+// IsZero reports whether o is the default order.
+func (o Order) IsZero() bool { return o.Column == "" }
+
+// PageCursor says where a page starts. The zero value is the first page in
+// the default order; a cursor with only Order set is the first page in
+// that order.
 type PageCursor struct {
-	// KeyColumns are the primary-key columns pages are ordered by (keyset
-	// paging). Empty for tables without a primary key, which page with
-	// OFFSET in the server's natural order.
+	// Order is the order the pages were asked for. Every cursor a page
+	// returns carries it on.
+	Order Order
+	// KeyColumns are the columns pages are ordered by, all in Order's
+	// direction: the primary key in the default order (keyset paging), or
+	// Order's column followed by the primary-key columns as tie-breakers.
+	// Empty for tables without a primary key in the default order, which
+	// page with OFFSET in the server's natural order.
 	KeyColumns []string
-	// OffsetOnly is set when the key orders the pages but cannot be used
-	// for keyset paging because the server compares the text of its values
-	// differently from how it sorts them (MySQL / MariaDB DECIMAL, FLOAT,
-	// ENUM, SET, BIT, … keys): pages are ORDER BY key LIMIT … OFFSET.
+	// OffsetOnly is set when the key columns order the pages but cannot be
+	// used for keyset paging: Order's column is not the first key column,
+	// or the server compares the text of the key's values differently from
+	// how it sorts them (MySQL / MariaDB DECIMAL, FLOAT, ENUM, SET, BIT, …
+	// keys). Pages are ORDER BY key LIMIT … OFFSET.
 	OffsetOnly bool
 	// After holds the key values of the previous page's last row.
 	After []any
@@ -77,10 +96,11 @@ func (d *DB) page(ctx context.Context, ns, table string, after PageCursor, size 
 	}
 	keys, offsetOnly := after.KeyColumns, after.OffsetOnly
 	if after.first() {
-		var err error
-		if keys, offsetOnly, err = d.primaryKey(ctx, ns, table); err != nil {
+		pk, pkOffsetOnly, err := d.primaryKey(ctx, ns, table)
+		if err != nil {
 			return nil, PageCursor{}, err
 		}
+		keys, offsetOnly = OrderKeys(pk, pkOffsetOnly, after.Order)
 	}
 	after.KeyColumns, after.OffsetOnly = keys, offsetOnly
 	q, args := pageQuery(d.flavor, ns, table, after, size+1)
@@ -88,7 +108,7 @@ func (d *DB) page(ctx context.Context, ns, table string, after PageCursor, size 
 	if err != nil {
 		return nil, PageCursor{}, err
 	}
-	next := PageCursor{KeyColumns: keys, OffsetOnly: offsetOnly, Offset: after.Offset + min(len(rs.Rows), size)}
+	next := PageCursor{Order: after.Order, KeyColumns: keys, OffsetOnly: offsetOnly, Offset: after.Offset + min(len(rs.Rows), size)}
 	if len(rs.Rows) <= size {
 		next.Done = true
 		return rs, next, nil
@@ -130,12 +150,35 @@ func (d *DB) primaryKey(ctx context.Context, ns, table string) ([]string, bool, 
 	return keys, offsetOnly, nil
 }
 
+// OrderKeys returns the columns pages in order o are sorted by, and
+// whether they page with OFFSET, for a table whose primary key is pk
+// (pkOffsetOnly: see PageCursor.OffsetOnly). The default order and an
+// order by the key's first column use the key itself, so they keep keyset
+// paging; any other column comes first, followed by the key's columns as
+// tie-breakers so that pages do not overlap, and pages with OFFSET.
+func OrderKeys(pk []string, pkOffsetOnly bool, o Order) ([]string, bool) {
+	if o.IsZero() || len(pk) > 0 && pk[0] == o.Column {
+		return pk, pkOffsetOnly
+	}
+	keys := []string{o.Column}
+	for _, k := range pk {
+		if k != o.Column {
+			keys = append(keys, k)
+		}
+	}
+	return keys, true
+}
+
 // pageQuery builds the Data view query: keyset paging ordered by the
 // cursor's key when the table has a primary key (ORDER BY key with OFFSET
-// when the key is OffsetOnly), else LIMIT / OFFSET in natural order.
-// Identifiers are quoted; key values are parameters.
+// when the key is OffsetOnly), else LIMIT / OFFSET in natural order. Every
+// key column is sorted in the cursor's Order direction, so an index on
+// the first column (which in InnoDB ends with the primary key) serves the
+// whole ORDER BY, read backwards for DESC. Identifiers are quoted; key
+// values are parameters.
 func pageQuery(f Flavor, ns, table string, after PageCursor, limit int) (string, []any) {
 	keys := after.KeyColumns
+	desc := after.Order.Desc
 	var b strings.Builder
 	b.WriteString("SELECT * FROM ")
 	b.WriteString(quoteIdent(f, ns))
@@ -145,7 +188,7 @@ func pageQuery(f Flavor, ns, table string, after PageCursor, limit int) (string,
 	if len(keys) > 0 {
 		if !after.OffsetOnly && len(after.After) == len(keys) {
 			var pred string
-			pred, args = keysetPredicate(f, keys, after.After)
+			pred, args = keysetPredicate(f, keys, after.After, desc)
 			b.WriteString(" WHERE ")
 			b.WriteString(pred)
 		}
@@ -155,6 +198,9 @@ func pageQuery(f Flavor, ns, table string, after PageCursor, limit int) (string,
 				b.WriteString(", ")
 			}
 			b.WriteString(quoteIdent(f, k))
+			if desc {
+				b.WriteString(" DESC")
+			}
 		}
 		offset := 0
 		if after.OffsetOnly {
@@ -167,13 +213,20 @@ func pageQuery(f Flavor, ns, table string, after PageCursor, limit int) (string,
 	return b.String(), nil
 }
 
-// keysetPredicate returns "rows after vals in key order". Postgres compares
-// row values, which its planner turns into an index range scan; MySQL and
-// MariaDB get the equivalent expanded form, which their range optimizer
-// handles better than row comparisons:
+// keysetPredicate returns "rows after vals in key order" (descending key
+// order when desc is set: < instead of >). Postgres compares row values,
+// which its planner turns into an index range scan; MySQL and MariaDB get
+// the equivalent expanded form, which their range optimizer handles better
+// than row comparisons:
 //
 //	(a > ?) OR (a = ? AND b > ?)
-func keysetPredicate(f Flavor, keys []string, vals []any) (string, []any) {
+//
+// Keyset paging only runs on primary keys, so no value is NULL.
+func keysetPredicate(f Flavor, keys []string, vals []any, desc bool) (string, []any) {
+	op := " > "
+	if desc {
+		op = " < "
+	}
 	if f == Postgres {
 		cols := make([]string, len(keys))
 		ph := make([]string, len(keys))
@@ -181,7 +234,7 @@ func keysetPredicate(f Flavor, keys []string, vals []any) (string, []any) {
 			cols[i] = quoteIdent(f, k)
 			ph[i] = placeholder(f, i+1)
 		}
-		return "(" + strings.Join(cols, ", ") + ") > (" + strings.Join(ph, ", ") + ")", vals
+		return "(" + strings.Join(cols, ", ") + ")" + op + "(" + strings.Join(ph, ", ") + ")", vals
 	}
 	var (
 		ors  []string
@@ -193,7 +246,7 @@ func keysetPredicate(f Flavor, keys []string, vals []any) (string, []any) {
 			ands = append(ands, quoteIdent(f, keys[j])+" = ?")
 			args = append(args, vals[j])
 		}
-		ands = append(ands, quoteIdent(f, keys[i])+" > ?")
+		ands = append(ands, quoteIdent(f, keys[i])+op+"?")
 		args = append(args, vals[i])
 		ors = append(ors, "("+strings.Join(ands, " AND ")+")")
 	}

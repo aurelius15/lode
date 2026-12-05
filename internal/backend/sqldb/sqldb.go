@@ -74,6 +74,11 @@ type Browser interface {
 	// Page reads up to size rows starting at after (the zero cursor is the
 	// first page) and returns the cursor of the following page.
 	Page(ctx context.Context, ns, table string, after PageCursor, size int) (*ResultSet, PageCursor, error)
+	// OrderIndex returns the name of an index that serves the Data view's
+	// order by column (either direction; see OrderKeys), so that the first
+	// pages need not sort the table; "" when there is none (views, a
+	// missing table).
+	OrderIndex(ctx context.Context, ns, table, column string) (string, error)
 }
 
 // SQL is a SQL backend. Milestones extend it with further interfaces

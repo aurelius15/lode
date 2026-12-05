@@ -84,6 +84,33 @@ func TestDataViewGolden(t *testing.T) {
 	golden.RequireEqual(t, []byte(view))
 }
 
+// TestDataViewOrderedGolden orders public.orders by its primary key,
+// descending: an index serves it, so it runs without asking.
+func TestDataViewOrderedGolden(t *testing.T) {
+	tm := openOrders(t)
+	tm.Send(tea.KeyMsg{Type: tea.KeyEnter})
+	waitFor(t, tm, "100 rows")
+	tm.Send(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("O")})
+	waitFor(t, tm, "ordered by id ▼")
+	_, view := finalView(t, tm)
+	golden.RequireEqual(t, []byte(view))
+}
+
+// TestDataViewOrderWarningGolden asks before ordering public.orders by
+// created_at, which no index serves.
+func TestDataViewOrderWarningGolden(t *testing.T) {
+	tm := openOrders(t)
+	tm.Send(tea.KeyMsg{Type: tea.KeyEnter})
+	waitFor(t, tm, "100 rows")
+	for range 4 {
+		tm.Send(tea.KeyMsg{Type: tea.KeyRight})
+	}
+	tm.Send(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("O")})
+	waitFor(t, tm, "order anyway")
+	_, view := finalView(t, tm)
+	golden.RequireEqual(t, []byte(view))
+}
+
 func TestRecordViewGolden(t *testing.T) {
 	tm := openOrders(t)
 	tm.Send(tea.KeyMsg{Type: tea.KeyEnter})

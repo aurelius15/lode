@@ -157,6 +157,32 @@ FROM information_schema.STATISTICS
 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
 ORDER BY INDEX_NAME <> 'PRIMARY', INDEX_NAME, SEQ_IN_INDEX`
 
+// mysqlOrderIndexPartsQuery lists the parts of a table's visible BTREE
+// indexes, one row per part in index order, primary key first, then
+// unique indexes: index name, the column's name when the part holds the
+// whole column (empty for a prefix or an expression), whether it is stored
+// descending, and the table's engine. Checked against MySQL 8.0 and 8.4.
+const mysqlOrderIndexPartsQuery = `
+SELECT s.INDEX_NAME, s.NON_UNIQUE = 0,
+       CASE WHEN s.SUB_PART IS NULL THEN COALESCE(s.COLUMN_NAME, '') ELSE '' END,
+       COALESCE(s.COLLATION, 'A') = 'D', t.ENGINE
+FROM information_schema.STATISTICS s
+JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = s.TABLE_SCHEMA AND t.TABLE_NAME = s.TABLE_NAME
+WHERE s.TABLE_SCHEMA = ? AND s.TABLE_NAME = ? AND s.INDEX_TYPE = 'BTREE' AND s.IS_VISIBLE = 'YES'
+ORDER BY s.INDEX_NAME <> 'PRIMARY', s.NON_UNIQUE, s.INDEX_NAME, s.SEQ_IN_INDEX`
+
+// mariadbOrderIndexPartsQuery is mysqlOrderIndexPartsQuery for MariaDB,
+// which marks indexes the optimizer skips as IGNORED instead of invisible
+// and has no functional key parts. Checked against MariaDB 10.6 and 11.4.
+const mariadbOrderIndexPartsQuery = `
+SELECT s.INDEX_NAME, s.NON_UNIQUE = 0,
+       CASE WHEN s.SUB_PART IS NULL THEN COALESCE(s.COLUMN_NAME, '') ELSE '' END,
+       COALESCE(s.COLLATION, 'A') = 'D', t.ENGINE
+FROM information_schema.STATISTICS s
+JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = s.TABLE_SCHEMA AND t.TABLE_NAME = s.TABLE_NAME
+WHERE s.TABLE_SCHEMA = ? AND s.TABLE_NAME = ? AND s.INDEX_TYPE = 'BTREE' AND s.IGNORED = 'NO'
+ORDER BY s.INDEX_NAME <> 'PRIMARY', s.NON_UNIQUE, s.INDEX_NAME, s.SEQ_IN_INDEX`
+
 // mysqlForeignKeysQuery lists foreign keys from ($1, $2) and to ($3, $4) a
 // table, one row per column pair. Checked against MySQL 8.0, 8.4 and
 // MariaDB 10.6, 11.4.

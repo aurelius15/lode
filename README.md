@@ -6,7 +6,7 @@ Terminal UI for MySQL, MariaDB, PostgreSQL, Redis/Valkey and Apache Kafka — pi
 
 ![lode: connection picker, Postgres tables and query, Redis key tree, Kafka messages](docs/demo.gif)
 
-- **SQL** (PostgreSQL, MySQL, MariaDB): browse schemas and tables, preview data, run and cancel queries, export CSV / JSON, watch and cancel sessions.
+- **SQL** (PostgreSQL, MySQL, MariaDB): browse schemas and tables, preview data ordered by any column (lode warns before an order no index serves), run and cancel queries, export CSV / JSON, watch and cancel sessions.
 - **Redis / Valkey** (standalone and cluster): browse keys with `SCAN` (never `KEYS`) as a list or a tree, inspect every type, a console with `redis-cli` quoting and pub/sub, clients, slowlog, memory and big keys.
 - **Kafka**: topics and partitions, read messages from newest / oldest / an offset / a time and follow them — without a consumer group — produce, consumer-group lag and safe offset resets, brokers.
 - **Safe with production**: read-only mode (on by default for `env: prod`), a red header, confirmations, passwords from the keychain / environment / a command, never in argv or logs.
@@ -93,7 +93,7 @@ Everywhere: `↑↓` / `jk` move, `enter` open, `esc` back, `/` filter, `<` `>` 
 
 | Workspace | Tabs and their main keys |
 |---|---|
-| SQL | **Tables**: `enter` preview (`n`/`N` page, `enter` record), `d` DDL, `s` schema · **Query**: `i` edit, `ctrl+r` run, `ctrl+c` cancel, `ctrl+p`/`ctrl+n` history, `e` export (CSV, JSON lines or JSON) · **Activity**: `a` idle sessions, `x` cancel query, `X` terminate · **Info** · `u` usql |
+| SQL | **Tables**: `enter` preview (`n`/`N` page, `o`/`O` order by the column ascending / descending, `enter` record), `d` DDL, `s` schema · **Query**: `i` edit, `ctrl+r` run, `ctrl+c` cancel, `ctrl+p`/`ctrl+n` history, `e` export (CSV, JSON lines or JSON) · **Activity**: `a` idle sessions, `x` cancel query, `X` terminate · **Info** · `u` usql |
 | Redis | **Keys**: `/` MATCH glob, `t` tree, `enter` value, `T` TTL, `x` delete, `D` db, `m` scan more · **Console**: `tab` complete, `↑↓` history, `SUBSCRIBE` until `esc` · **Activity**: `a` idle clients, `s` slowlog, `L` latency, `n` node, `x` kill · **Info**: `b` big keys · `u` redis-cli |
 | Kafka | **Topics**: `enter` messages, `p` produce, `a` internal topics · **Messages**: `o` start position, `f` follow / stop, `P` partition, `t` topic, `e` export · **Groups**: `enter` details, `o` reset offsets · **Brokers** · `k` kcat |
 

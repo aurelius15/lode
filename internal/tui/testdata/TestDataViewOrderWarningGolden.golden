@@ -1,0 +1,30 @@
+ ● orders-prod  postgres 16.4  PROD   READ-ONLY                                   1 Tables  2 Query  3 Activity  4 Info 
+┌ public.orders · rows 1–100 of ≈1.2M · page 1 ────────────────────────────────────────────────────────────────────────┐
+│    id  user_id  status      total  created_at                 meta                                                   │
+│ ▸   1        2  paid         3.21  2026-02-01 00:17:00+00:00  {"source":"app","items":2}                             │
+│     2        3  shipped      6.42  2026-02-01 00:34:00+00:00  {"source":"web","items":3}                             │
+│     3        4  cancelled    9.63  2026-02-01 00:51:00+00:00  {"source":"app","items":1}                             │
+│     4        5  pending     12.84  2026-02-01 01:08:00+00:00  {"source":"web","items":2}                             │
+│     5        6  paid        16.05  2026-02-01 01:25:00+00:00  {"source":"app","items":3}                             │
+│     6        7  shipped     19.26  2026-02-01 01:42:00+00:00  {"source":"web","items":1}                             │
+│     7        8  can╭────────────────────────────────────────────────────────────────────────────╮                    │
+│     8        9  pen│  Order public.orders by created_at descending?                             │                    │
+│     9       10  pai│                                                                            │                    │
+│    10       11  shi│  No index of public.orders serves an order by created_at, so the           │                    │
+│    11       12  can│  server reads all ≈1.2M rows and sorts them for every page, which          │                    │
+│    12       13  pen│  can be slow and loads the server.                                         │                    │
+│    13       14  pai│                                                                            │                    │
+│    14       15  shi│  Each page times out after 2s; ctrl+c cancels it.                          │                    │
+│    15       16  can│                                                                            │                    │
+│    16       17  pen│  y order anyway · n/esc cancel                                             │                    │
+│    17       18  pai╰────────────────────────────────────────────────────────────────────────────╯                    │
+│    18       19  shipped     57.78  2026-02-01 05:06:00+00:00  {"source":"web","items":1}                             │
+│    19       20  cancelled   60.99  2026-02-01 05:23:00+00:00  {"source":"app","items":2}                             │
+│    20       21  pending     64.20  2026-02-01 05:40:00+00:00  {"source":"web","items":3}                             │
+│    21       22  paid        67.41  2026-02-01 05:57:00+00:00  {"source":"app","items":1}                             │
+│    22       23  shipped    NULL    2026-02-01 06:14:00+00:00  {"source":"web","items":2}                             │
+│    23       24  cancelled   73.83  2026-02-01 06:31:00+00:00  {"source":"app","items":3}                             │
+│    24       25  pending     77.04  2026-02-01 06:48:00+00:00  {"source":"web","items":1}                             │
+│    25       26  paid        80.25  2026-02-01 07:05:00+00:00  {"source":"app","items":2}                             │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ 100 rows · 3ms                                                                                                         
