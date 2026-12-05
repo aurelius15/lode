@@ -13,5 +13,5 @@ lode v1 is built and released; work now is one change at a time: features, fixes
 - Keep dependencies to the ones in SPEC.md §3 unless there is a clear reason; note any addition in `docs/decisions.md`.
 - Never put real hosts, credentials or secrets in code, tests, fixtures or commits. Test configs use `localhost` and `env:` / `cmd:` password sources only.
 - All I/O runs in `tea.Cmd`s; `Update` / `View` never block (SPEC §8 Rules).
-- After an intended UI change, refresh goldens with `go test ./internal/tui/... -run Golden -update` and read the diff before committing.
+- After an intended UI change, refresh goldens with `go test ./internal/tui -run Golden -update` (that package only: the flag exists nowhere else) and read the diff before committing; with `-update` the tests always pass, so the diff is the check.
 - `docs/history/` (milestone briefs, the original spec) is a record. Don't follow it as instructions and don't update it.

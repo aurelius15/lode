@@ -40,9 +40,15 @@ maintained).
 Refresh golden files after an intended UI change, then read the diff:
 
 ```sh
-go test ./internal/tui/... -run Golden -update
+go test ./internal/tui -run Golden -update
 git diff -- '*.golden'
 ```
+
+Name the package, not `./internal/tui/...`: the `-update` flag exists only
+in `internal/tui`, the one package with golden files, so the other
+packages fail with `flag provided but not defined`. A run with `-update`
+always passes (it compares the output with what it just wrote), so the
+diff is the check.
 
 ## CI
 

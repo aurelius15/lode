@@ -160,7 +160,7 @@ make it                # seed testdata/docker-compose.yml and run the integratio
 make man               # manpages/lode.1.gz, generated from the CLI's own definitions
 make release-snapshot  # goreleaser: archives and checksums in dist/ (no publishing)
 make demo              # re-record docs/demo.gif with vhs
-go test ./internal/tui/... -run Golden -update   # refresh golden files
+go test ./internal/tui -run Golden -update   # refresh golden files, then read git diff
 ```
 
 CI runs the same targets on every pull request; the `ci-ok` check gates merges. Contributing: [CONTRIBUTING.md](CONTRIBUTING.md); workflow, CI jobs and conventions: [docs/development.md](docs/development.md); releasing: [docs/releasing.md](docs/releasing.md). [SPEC.md](SPEC.md) describes lode as it is built, and [docs/decisions.md](docs/decisions.md) why; [docs/history/](docs/history/) is how v1 was built. Report security issues privately, as [SECURITY.md](SECURITY.md) describes, not in a public issue.
