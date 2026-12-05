@@ -1857,9 +1857,10 @@ suitable index that query reads and sorts the whole table for every page.
 
 ## After v0.4.0 — completion in the Query editor and the Console
 
-SPEC §7.3 completes Redis command names with `tab`, and the Query editor
-completes nothing. This change completes as you type in both, using the
-server's own names.
+Before this change the Console completed only Redis command names with
+`tab`, and the Query editor completed nothing. Now both complete as you
+type, using the server's own names. SPEC §6.4 and §6.5 describe the
+behaviour; this section records the choices behind it.
 
 - **What completes.**
   - Query editor:

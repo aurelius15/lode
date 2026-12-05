@@ -283,10 +283,26 @@ The backend opens on the first request (the password resolved through the shared
 │ ▸ paid      18234                                                                    │
 │   pending   1203                                                                     │
 └──────────────────────────────────────────────────────────────────────────────────────┘
- 4 rows · 38 ms                                  ctrl+r run · ctrl+p/n history · esc results
+ 4 rows · 38 ms                   ctrl+r run · tab complete · ctrl+p/n history · esc results
 ```
 
-- Editor (bubbles `textarea`, a third of the height) on top, result grid below. The editor has focus when the tab is first shown (later, focus is where it was left); there every plain key is text, and `tab` inserts two spaces. `esc` moves focus to the result, `i` returns to the editor.
+- Editor (bubbles `textarea`, a third of the height) on top, result grid below. The editor has focus when the tab is first shown (later, focus is where it was left); there every plain key is text, and `tab` inserts two spaces unless it follows a word (completion, below). `esc` moves focus to the result, `i` returns to the editor.
+- **Completion** while typing:
+  - What it offers:
+    - the dialect's keywords and functions, keeping the typed case;
+    - where a table goes (after `FROM`, `JOIN`, `UPDATE`, `INTO` …): tables, views and schemas;
+    - elsewhere, the columns of the tables the statement names, through aliases (`o.` lists the columns of `orders o`; `schema.` lists that schema's tables);
+    - nothing inside strings and comments.
+  - Names are quoted when the engine needs it.
+  - Where names come from:
+    - table names from one catalog query per tab (at most 20,000, the search path first), loaded on the first completion;
+    - columns from `Describe` once a statement names their table;
+    - both are reloaded after a statement that may write.
+  - Keys:
+    - the list opens by itself while a word is typed;
+    - `tab` after a word completes (a single candidate at once);
+    - `ctrl+space` lists completions at the cursor;
+    - in the list, `tab` takes the highlighted item, `↑↓` choose, `enter` takes the item only after `↑↓` moved the highlight, and `esc` closes the list.
 - `ctrl+r` runs the whole buffer as **one statement**: Postgres rejects several (extended protocol), MySQL / MariaDB keep `multiStatements` off; trailing semicolons are trimmed.
 - **Each run uses a pooled connection; no session state carries over.** Statements that change the session (`BEGIN`, `SET`, `USE`, `LOCK`, temporary tables, advisory locks …) close their connection afterwards; for statements without rows the result says so.
 - **No request timeout** for Query statements (`defaults.timeout` bounds connecting only). `ctrl+c` cancels on the server (Postgres cancel request; MySQL / MariaDB `KILL QUERY`). A running statement survives leaving the tab; a second `ctrl+c` quits.
@@ -351,7 +367,11 @@ The header shows the current DB (`db0`) or `cluster`. In standalone mode `D` in 
 - redis-cli-like single-line input; arguments are split with redis-cli's quoting rules. A scrollback of the last 200 commands; each reply shows at most 20 lines. `esc` leaves the input: `↑↓` select a reply, `enter` opens it whole, `y` copies it, `i` returns.
 - Replies rendered like redis-cli (RESP3 types: maps, sets, doubles, booleans, big numbers, nulls).
 - History per connection (`<conn>.redis`, 0600, newest 500). Commands carrying secrets (`AUTH`, `HELLO … AUTH`, `CONFIG SET` of a `pass` / `auth` parameter, `MIGRATE … AUTH`, `ACL SETUSER`) are shown redacted and never written.
-- `tab` completes the command name (from `COMMAND`).
+- **Completion**, with the Query editor's keys (§6.4):
+  - command names, keeping the typed case;
+  - subcommands (`CONFIG GET`);
+  - keys wherever the command takes one (`COMMAND`'s key positions).
+  - Keys come from `SCAN MATCH <prefix>*`, never `KEYS`. A search runs 150 ms after the last keystroke, at most 10 steps of `COUNT 500` (on every master in cluster mode), and stops at 100 keys; when a search stops early the list says more keys may match.
 - `SUBSCRIBE` / `PSUBSCRIBE` / `SSUBSCRIBE` switch to a streaming view of messages (time, channel, decoded payload; last 1,000 kept) until `esc` or `ctrl+c`, which unsubscribes; leaving the tab unsubscribes too, so nothing runs in the background.
 - `SELECT n` switches the workspace's DB (refused in cluster mode).
 - **Blocked always** (with an explanation): `MONITOR` (use redis-cli via `u`), `SHUTDOWN`, `DEBUG`, `KEYS` (the Keys tab uses SCAN), `SYNC`, `PSYNC`; and commands that change one connection's state, since each command runs on a pooled connection: `MULTI` / `EXEC` / `DISCARD` / `WATCH` / `UNWATCH`, `AUTH`, `HELLO`, `RESET`, `QUIT`, `READONLY` / `READWRITE`, `ASKING`, `UNSUBSCRIBE` / `PUNSUBSCRIBE` / `SUNSUBSCRIBE`, `CLIENT REPLY | TRACKING | CACHING | NO-EVICT | NO-TOUCH`.
@@ -529,7 +549,7 @@ The UI depends only on these interfaces; each kind's interface embeds smaller on
 
 | Kind | Interface | Embeds (methods) |
 |---|---|---|
-| SQL | `sqldb.SQL` | `Browser` (Flavor, DefaultNamespace, Namespaces, Tables, Describe, DDL, Page, OrderIndex), `Querier` (Query), `Admin` (Activity, Cancel, Info), Close |
+| SQL | `sqldb.SQL` | `Browser` (Flavor, DefaultNamespace, Namespaces, Tables, Describe, DDL, Page, OrderIndex), `Querier` (Query), `Admin` (Activity, Cancel, Info), `Completer` (Catalog), Close |
 | Redis | `redis.Redis` | `Browser` (Scan, Meta, Value, SetTTL, Delete, SelectDB), `Console` (Check, Exec, Flags, Commands, Subscribe), `Admin` (Nodes, Clients, SlowLog, Latency, KillClient, Info, BigKeys), IsCluster, ReadOnly, DB, Close |
 | Kafka | `kafka.Kafka` | `Browser` (Topics, TopicDetail, Resolve, Consume, Produce), `GroupAdmin` (Groups, GroupDetail, PlanReset, ApplyReset), `ClusterAdmin` (Cluster), Close |
 
