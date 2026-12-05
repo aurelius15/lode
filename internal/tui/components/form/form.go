@@ -126,7 +126,7 @@ func New(t *theme.Theme, o Options) Model {
 		fl := &field{Field: f}
 		switch f.Kind {
 		case Text:
-			ti := textinput.New()
+			ti := components.NewTextInput()
 			ti.Prompt = ""
 			ti.Placeholder = f.Placeholder
 			ti.SetValue(f.Value)
@@ -135,7 +135,7 @@ func New(t *theme.Theme, o Options) Model {
 			ti.TextStyle = t.Text
 			fl.input = ti
 		case Multiline:
-			ta := textarea.New()
+			ta := components.NewTextArea()
 			ta.ShowLineNumbers = false
 			ta.Prompt = ""
 			ta.Placeholder = f.Placeholder

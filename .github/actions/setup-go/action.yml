@@ -1,0 +1,57 @@
+# Go from go.mod, with a Go module and build cache per job.
+#
+# actions/setup-go's own cache is keyed on go.sum alone and shared by every
+# job, so whichever job finished first wrote it once and it was never
+# refreshed: the race, cross and macOS builds started cold. Here each job
+# (or the cache named by `cache`) has its own entry, keyed by the commit,
+# restored from the newest one of `main`. Only pushes to main save one
+# (with the `actions/cache/save` step at the end of the job, see ci.yml):
+# a pull request's or a tag's cache could not be read by other refs anyway.
+name: Set up Go
+description: actions/setup-go (go.mod) plus this job's Go module and build cache.
+
+inputs:
+  cache:
+    description: Name of the cache to restore (default the job's id).
+    default: ""
+
+outputs:
+  cache-path:
+    description: GOMODCACHE and GOCACHE, for actions/cache/save.
+    value: ${{ steps.go.outputs.paths }}
+  cache-key:
+    description: This commit's key, for actions/cache/save.
+    value: ${{ steps.restore.outputs.cache-primary-key }}
+  cache-hit:
+    description: Whether this commit's key was restored as is.
+    value: ${{ steps.restore.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v7
+      with:
+        go-version-file: go.mod
+        cache: false
+
+    - id: go
+      shell: bash
+      env:
+        CACHE: ${{ inputs.cache }}
+      run: |
+        {
+          echo "prefix=go-$RUNNER_OS-$RUNNER_ARCH-$(go env GOVERSION)-${CACHE:-$GITHUB_JOB}"
+          echo "paths<<EOF"
+          go env GOMODCACHE
+          go env GOCACHE
+          echo "EOF"
+        } >> "$GITHUB_OUTPUT"
+
+    - id: restore
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.go.outputs.paths }}
+        key: ${{ steps.go.outputs.prefix }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+        restore-keys: |
+          ${{ steps.go.outputs.prefix }}-${{ hashFiles('go.sum') }}-
+          ${{ steps.go.outputs.prefix }}-

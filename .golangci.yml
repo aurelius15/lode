@@ -4,6 +4,7 @@ linters:
   enable:
     - bodyclose
     - errorlint
+    - forbidigo
     - gocritic
     - misspell
     - nilerr
@@ -11,6 +12,12 @@ linters:
     - unconvert
     - usestdlibvars
   settings:
+    forbidigo:
+      forbid:
+        # Text inputs take CursorMode, which the TUI tests set static so
+        # they do not wait out blink timers (internal/tui/components/input.go).
+        - pattern: ^(textinput|textarea)\.New$
+          msg: use components.NewTextInput / components.NewTextArea
     revive:
       rules:
         - name: exported

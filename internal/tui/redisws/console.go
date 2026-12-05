@@ -157,7 +157,7 @@ var (
 // NewConsole returns the Console tab.
 func NewConsole(o Options, sess *Session, sh *shared) *Console {
 	t := o.Theme
-	in := textinput.New()
+	in := components.NewTextInput()
 	in.Prompt = "> "
 	in.PromptStyle = t.Accent
 	in.Placeholder = "redis command, e.g. HGETALL user:1 — tab completes"

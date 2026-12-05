@@ -70,6 +70,9 @@ services:
   # redirects work from the host through the published ports.
   redis-cluster:
     image: redis:7.4
+    # tail as PID 1 ignores SIGTERM; with an init it stops at once instead
+    # of after compose's 10 s kill timeout.
+    init: true
     command:
       - sh
       - -c
