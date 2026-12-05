@@ -266,10 +266,10 @@ The backend opens on the first request (the password resolved through the shared
 - Side panel: a summary line, columns (name, type, flags: PK, not null, key roles `uq` `fk` `ix`, extra, default), indexes, foreign keys out and in. A panel that does not fit ends with "… N more lines · d shows the DDL".
 - `y` copies the qualified name (`public.orders`).
 - `enter` → **Data view** (full screen), 100 rows a page, the same grid as the Query tab:
-  - With a primary key, pages are keyset-ordered by it — unless a key column does not compare the way it sorts on MySQL / MariaDB (DECIMAL, FLOAT, ENUM, SET, BIT, JSON …), which page with `ORDER BY key … OFFSET`. Without a primary key, `LIMIT … OFFSET` in the server's natural order. The title says which. `n` / `N` next / previous page.
+  - With a primary key, pages are keyset-ordered by it — unless a key column does not compare the way it sorts on MySQL / MariaDB (DECIMAL, FLOAT, ENUM, SET, BIT, JSON …), which page with `ORDER BY key … OFFSET`. Without a primary key, `LIMIT … OFFSET` in the server's natural order. The title says which. `n` / `N` next / previous page; `r` reloads the page.
   - `←→` move the column cursor; `enter` opens the record view; `y` copies the value.
   - **Ordering:** `o` / `O` order by the selected column ascending / descending; the same key again restores the default order. A click on the selected column's header cycles ascending → descending → default. The ORDER BY is the column plus the primary key as tie-breakers, all in one direction, so pages neither repeat nor skip rows; ordering by the key's first column keeps keyset paging. NULLs sort where the server puts them.
-  - **Before an order that may be slow**, lode asks the server whether an index serves exactly that ORDER BY (checked once per column). Without one, and unless the table is small (estimate ≤ 10,000 rows), a dialog explains why — no index, a view or foreign table, or a failed check — with the row estimate and the request timeout; `y` orders anyway, `n` / `esc` / `ctrl+c` keep the current order. Read-only connections order too.
+  - **Before an order that may be slow**, lode asks the server whether an index serves exactly that ORDER BY (checked once per column). When there is none — no index, a view or foreign table — and the table is not small (estimate above 10,000 rows), or when the check itself fails, a dialog explains why, with the row estimate and the request timeout; `y` orders anyway, `n` / `esc` / `ctrl+c` keep the current order. Read-only connections order too.
 - `d` → DDL: `SHOW CREATE TABLE` for MySQL / MariaDB; for Postgres a definition reconstructed from the catalog (columns, constraints, indexes, partitioning, inheritance, foreign-table options, view definitions), clearly labelled as reconstructed. `y` copies it.
 
 **Tab 2 — Query**
@@ -286,9 +286,9 @@ The backend opens on the first request (the password resolved through the shared
  4 rows · 38 ms                                  ctrl+r run · ctrl+p/n history · esc results
 ```
 
-- Editor (bubbles `textarea`, a third of the height) on top, result grid below. Entering the tab focuses the editor, where every plain key is text; `esc` moves focus to the result, `i` returns to the editor.
+- Editor (bubbles `textarea`, a third of the height) on top, result grid below. The editor has focus when the tab is first shown (later, focus is where it was left); there every plain key is text, and `tab` inserts two spaces. `esc` moves focus to the result, `i` returns to the editor.
 - `ctrl+r` runs the whole buffer as **one statement**: Postgres rejects several (extended protocol), MySQL / MariaDB keep `multiStatements` off; trailing semicolons are trimmed.
-- **Each run uses a pooled connection; no session state carries over.** Statements that change the session (`BEGIN`, `SET`, `USE`, `LOCK`, temporary tables, advisory locks …) close their connection afterwards and the result says so.
+- **Each run uses a pooled connection; no session state carries over.** Statements that change the session (`BEGIN`, `SET`, `USE`, `LOCK`, temporary tables, advisory locks …) close their connection afterwards; for statements without rows the result says so.
 - **No request timeout** for Query statements (`defaults.timeout` bounds connecting only). `ctrl+c` cancels on the server (Postgres cancel request; MySQL / MariaDB `KILL QUERY`). A running statement survives leaving the tab; a second `ctrl+c` quits.
 - Results are capped at `query_row_limit`; the title says "first 1000 rows" when capped, and a reading statement is stopped at the cap rather than streamed to the end. A statement that may write (`… RETURNING`, a data-modifying CTE) is never stopped that way; its remaining rows are read and dropped.
 - Statements without rows show "N rows affected" (Postgres: the command tag, e.g. `UPDATE 3`).
@@ -307,11 +307,11 @@ The backend opens on the first request (the password resolved through the shared
 
 **Tab 4 — Info** (loads when shown and on `r`; no auto-refresh)
 
-- Five sections, each with its own error: version; uptime and replication role; connections (current / max with a usage bar); the 10 largest databases; key settings (Postgres: `max_connections`, `shared_buffers`, `work_mem`, `statement_timeout`; MySQL / MariaDB: `max_connections`, `innodb_buffer_pool_size`, `long_query_time`, `sql_mode`).
+- Five sections, each with its own error: version; uptime and replication role; connections (current / max with a usage bar); the 10 largest databases; key settings (Postgres: `max_connections`, `shared_buffers`, `work_mem`, `statement_timeout`; MySQL / MariaDB: `max_connections`, `innodb_buffer_pool_size`, `long_query_time`, `sql_mode`). `y` copies the version.
 
 ### 6.5 Redis workspace (Redis 6.2+, Valkey 7.2+; standalone and cluster)
 
-The header shows the current DB (`db0`) or `cluster`. `D` switches DB (0–15) in standalone mode; not available in cluster mode. Both Keys and Console follow the DB.
+The header shows the current DB (`db0`) or `cluster`. In standalone mode `D` in the Keys tab or `SELECT n` in the Console switches DB (0–15); not available in cluster mode. Both tabs follow the DB.
 
 **Tab 1 — Keys**
 
@@ -330,7 +330,7 @@ The header shows the current DB (`db0`) or `cluster`. `D` switches DB (0–15) i
 - **Never use `KEYS`.** Keys load with `SCAN … MATCH <pattern> COUNT 500`, one request running steps until it has 500 keys, the scan ends or 1 s passed; the next page loads when the selection nears the end. In cluster mode every master is scanned and the results merged. At `redis_scan_limit` keys scanning stops with a note; `m` scans another limit's worth; `ctrl+c` stops scanning.
 - In this tab `/` sets the server-side MATCH glob (default `*`; `enter` scans, `esc` goes back to `*`). The title and status bar show the pattern, how many keys were scanned and whether the scan is complete.
 - For visible rows only, `TYPE`, `PTTL` and `MEMORY USAGE … SAMPLES 0` are fetched in one pipeline; rows scrolled out of view are not refreshed. A refused `MEMORY USAGE` leaves the size `–`.
-- `t` toggles a tree grouped by `redis_separator`, branches first with key counts (of the loaded keys); `enter` / `→` open a branch, `←` closes it. Sorting is off in the tree.
+- `t` toggles a tree grouped by `redis_separator`, branches first with key counts (of the loaded keys); `→` opens a branch, `enter` opens or closes it, `←` closes it (on a key: closes the branch holding it and selects the branch). Sorting is off in the tree.
 - Side panel renders by type (first 100 items, with a count of the total): string → JSON pretty-printed / UTF-8 text / hex dump (the decoder Kafka uses); hash → field / value (`HSCAN`); list → index / value (`LRANGE`), total from `LLEN`; set → members (`SSCAN`), total from `SCARD`; zset → score / member (`ZRANGE … WITHSCORES` windows, in score order), total from `ZCARD`; stream → consumer groups with pending count and lag (`XINFO GROUPS`) then the 50 newest entries (`XREVRANGE`); RedisJSON → `JSON.GET` pretty-printed. Other types say "use the Console".
 - `enter` → full-screen value view, paged as it scrolls (`HSCAN` / `SSCAN` cursors, `LRANGE` / `ZRANGE` windows, `XREVRANGE` pages), up to 200,000 items or 32 MiB; strings up to 256 KiB. `y` copies the value.
 - `T` sets or removes a TTL (`90s`, `15m`, `1d12h` or seconds; `0` = `PERSIST`), `x` deletes the key (`UNLINK`, confirm, §7.2). Both unavailable in read-only. `y` copies the key (or a branch's prefix).
@@ -352,27 +352,27 @@ The header shows the current DB (`db0`) or `cluster`. `D` switches DB (0–15) i
 - Replies rendered like redis-cli (RESP3 types: maps, sets, doubles, booleans, big numbers, nulls).
 - History per connection (`<conn>.redis`, 0600, newest 500). Commands carrying secrets (`AUTH`, `HELLO … AUTH`, `CONFIG SET` of a `pass` / `auth` parameter, `MIGRATE … AUTH`, `ACL SETUSER`) are shown redacted and never written.
 - `tab` completes the command name (from `COMMAND`).
-- `SUBSCRIBE` / `PSUBSCRIBE` / `SSUBSCRIBE` switch to a streaming view of messages (time, channel, decoded payload; last 1,000 kept) until `esc` or `ctrl+c`, which unsubscribes.
+- `SUBSCRIBE` / `PSUBSCRIBE` / `SSUBSCRIBE` switch to a streaming view of messages (time, channel, decoded payload; last 1,000 kept) until `esc` or `ctrl+c`, which unsubscribes; leaving the tab unsubscribes too, so nothing runs in the background.
 - `SELECT n` switches the workspace's DB (refused in cluster mode).
-- **Blocked always** (with an explanation): `MONITOR` (use redis-cli via `u`), `SHUTDOWN`, `DEBUG`, `KEYS` (the Keys tab uses SCAN), `SYNC`, `PSYNC`; and commands that change one connection's state, since each command runs on a pooled connection: `MULTI` / `EXEC` / `DISCARD` / `WATCH` / `UNWATCH`, `AUTH`, `HELLO`, `RESET`, `QUIT`, `READONLY` / `READWRITE`, `ASKING`, `UNSUBSCRIBE`, `CLIENT REPLY | TRACKING | CACHING | NO-EVICT | NO-TOUCH`.
+- **Blocked always** (with an explanation): `MONITOR` (use redis-cli via `u`), `SHUTDOWN`, `DEBUG`, `KEYS` (the Keys tab uses SCAN), `SYNC`, `PSYNC`; and commands that change one connection's state, since each command runs on a pooled connection: `MULTI` / `EXEC` / `DISCARD` / `WATCH` / `UNWATCH`, `AUTH`, `HELLO`, `RESET`, `QUIT`, `READONLY` / `READWRITE`, `ASKING`, `UNSUBSCRIBE` / `PUNSUBSCRIBE` / `SUNSUBSCRIBE`, `CLIENT REPLY | TRACKING | CACHING | NO-EVICT | NO-TOUCH`.
 - **Confirmation required** (§7.2): `FLUSHDB`, `FLUSHALL`, `CONFIG SET`, `CLIENT KILL`, `SCRIPT FLUSH`, `FUNCTION FLUSH`.
 - **Read-only:** before running, the command's flags are looked up in the connection's cached `COMMAND` table (subcommands first, so `CONFIG GET` and `CONFIG SET` are judged apart), and anything flagged `write` or `admin`, or in the categories `@write`, `@admin` or `@dangerous`, is refused; so are `EVAL`, `EVALSHA`, `FCALL` (use the `_RO` variants), the confirmation list, and unknown commands or commands whose flags cannot be read.
-- **Cluster:** keyless commands that address every shard (`DBSIZE`, `INFO`, `FLUSHDB`, `CONFIG SET`, `SCRIPT FLUSH` …) run on every master and the replies are combined; the confirmation says so. Blocking commands are bounded by `defaults.timeout`.
+- **Cluster:** `FLUSHDB`, `FLUSHALL`, `DBSIZE`, `SCRIPT FLUSH`, `FUNCTION FLUSH`, and any command whose `COMMAND` tips say `request_policy:all_shards` / `all_nodes` (Redis 7+: `INFO`, `CONFIG SET` …), run on every master and the replies are combined; the confirmation says so. Other keyless commands answer from one node. Blocking commands are bounded by `defaults.timeout`.
 
 **Tab 3 — Activity** (auto-refresh)
 
 - Default view: `CLIENT LIST` — id, addr, name, lib, db, age, idle, last command. Sorted by idle ascending (busiest first); `a` hides clients idle more than 60 s.
 - Side panel: all fields of the selected client, in the server's order.
-- `s` switches to **slowlog** (`SLOWLOG GET 128`, newest first; the panel shows the whole command); `L` to `LATENCY LATEST` (usually empty: the latency monitor is off by default, and the list says so).
+- `s` switches to **slowlog** (`SLOWLOG GET 128`, newest first; the panel shows the whole command); `L` to `LATENCY LATEST` (usually empty: the latency monitor is off by default, and the list says so); `esc` or the same key again returns to the clients. `y` copies the client address, the command or the event.
 - `x` kills a client (`CLIENT KILL ID` on its own node; confirm); unavailable in read-only.
 - In cluster mode `n` cycles a node selector (all nodes, merged with a node column → each node).
 - These are fixed read commands, so they work on read-only connections. An ACL user that may not run them gets a clear message ("the ACL user may not run CLIENT LIST") instead of an error.
 
 **Tab 4 — Info** (loads when shown and on `r`)
 
-- From one `INFO`: version, mode, role and replicas, uptime; memory (`used_memory`, `maxmemory` and its policy, fragmentation, a usage bar); throughput (ops/s, connected / blocked clients, hit ratio = `keyspace_hits / (keyspace_hits + keyspace_misses)`, evicted and expired keys); keyspace per DB (the current one marked); persistence (RDB, AOF).
+- From one `INFO`: version, mode, role and replicas, uptime; memory (`used_memory`, `maxmemory` and its policy, fragmentation, a usage bar); throughput (ops/s, connected / blocked clients, hit ratio = `keyspace_hits / (keyspace_hits + keyspace_misses)`, evicted and expired keys); keyspace per DB (the current one marked); persistence (RDB, AOF). `y` copies the version.
 - Cluster mode adds a CLUSTER section (every node with role, slot ranges, health) and shows one node's stats; `n` cycles the nodes.
-- **Big keys** (on demand, `b`): a SCAN over up to 50,000 keys (every master in cluster mode) with `MEMORY USAGE`, showing the top 20 by size as they are found. Rate-limited to 5,000 keys a second so it doesn't load production; progress is shown; `ctrl+c` stops and keeps what was found; hiding the tab stops it.
+- **Big keys** (on demand, `b`): a SCAN over up to 50,000 keys (every master in cluster mode) with `MEMORY USAGE`, showing the top 20 by size as they are found. Rate-limited to 5,000 keys a second so it doesn't load production; progress is shown; `ctrl+c` stops and keeps what was found; hiding the tab stops it. In its view `r` / `b` run it again, `y` copies a key, `esc` closes it.
 
 ### 6.6 Kafka workspace
 
@@ -414,12 +414,12 @@ The backend never joins a consumer group or commits offsets while browsing (§7.
 
 - Opening a topic starts at `newest`, following, all partitions. `t` picks another topic (full-screen, filterable).
 - Start position (`o`): `newest` (tail; default), `newest − N` per partition, `oldest`, exact `offset` (with a partition), `timestamp` — relative (`-15m`, `-2h`, `-1d12h`), local (`2026-11-30 18:24`), RFC 3339, or Unix seconds / milliseconds; resolved to exact offsets per partition via ListOffsets, clamped to each partition's range.
-- `P` partition filter: all or one.
-- `f` follow on / off. Follow off is a bounded read up to the high watermarks of when it started. `space` pauses rendering without dropping messages (`paused ‖ +37`).
+- `P` partition filter: all or one; like a new start position, it drops the buffer and reads again.
+- `f` follow on / off: off stops a live tail and keeps the buffer (`ctrl+c` does the same), on resumes it from the next offsets. A read started while follow is off (`r`, `o`, `P`) is bounded: it ends at the high watermarks of when it started. `space` pauses rendering without dropping messages (`paused ‖ +37`).
 - Leaving the tab stops the consumer; showing it again resumes at the next offsets per partition, so nothing is skipped and nothing runs in the background. `ctrl+c` stops reading; `r` restarts from the start position, dropping the buffer.
 - `/` filter: substring of key or value (case-insensitive); prefix `re:` for a Go regular expression (case-sensitive). Applied client-side to the buffer and to new messages as they arrive.
 - Buffer: a ring of `kafka_buffer` messages; dropping the oldest shows a status-bar note. Listed newest first.
-- Decoding of key and value: valid JSON → pretty-printed in the side panel and compact in the list; valid UTF-8 → text; otherwise a hex dump (`hexdump -C`). `enter` shows the whole message; `y` copies the value (binary as `0x…`).
+- Decoding: valid JSON → compact in the list, and for the value pretty-printed in the side panel (the key stays one line); valid UTF-8 → text; otherwise a hex dump (`hexdump -C`). `enter` shows the whole message; `y` copies the value (binary as `0x…`).
 - `e` exports the filtered buffer, oldest first, as JSON lines: `topic`, `partition`, `offset`, `timestamp`, `key`, `value`, `headers`; bytes that are not UTF-8 are base64 with a `*_encoding` field. Same file rules as the Query export.
 - `p` → produce form (also from Topics): key (empty = none), value and headers (multi-line, `key=value` per line), optional partition; `ctrl+s` sends and shows the resulting partition / offset, and the form stays open for the next record. The topic and partition are checked first (producing must not auto-create a topic); acknowledgement from all in-sync replicas; an empty value is sent as an empty value, never a tombstone. Unavailable in read-only.
 
@@ -439,11 +439,11 @@ The backend never joins a consumer group or commits offsets while browsing (§7.
 - Classic groups and KIP-848 consumer-protocol groups.
 - Lag = end offset − committed offset per partition, computed by lode; partitions without a commit are `–`, not 0, and left out of the total. Sorted by total lag descending, with a trend (`↑` / `↓` / `=`) against the previous refresh.
 - Dead groups and Empty groups without lag ("idle") are hidden until `a`; Empty groups *with* lag stay visible — they are the ones an offset reset is for. At most 500 groups are described per refresh (active ones first); the rest are listed with their state and `–` (`lag of 500 of 3,214`).
-- Side panel: state, members and protocol, lag summary, per topic-partition committed / end / lag and client, and the members (client, host, assigned partitions). `enter` opens the full per-partition details.
+- Side panel: state, members and protocol, lag summary, per topic-partition committed / end / lag and client, and the members (client, host, assigned partitions). `enter` opens the full per-partition details; `o` works there too.
 - `o` **reset offsets wizard** (unavailable in read-only; refused before step 1 unless the group is `Empty`, and why):
   1. Scope: all topics of the group (the partitions it committed) or one topic; all partitions or one.
   2. Target: `earliest`, `latest`, `timestamp`, `offset`, `shift ±N` (partitions without a commit are skipped).
-  3. Dry-run table: topic, partition, current → new, delta (`b` goes back to the target).
+  3. Dry-run table: topic, partition, current → new, delta (`b` or `backspace` goes back to the target).
   4. Confirm by typing the group name — on every connection, since a reset cannot be undone.
   - The backend refuses a group that is not Empty (Kafka's requirement) or does not exist, both at the dry run and again right before committing.
 
