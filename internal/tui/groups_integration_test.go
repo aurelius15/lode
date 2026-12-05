@@ -37,11 +37,11 @@ func TestIntegrationKafkaGroups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cl.Close()
+	t.Cleanup(cl.Close) // after the group's deletion below (cleanups run last first)
 	adm := kadm.NewClient(cl)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	id := fmt.Sprintf("lode-it-wizard-%d", time.Now().UnixNano())
+	id := fmt.Sprintf("%swizard-%d", itGroupPrefix, time.Now().UnixNano())
 	var offs kadm.Offsets
 	for p := range int32(6) {
 		offs.AddOffset("lode.orders", p, 10, -1)

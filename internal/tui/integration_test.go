@@ -4,8 +4,10 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -56,7 +58,10 @@ func TestIntegrationSQLWorkspaces(t *testing.T) {
 			defer func() { _, _ = m.quit() }()
 			m = openByFilter(t, m, name)
 			v := view(m)
-			for _, want := range []string{tc.ns + " · 7 tables", "users", "wide_table", "Order Archive", "v_order_totals", "view"} {
+			// The seed's seven, plus the scratch tables (itTablePrefix)
+			// internal/backend/sqldb's tests hold at the moment.
+			count := fmt.Sprintf("%s · %d tables", tc.ns, 7+strings.Count(v, itTablePrefix))
+			for _, want := range []string{count, "users", "wide_table", "Order Archive", "v_order_totals", "view"} {
 				if !strings.Contains(v, want) {
 					t.Fatalf("tables view lacks %q:\n%s", want, v)
 				}
@@ -162,9 +167,33 @@ func TestIntegrationKafkaWorkspace(t *testing.T) {
 		t.Fatalf("exported %d lines:\n%.300s", n, data)
 	}
 
-	if got := groups(); strings.Join(got, ",") != strings.Join(before, ",") {
-		t.Fatalf("consumer groups changed: %v → %v", before, got)
+	if added := newGroups(before, groups()); len(added) > 0 {
+		t.Fatalf("browsing created consumer groups %v (before: %v)", added, before)
 	}
+}
+
+// make it runs the packages at the same time against the same services,
+// so a check here can see what another package's test creates meanwhile.
+// Those tests name what they create with these prefixes, which lode and
+// the seed never use.
+const (
+	// itTablePrefix: internal/backend/sqldb's scratch tables and views.
+	itTablePrefix = "lode_it_"
+	// itGroupPrefix: consumer groups (internal/backend/kafka's itGroup,
+	// the offset-reset wizard's here).
+	itGroupPrefix = "lode-it-"
+)
+
+// newGroups returns the groups in after that are not in before, other
+// than those of tests running meanwhile (itGroupPrefix).
+func newGroups(before, after []string) []string {
+	var added []string
+	for _, g := range after {
+		if !strings.HasPrefix(g, itGroupPrefix) && !slices.Contains(before, g) {
+			added = append(added, g)
+		}
+	}
+	return added
 }
 
 // TestIntegrationQueryTab runs, cancels and exports queries through the

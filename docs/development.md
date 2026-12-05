@@ -123,7 +123,12 @@ step in the PR and the brief, and say so instead of working around it.
   `components.NewTextInput` / `NewTextArea` (lint enforces it): the TUI
   tests turn their cursor blink off, which keeps `internal/tui` fast.
 - Integration tests go in files tagged `//go:build integration` and are
-  named `TestIntegration*` (`make it-names` checks).
+  named `TestIntegration*` (`make it-names` checks). `make it` runs the
+  packages at the same time against the same compose services, so a test
+  names what it creates there `lode_it_…` (SQL tables and views) or
+  `lode-it…` (Kafka topics and groups, Redis keys and channels), and a
+  check that counts or lists what is on a server leaves those out: the
+  seed and lode never use these prefixes.
 - Dependencies: only those in SPEC §3 unless there is a clear reason, which
   goes into `docs/decisions.md`. Use the latest release of anything new.
 - Never put real hosts, credentials or secrets in code, tests, fixtures or

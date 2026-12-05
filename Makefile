@@ -90,15 +90,15 @@ demo: build seed
 
 # Integration tests against the seeded services in testdata/docker-compose.yml:
 # only the TestIntegration* tests of the packages that have them (files
-# tagged `integration`); the unit tests run in `make test`. One package at a
-# time (-p 1): they share the services, and some count what others create
-# (sqldb's lode_it_query table shows in tui's table counts; tui's
-# lode-it-wizard-* group shows in kafka's consumer-group check).
+# tagged `integration`); the unit tests run in `make test`. The packages run
+# at the same time against the same services: what a test creates there is
+# named lode_it_* / lode-it-*, and the checks that count tables or consumer
+# groups leave those out (docs/development.md, Conventions).
 IT_FILES = $(shell grep -rl --include='*_test.go' '^//go:build integration' cmd internal tools)
 IT_PKGS  = $(addprefix ./,$(sort $(dir $(IT_FILES))))
 
 it: it-names seed
-	go test -tags integration -count=1 -p 1 -run '^TestIntegration' $(IT_PKGS)
+	go test -tags integration -count=1 -run '^TestIntegration' $(IT_PKGS)
 
 # Fails if an integration-tagged file has a test `make it` would skip.
 it-names:

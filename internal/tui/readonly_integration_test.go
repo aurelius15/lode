@@ -208,7 +208,7 @@ func TestIntegrationReadOnlyRedis(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			defer rw.Close()
 			ctx := context.Background()
-			key := "lode:ro:probe:" + name
+			key := "lode-it:ro:" + name
 			if err := rw.Set(ctx, key, "kept", time.Hour).Err(); err != nil {
 				t.Fatal(err)
 			}

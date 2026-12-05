@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +21,25 @@ import (
 )
 
 const itBroker = "localhost:19092"
+
+// itGroupPrefix starts the name of every consumer group the integration
+// tests create (itGroup here, the offset-reset wizard's in internal/tui);
+// lode never names a group itself. make it runs the packages at the same
+// time against the one compose Kafka, so the checks that browsing created
+// no group (SPEC §11) leave these out.
+const itGroupPrefix = "lode-it-"
+
+// newGroups returns the groups in after that are not in before, other
+// than those of tests running meanwhile (itGroupPrefix).
+func newGroups(before, after []string) []string {
+	var added []string
+	for _, g := range after {
+		if !strings.HasPrefix(g, itGroupPrefix) && !slices.Contains(before, g) {
+			added = append(added, g)
+		}
+	}
+	return added
+}
 
 func itClient(t *testing.T) (*Client, *kadm.Client, *kgo.Client) {
 	t.Helper()
@@ -175,7 +195,7 @@ func TestIntegrationBrowseAndProduce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(before.Groups(), after.Groups()) {
-		t.Fatalf("consumer groups changed: before %v, after %v", before.Groups(), after.Groups())
+	if added := newGroups(before.Groups(), after.Groups()); len(added) > 0 {
+		t.Fatalf("browsing created consumer groups %v: before %v, after %v", added, before.Groups(), after.Groups())
 	}
 }
