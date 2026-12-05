@@ -131,10 +131,10 @@ connections:
 
 **Rules**
 - **Loading never exits.** Problems are collected with a severity, the connection and the line. An *error* makes the connection invalid: it is listed (marked `!`) but cannot be opened or checked; the others still open. *Warnings* (unknown keys such as `pasword:`, keys the type does not use, plain-text passwords, non-zero DB in cluster mode, SASL `plain` or `aws-msk-iam` without TLS) do not. The home screen shows both; `lode ls` and `lode check` print them to stderr.
-- **Names** match `[A-Za-z0-9][A-Za-z0-9._-]*` (they become file names) and are unique; a duplicate is invalid.
+- **Names** match `[A-Za-z0-9][A-Za-z0-9._-]*` (they become file names) and are unique: a later duplicate is invalid and listed as `name#<n>`.
 - **`env`** is `local`, `dev`, `stage` or `prod`, or absent (neutral header, not read-only). Anything else is an error, so a typo such as `env: production` cannot silently drop the prod read-only default.
 - SQL connections use URLs with `dburl`-style schemes, the form `usql` accepts: `postgres` / `postgresql` / `pg`, and `mysql` / `mariadb` / `maria` for both MySQL and MariaDB (the flavour comes from `type`).
-- **Password sources:** `keychain:<service>/<account>` (`/usr/bin/security find-generic-password -s <service> -a <account> -w`; macOS only), `env:<VAR>`, `cmd:<shell command>` (`/bin/sh -c`, stdout trimmed; a failure reports the exit code and the first line of stderr, never stdout). A plain-text password — in `password:` or in the URL — is allowed but triggers a warning in `lode check` and on the home screen, and is never displayed.
+- **Password sources:** `keychain:<service>/<account>` (`/usr/bin/security find-generic-password -s <service> -a <account> -w`; macOS only), `env:<VAR>`, `cmd:<shell command>` (`/bin/sh -c`, stdout trimmed; a failure reports the exit code and the first line of stderr, never stdout). A plain-text password — in `password:` or in the URL — is allowed but triggers a warning in `lode check` and on the home screen, and is never displayed; a password in both the URL and `password:` is an error.
 - Secrets are resolved lazily (on connect) with their own 30 s timeout, since keychain and password-manager CLIs may wait for the user. The TUI caches resolved secrets in memory for the process, so a prompt appears once; `lode check` does not cache. Secrets are never logged, never shown in the UI, never placed in process argv (§7.3).
 - **User names** take the same sources, or a plain name: `sasl.username` for Kafka; for SQL and Redis an optional `username:` key replaces the user in the URL (setting both is an error). They are resolved on connect with the password but are not secrets: the UI shows the source, and the resolved name may appear in server errors and hand-off arguments. A source that resolves to an empty value is an error.
 - Kafka SASL `plain` / `scram-*` use `username` + `password`. `aws-msk-iam` gets credentials from the AWS CLI v2 (`aws configure export-credentials --format process [--profile …]`, cached until two minutes before they expire), so every credential source the CLI supports works; `sasl.region` is passed to it as `AWS_REGION`. Kafka TLS uses the system roots and TLS 1.2+.
@@ -156,7 +156,7 @@ lode help                    # usage (also -h, --help)
 
 - Flags: `--config <path>`, `--tab <tab>`, `--debug` (log to `~/.local/state/lode/debug.log`, mode 0600, secrets never logged), `--version`, `-h` / `--help`. Flags may appear anywhere. Subcommand names win over connection names.
 - Exit status: `0` success; `1` a check failed, a name is unknown or invalid, or the config cannot be used; `2` invalid arguments.
-- `lode check` prints rows in config order (status, server version, latency) with errors on one line; an unknown name aborts before anything is checked. `lode ls` exits 1 only when the file itself is unusable.
+- `lode check` prints a row per connection (status, server version, latency; errors on one line), in config order, or in the order named; an unknown name aborts before anything is checked. `lode ls` exits 1 only when the file itself is unusable.
 - The man page `lode(1)` is generated from the same command and flag definitions (`make man`), so it cannot drift from `lode help`.
 
 ## 6. UX
@@ -172,7 +172,7 @@ lode help                    # usage (also -h, --help)
 ```
 
 - Header: status dot, connection name, type and server version, env label and `READ-ONLY` badge; Redis adds `db0` or `cluster`. Header background by env: `prod` red, `stage` amber (black text), `dev` blue, `local` and no env neutral. The home header is always neutral.
-- Status bar: the status message on the left, the current view's key hints on the right. When both do not fit, hints are dropped from the end (they are all in `?`); the message is not cut.
+- Status bar: the status message on the left, the current view's key hints on the right. In a workspace, when both do not fit, hints other than `? help` are dropped from the end (they are all in `?`) before the message is cut; on the picker the message is cut.
 - Side panel takes 40% of the width; it auto-hides below 100 columns; `v` toggles it. Side-panel loads are debounced while the selection moves and cached until `r`.
 - Adaptive colours for light and dark terminals; the terminal background is queried before Bubble Tea starts. Target size ≥ 80×24; below 60×10 lode shows "terminal too small".
 - Mouse: click a row to select, click a tab to switch, wheel scrolls, click a column header to sort (again reverses).
@@ -200,10 +200,10 @@ lode help                    # usage (also -h, --help)
 | `ctrl+c` | Cancel the running operation of the visible view; if nothing is running, quit |
 | `q` | Quit (when not typing) |
 
-**Focus rule:** when a text input (query editor, console, produce form, filter, dialog) has focus, all plain keys go to it; only `esc`, `ctrl+…` and `F`-keys are handled globally.
+**Focus rule:** when a text input (query editor, console, produce form, filter, dialog) has focus, every key goes to it — `esc` leaves the input — except `ctrl+o` and `ctrl+c`, which stay global.
 
 - On the Kafka Topics and Messages tabs `k` is kcat, so `↑` moves up there.
-- **Help overlay** (`?`): the keys of the current view (list, Data view, record view, DDL, wizard step …), the tabs and the general keys. It fits the terminal: sections go side by side when one column is too tall, and the box scrolls when even that does not fit.
+- **Help overlay** (`?`): the keys of the current view (list, Data view, record view, DDL, wizard step …), the tabs and the general keys. It fits the terminal: sections go side by side when one column is too tall, and the box scrolls (`↑↓`, `pgup/pgdn`, `g` / `G`) when even that does not fit. `?`, `esc` and `q` close it; `ctrl+c` quits from it without cancelling anything.
 - **Quick switcher** (`ctrl+o`, from anywhere, also while typing): every valid connection, the most recently shown workspaces first (so `ctrl+o enter` goes back), then the rest in config order, the current one last; open ones say `open`. Typing filters fuzzily on name, then type and env. `↑↓` / `tab` / `ctrl+p` / `ctrl+n` move, `enter` switches, `esc` / `ctrl+o` / `ctrl+c` close it (here `ctrl+c` does not quit). Switching hides the workspace on screen — its loads, refreshes and consumers stop as when going home — and shows the other one with its state.
 
 ### 6.3 Home — connection picker
@@ -227,7 +227,7 @@ lode help                    # usage (also -h, --help)
 ```
 
 - Grouped by kind (SQL, REDIS, KAFKA), config order within a group; `⎈` marks Redis cluster mode. Status: `●` reachable, `✕` failed (error in the side panel), `○` not checked, a spinner while checking, `!` invalid.
-- Checks (secret → connect → ping → a timed second ping for the latency → version) run in the background on start, in parallel, each bounded by `defaults.timeout`. A failing version query (e.g. a Redis ACL user without `INFO`) does not fail the check.
+- Checks (secret → connect → ping → a timed second ping for the latency → version) run in the background on start, in parallel, each bounded by `defaults.timeout` (the value lode started with: a changed timeout reaches workspaces on reload, the picker's checks after a restart). A failing version query (e.g. a Redis ACL user without `INFO`) does not fail the check.
 - Side panel: connection details, the check result (errors in full), the password and user-name *sources*, the connection's problems and, when present, problems of the file itself.
 - Keys: `enter` open, `c` re-check the highlighted connection, `r` reload the config file and re-check everything, `e` edit the config in `$VISUAL` / `$EDITOR` (created if missing; reloaded when the editor exits), `a` add a connection, `/` filter (name, type, env; survives opening a workspace and coming back).
 - **Opened workspaces stay alive** until quit, so `ctrl+o` back and forth is instant and keeps tab state (selection, query text, message buffer). On a config reload a workspace whose connection was removed, became invalid or changed type is closed; one whose connection changed otherwise is reset (fresh tabs that reconnect lazily), and changed defaults reset the workspaces they affect.
@@ -488,8 +488,8 @@ The backend never joins a consumer group or commits offsets while browsing (§7.
 - Ordering the Data view where no index serves the order asks first (§6.4): not destructive, but it can load the server.
 
 ### 7.3 Secrets
-- Never logged, never rendered, never written to history, never in argv. Resolved secrets are wrapped in a type whose every formatting path redacts. History files are mode 0600; the debug log records password *sources* and, for console commands, only the command word and argument count.
-- Hand-off tools get passwords through a temporary 0600 file or one environment variable (§6.7). Those variables are in the child's environment, which only the same user and root can read.
+- Never logged, never rendered, never written to history, never in argv. Resolved secrets are wrapped in a type whose every formatting path redacts. History files are mode 0600; the debug log holds no secrets, and for console commands only the command word and argument count.
+- Hand-off tools get passwords through a temporary 0600 file or an environment variable (`USQL_DSN`, `REDISCLI_AUTH`, plus `VALKEYCLI_AUTH` for valkey-cli; §6.7). Those variables are in the child's environment, which only the same user and root can read.
 
 ## 8. Architecture
 
@@ -534,7 +534,7 @@ The UI depends only on these interfaces; each kind's interface embeds smaller on
 | Kafka | `kafka.Kafka` | `Browser` (Topics, TopicDetail, Resolve, Consume, Produce), `GroupAdmin` (Groups, GroupDetail, PlanReset, ApplyReset), `ClusterAdmin` (Cluster), Close |
 
 - `Consume` returns a record channel and an error channel; it never uses a group id. Redis `Check` turns a console command into a plan (run, blocked, refused, confirm, subscribe, select) so the UI and `Exec` share one policy.
-- A workspace tab implements `workspace.Tab` (Key, Update, View, Status, Hints, Help); the shell routes each tab's command results back to that tab, so tabs must not use `tea.Sequence`.
+- A workspace tab implements `workspace.Tab` (Key, Update, View, Status, Hints, Help, Capturing, Activate, Deactivate, Cancel); the shell routes each tab's command results back to that tab, so tabs must not use `tea.Sequence`.
 
 ### Rules
 - All I/O happens in `tea.Cmd`s; `Update` and `View` never block.
