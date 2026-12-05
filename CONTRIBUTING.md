@@ -38,7 +38,9 @@ make it     # integration tests against testdata/docker-compose.yml
   `git diff -- '*.golden'`.
 - Add tests with the code: unit tests, a golden for a new screen, an
   integration test for new SQL or commands.
-- Record a choice the spec leaves open in
+- When behaviour changes (a key, a screen, a rule, a default), update
+  [SPEC.md](SPEC.md) in the same pull request: it describes lode as it
+  is. Record a choice the spec leaves open in a new section at the end of
   [docs/decisions.md](docs/decisions.md).
 - Fill in the [pull request template](.github/pull_request_template.md).
   CI runs the same Makefile targets; the `ci-ok` check must be green.

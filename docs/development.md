@@ -1,8 +1,10 @@
 # Development
 
-How lode is built, tested and shipped. The product spec is
+How lode is built, tested and shipped. What lode does is
 [SPEC.md](../SPEC.md); choices the spec leaves open are in
-[decisions.md](decisions.md); per-milestone briefs are in [tasks/](tasks/).
+[decisions.md](decisions.md); releasing is [releasing.md](releasing.md).
+How v1 was planned and built is in [history/](history/) (a record, not
+maintained).
 
 ## Prerequisites
 
@@ -55,7 +57,7 @@ same command.
 | `cross` | every PR and `main` | `make formula-tag` (the formula's release tag, for `release`), `make cross`, then `make release-check release-snapshot` (goreleaser; own job so it runs in parallel) |
 | `race` | every PR and `main` | `make race` (own job so it runs in parallel) |
 | `integration` | every PR and `main` | `make it` against the compose stack (Postgres 17, MySQL 8.4, MariaDB 11.4, Redis 7.4, Valkey 8, Redis cluster, Kafka 3.9) |
-| `macos` | `main`, manual runs, and every PR once the repository is public | `make vet test build` on macOS (10× runner cost while private, so not per PR then) |
+| `macos` | every PR, `main` and manual runs | `make vet test build` on macOS (the job's condition skips PRs only while the repository is private, where macOS minutes cost 10×) |
 | `ci-ok` | always | Gate: fails unless every job above passed or was skipped |
 | `release` | pushes to `main`, after `ci-ok` passed | If the formula's tag does not exist yet: tag this commit and publish the release with goreleaser (`contents: write`); otherwise nothing. Not part of the gate. See [releasing.md](releasing.md) |
 
@@ -74,41 +76,82 @@ instead: the tag must be on `main`, the whole CI above runs on it, then
 goreleaser publishes. See [releasing.md](releasing.md).
 
 **`ci-ok` is the merge gate.** Never merge a PR whose `ci-ok` is not
-green. A private repository on the free plan has no branch protection, so
-until the repository is public and its `main` ruleset requires `ci-ok`
-([releasing.md](releasing.md#repository-settings)), nothing enforces it.
-New pushes to a PR cancel its older runs.
+green. The `main` ruleset requires a pull request and the `ci-ok` check
+([releasing.md](releasing.md#repository-settings)), so GitHub enforces it
+too. New pushes to a PR cancel its older runs.
 
-## Milestone workflow
+## Workflow
 
-Milestones (SPEC §10) are built one at a time, in order. The project runs in
-**autonomous mode**: an agent takes a milestone from brief to merged PR
-without waiting for human approval, as long as every gate passes.
+Every change — a feature, a fix, CI or docs — is one branch and one pull
+request. The project runs in **autonomous mode**: an agent takes a change
+from request to merged PR without waiting for human approval, as long as
+every gate passes.
 
-1. **Branch** `m<n>` from the latest `origin/main`.
-2. **Brief.** Write `docs/tasks/M<n>.md` (scope, out of scope, done-when) from
-   SPEC §10 and the sections it references, if it does not exist yet.
+1. **Branch** from the latest `origin/main`.
+2. **Read** the [SPEC.md](../SPEC.md) sections the change touches, and
+   the [decisions.md](decisions.md) sections behind them.
 3. **Loop until clean:**
    - *implement* the next slice;
    - *test*: `make ci`, and `make it` when Docker runs; add tests with the
-     code (unit, golden for new screens, integration for new SQL / commands);
-   - *review*: a review pass over the whole branch diff (`/code-review` or a
-     reviewer subagent) for correctness, SPEC conformance, safety rules
+     code (unit, golden for new or changed screens, integration for new
+     SQL / commands);
+   - *review*: a review pass over the whole branch diff (`/code-review` or
+     a reviewer subagent) for correctness, SPEC conformance, safety rules
      (read-only, secrets, no blocking I/O in `Update` / `View`) and
      simplification; fix every real finding, then test again.
-4. **Docs** in the same branch: README status table, new decisions in
-   `docs/decisions.md`, keys in help overlays, SPEC deviations called out.
-5. **Commit** `M<n>: <summary>` (later commits on the branch `M<n>: <what>`),
-   push, open a PR into `main` with the template.
+4. **Docs** in the same branch:
+   - `SPEC.md` when behaviour changes — a key, a screen, a rule, a
+     default (SPEC §12);
+   - a new section at the end of `docs/decisions.md` for the choices the
+     spec leaves open, headed `## After v<latest release> — <topic>`;
+   - README (features, keys) and help overlays for user-visible changes
+     (the man page is generated from the code);
+   - goldens refreshed and their diff read.
+5. **Commit and PR**: push and open a PR into `main` with the template.
+   The title is a plain imperative summary (`Order the Data view by a
+   column`); it becomes the squash commit on `main`.
 6. **CI**: fix until `ci-ok` is green.
 7. **Merge** by squash (`gh pr merge <n> --squash --delete-branch`) once
-   `ci-ok` is green — no human approval needed. The PR title
-   `M<n>: <summary>` becomes the commit on `main`. Then stop; the next
-   milestone starts from the new `main`.
+   `ci-ok` is green — no human approval needed. Then stop: releasing is a
+   separate step, taken when asked ([releasing.md](releasing.md)).
 
-If a milestone needs something only a human can provide (a token, a new
-repository, a paid service), finish everything else, document the missing
-step in the PR and the brief, and say so instead of working around it.
+If a change needs something only a human can provide (a token, a new
+repository, a paid service, the manual check below), finish everything
+else, say what is missing in the PR, and do not work around it.
+
+## Manual check: terminals and themes
+
+The one acceptance check (SPEC §11) no test covers. Goldens are dark
+120×30 and `TestViewFitsTerminal` checks every screen's width from 80×24
+to 200×50, but real terminals render colours, wide characters, the mouse
+and the clipboard their own way. Run it before a release that changes how
+screens render, and say in the PR which terminals were checked.
+
+With `make build`, `make seed` and `export LODE_TEST_PASSWORD=lode-test`,
+in each of **macOS Terminal, iTerm2, Ghostty and WezTerm**, once with a
+**dark** and once with a **light** profile:
+
+1. Resize the window to 80×24 (`printf '\e[8;24;80t'` in Terminal /
+   iTerm2, or the terminal's own setting) and run
+   `./lode --config example.config.yaml`. The picker shows every
+   connection with a status dot; text is readable (no dark-on-dark or
+   light-on-light); `pg-prod-sim` has a red `PROD` / `READ-ONLY` header
+   when opened.
+2. `enter` on `pg-local`: Tables lists `public` tables; `enter` on
+   `orders` previews rows; `esc`, `2`, type `select pg_sleep(30);`,
+   `ctrl+r`, then `ctrl+c` cancels it.
+3. `ctrl+o`, type `redis`, `enter` on `redis-local`: `t` shows the key
+   tree; `enter` on a hash shows its fields; the mouse wheel scrolls the
+   list; clicking a row selects it.
+4. `ctrl+o` → `kafka-local`, `enter` on `lode.orders`, `f` follows; new
+   messages appear (run `go run ./tools/kafkaseed -brokers
+   localhost:19092` in another window if the topic is idle).
+5. `y` on a row, then paste in another app: the clipboard has the value
+   (OSC 52; Terminal.app falls back to `pbcopy`).
+6. `?` shows the help overlay; `q` quits and the terminal is restored
+   (prompt, cursor, no stray characters, mouse reporting off).
+7. Resize the window while lode runs (smaller and larger): nothing wraps
+   or leaves artefacts.
 
 ## Conventions
 

@@ -1,5 +1,22 @@
 # lode — terminal UI for MySQL, MariaDB, Postgres, Redis and Kafka
 
+This is the specification of lode **as it is built**. It says what lode
+does and the rules it must keep; it is the reference for changing it. A
+pull request that changes behaviour updates this file in the same pull
+request (§12).
+
+- Why something is the way it is, and detail too fine for this file:
+  [docs/decisions.md](docs/decisions.md). Section numbers there
+  ("SPEC §6.5") refer to this file.
+- How to build, test and ship: [docs/development.md](docs/development.md),
+  [docs/releasing.md](docs/releasing.md).
+- How v1 was planned and built (the original milestones and their
+  briefs): §10 and [docs/history/](docs/history/).
+
+Screens below are sketches. The exact renders are the golden files in
+`internal/tui/testdata/`; where a sketch and a golden disagree, the golden
+is right.
+
 ## 1. Summary
 
 A single-binary terminal dashboard (macOS first, Linux second) for day-to-day work with **MySQL, MariaDB, PostgreSQL, Redis (and Valkey) and Apache Kafka**.
@@ -7,65 +24,72 @@ Visual and interaction reference: [witr](https://github.com/pranshuparmar/witr) 
 
 The key idea: **pick a connection first, then get a workspace built for that connection type.** SQL databases, Redis and Kafka clusters each have their own tabs, actions and side panels.
 
-`usql`, `redis-cli` and `kcat` are not dependencies. If they are installed, lode offers them as escape hatches (hand the terminal to them on the current connection, return to the dashboard when they exit).
+`usql`, `redis-cli` and `kcat` are not dependencies. If they are installed, lode offers them as escape hatches: it hands the terminal to them on the current connection and resumes when they exit (§6.7).
 
-## 2. Goals / non-goals
+## 2. Scope
 
-**Goals (v1)**
-- One YAML config listing every DB and Kafka cluster.
-- Connection picker home screen → type-specific workspace.
-- SQL: browse schema, preview data, run queries, view results, export CSV, watch and cancel running sessions.
-- Redis: browse keys safely (SCAN, never KEYS), inspect values of every type, run commands in a console, watch clients, slowlog and memory.
-- Kafka: browse topics and partitions, read messages (from newest / oldest / offset / timestamp, live tail), produce, watch consumer-group lag, reset offsets safely.
-- Safe by default with production: read-only mode, environment colouring, confirmations.
-- Fast: open to usable screen < 300 ms locally; every network call async with a spinner and a timeout.
+**In scope**
+- One YAML config listing every database, Redis and Kafka connection; connections can also be added from the picker with a form.
+- Connection picker home screen → type-specific workspace with four tabs.
+- SQL: browse schemas, preview data (ordered by any column), run queries, view results, export CSV / JSON lines / JSON, watch and cancel running sessions, server info.
+- Redis: browse keys safely (SCAN, never KEYS), inspect values of every type, run commands in a console with pub/sub, watch clients, slowlog, latency, memory and big keys.
+- Kafka: browse topics and partitions, read messages (from newest / oldest / offset / timestamp, live tail) without a consumer group, produce, watch consumer-group lag, reset offsets safely, brokers.
+- Safe by default with production: read-only mode, environment colouring, confirmations, secrets never stored, shown or passed in argv.
+- Fast: the picker is usable at once; every network call is async with a spinner and a timeout.
 
-**Non-goals (v1)** — design must not block adding them later
+**Not supported yet** — the design must not block adding them later
 - Inline editing of table rows, migrations, ER diagrams.
-- SSH tunnels / bastions (v2).
-- Schema Registry, Avro / Protobuf decoding (v2).
-- Redis Sentinel and ElastiCache IAM auth (v2); editing Redis values in a form (use the Console instead).
-- Other backends (MongoDB, ClickHouse…) — but backends must be pluggable by `type`.
-- Running multi-statement scripts with per-statement result tabs.
+- SSH tunnels / bastions.
+- Schema Registry, Avro / Protobuf decoding.
+- Redis Sentinel and ElastiCache IAM auth; editing Redis values in a form (use the Console).
+- Kafka TLS options beyond the system roots (CA file, client certificates, skip-verify); producing tombstones.
+- Other backends (MongoDB, ClickHouse…) — backends are pluggable by `type`.
+- Running multi-statement scripts with per-statement result tabs; transactions or locks that span several Query runs (§6.4).
+- Ordering the Data view by several columns; sorting a Query result.
 
 ## 3. Tech stack
 
 | Concern | Choice |
 |---|---|
-| Language | Go (latest stable), `CGO_ENABLED=0` |
-| TUI | `charmbracelet/bubbletea` v1.3.x + `bubbles` + `lipgloss` (same as witr) |
+| Language | Go (version in `go.mod`), `CGO_ENABLED=0` |
+| TUI | `charmbracelet/bubbletea` v1.3.x + `bubbles` + `lipgloss` (same as witr); `charmbracelet/x/ansi` and `x/term` from the same tree |
 | MySQL / MariaDB | `github.com/go-sql-driver/mysql` |
-| PostgreSQL | `github.com/jackc/pgx/v5` |
+| PostgreSQL | `github.com/jackc/pgx/v5` (through `pgx/v5/stdlib`, so all engines share `database/sql`) |
 | Redis / Valkey | `github.com/redis/go-redis/v9` (`UniversalClient` for standalone + cluster); `github.com/alicebob/miniredis/v2` for tests |
-| Kafka | `github.com/twmb/franz-go` (`kgo`, `kadm`, `sasl/*`, `pkg/kfake` for tests) |
+| Kafka | `github.com/twmb/franz-go` (`kgo`, `kadm`, `kmsg`, `sasl/*`, `pkg/kfake` for tests) |
+| MSK IAM credentials | the AWS CLI v2 at run time (`aws configure export-credentials`), not the AWS SDK |
 | Config | `github.com/goccy/go-yaml` |
-| Clipboard | OSC 52 escape sequence, fallback `pbcopy` |
-| TUI tests | `github.com/charmbracelet/x/exp/teatest` |
-| Release | goreleaser → darwin/arm64, darwin/amd64, linux/amd64, linux/arm64; own Homebrew tap |
+| Clipboard | OSC 52 escape sequence, plus `pbcopy` on macOS |
+| TUI tests | `github.com/charmbracelet/x/exp/teatest` and `x/exp/golden`; `muesli/termenv` to pin the colour profile |
+| Release | goreleaser v2 → darwin / linux × arm64 / amd64 archives + checksums on GitHub releases; a source-built Homebrew formula in this repository (its own tap); `lode(1)` generated from the CLI's definitions |
 
-Keep the dependency list minimal; justify anything beyond this table.
+Keep the dependency list minimal; a new dependency needs a reason, recorded in `docs/decisions.md`. Tools (`govulncheck`, `golangci-lint`, `goreleaser`, `vhs`) are not module dependencies.
 
 ## 4. Configuration
 
-Path: `$LODE_CONFIG` → `~/.config/lode/config.yaml`. `--config` flag overrides both.
+Path: `--config` flag, else `$LODE_CONFIG`, else `~/.config/lode/config.yaml`.
 
 ```yaml
 defaults:
-  query_row_limit: 1000
-  timeout: 5s
-  refresh: 3s
+  query_row_limit: 1000   # rows a Query result keeps
+  timeout: 5s             # connecting and every request (not Query statements)
+  refresh: 3s             # Activity / Groups / Brokers auto-refresh
+  kafka_buffer: 5000      # messages kept by the Kafka Messages tab (max 100,000)
+  redis_scan_limit: 10000 # keys one Redis Keys search loads before asking (max 1,000,000)
+  redis_separator: ":"    # groups Redis keys in the tree view (up to 8 characters)
 
 connections:
   - name: orders-prod
     type: postgres                    # postgres | mysql | mariadb | redis | kafka
-    url: postgres://app@orders.xxxx.eu-central-1.rds.amazonaws.com:5432/orders?sslmode=require
+    url: postgres://app@orders.db.example.com:5432/orders?sslmode=require
     password: keychain:lode/orders-prod
     env: prod                         # local | dev | stage | prod  (colours the header)
     # readonly defaults to true when env: prod; set readonly: false explicitly to allow writes
 
   - name: billing-dev
     type: mariadb
-    url: mariadb://billing@10.0.3.12:3306/billing
+    url: mariadb://10.0.3.12:3306/billing
+    username: env:BILLING_DB_USER     # instead of a user in the URL; a name or a source
     password: env:BILLING_DB_PASSWORD
     env: dev
 
@@ -77,7 +101,7 @@ connections:
 
   - name: cache-prod
     type: redis
-    url: rediss://default@cache.xxxx.euc1.cache.amazonaws.com:6379/0   # rediss:// = TLS
+    url: rediss://default@cache.example.com:6379/0   # rediss:// = TLS
     password: keychain:lode/cache-prod
     mode: cluster                     # standalone (default) | cluster
     env: prod
@@ -89,7 +113,7 @@ connections:
 
   - name: events-msk
     type: kafka
-    brokers: [b-1.events.xxxx.kafka.eu-central-1.amazonaws.com:9098]
+    brokers: [b-1.events.example.com:9098]
     tls: true
     sasl:
       mechanism: aws-msk-iam          # none | plain | scram-sha-256 | scram-sha-512 | aws-msk-iam
@@ -103,43 +127,57 @@ connections:
     env: local
 ```
 
+`lode config edit` (and `e` on the picker) creates the file from a commented template when it is missing (directory 0700, file 0600). `a` on the picker appends a connection through a form (§6.3).
+
 **Rules**
-- SQL connections use URLs with `dburl`-style schemes (`postgres://`, `mysql://`, `mariadb://`), the same form `usql` accepts, so hand-off is trivial.
-- Password sources: `keychain:<service>/<account>` (shell out to `/usr/bin/security find-generic-password -s <service> -a <account> -w`), `env:<VAR>`, `cmd:<shell command>` (stdout, trimmed). A plain-text password is allowed but triggers a warning in `lode check` and on the home screen.
-- Secrets are resolved lazily (on connect), never logged, never shown in the UI, never placed in process argv.
-- Validate on load; show config errors on the home screen instead of exiting (the user can still open valid connections).
-- Kafka SASL `plain` / `scram-*` use `username` + `password` (same password sources).
-- User names take the same sources, or a plain name: `sasl.username` for Kafka; for SQL and Redis an optional `username:` key replaces the user in the URL (setting both is an error). They are resolved on connect with the password but are not secrets: the UI shows the source, and the resolved name may appear in server errors and hand-off arguments.
-- Redis: `redis://` or `rediss://` (TLS) URL; username in the URL is the ACL user (`default` if omitted); path is the DB number. `mode: cluster` takes the URL host as the seed node and discovers the rest; DB is always 0 in cluster mode.
+- **Loading never exits.** Problems are collected with a severity, the connection and the line. An *error* makes the connection invalid: it is listed (marked `!`) but cannot be opened or checked; the others still open. *Warnings* (unknown keys such as `pasword:`, keys the type does not use, plain-text passwords, non-zero DB in cluster mode, SASL `plain` or `aws-msk-iam` without TLS) do not. The home screen shows both; `lode ls` and `lode check` print them to stderr.
+- **Names** match `[A-Za-z0-9][A-Za-z0-9._-]*` (they become file names) and are unique; a duplicate is invalid.
+- **`env`** is `local`, `dev`, `stage` or `prod`, or absent (neutral header, not read-only). Anything else is an error, so a typo such as `env: production` cannot silently drop the prod read-only default.
+- SQL connections use URLs with `dburl`-style schemes, the form `usql` accepts: `postgres` / `postgresql` / `pg`, and `mysql` / `mariadb` / `maria` for both MySQL and MariaDB (the flavour comes from `type`).
+- **Password sources:** `keychain:<service>/<account>` (`/usr/bin/security find-generic-password -s <service> -a <account> -w`; macOS only), `env:<VAR>`, `cmd:<shell command>` (`/bin/sh -c`, stdout trimmed; a failure reports the exit code and the first line of stderr, never stdout). A plain-text password — in `password:` or in the URL — is allowed but triggers a warning in `lode check` and on the home screen, and is never displayed.
+- Secrets are resolved lazily (on connect) with their own 30 s timeout, since keychain and password-manager CLIs may wait for the user. The TUI caches resolved secrets in memory for the process, so a prompt appears once; `lode check` does not cache. Secrets are never logged, never shown in the UI, never placed in process argv (§7.3).
+- **User names** take the same sources, or a plain name: `sasl.username` for Kafka; for SQL and Redis an optional `username:` key replaces the user in the URL (setting both is an error). They are resolved on connect with the password but are not secrets: the UI shows the source, and the resolved name may appear in server errors and hand-off arguments. A source that resolves to an empty value is an error.
+- Kafka SASL `plain` / `scram-*` use `username` + `password`. `aws-msk-iam` gets credentials from the AWS CLI v2 (`aws configure export-credentials --format process [--profile …]`, cached until two minutes before they expire), so every credential source the CLI supports works; `sasl.region` is passed to it as `AWS_REGION`. Kafka TLS uses the system roots and TLS 1.2+.
+- Redis: `redis://` or `rediss://` (TLS) URL; the user in the URL is the ACL user (`default` if omitted); the path is the DB number. `mode: cluster` takes the URL host as the seed node and discovers the rest; DB is always 0 in cluster mode.
+- YAML anchors and merge keys work; unknown top-level keys (an `x-common:` anchor holder) are warnings.
 
 ## 5. CLI
 
 ```
 lode                         # home: connection picker
 lode <name>                  # open a connection directly
-lode <name> --tab groups     # open a specific tab
+lode <name> --tab groups     # open on a tab: its name or number (1–4)
 lode ls                      # list connections (name, type, env, readonly)
-lode check [name...]         # connect + ping each, print table, exit 1 on any failure
-lode config path | edit      # print path / open in $EDITOR
-lode version
+lode check [name...]         # connect + ping each (all by default), in parallel; exit 1 on any failure
+lode config path | edit      # print path / create if missing and open in $VISUAL, $EDITOR or vi
+lode version                 # version, commit, build date, Go version, platform (also --version)
+lode help                    # usage (also -h, --help)
 ```
+
+- Flags: `--config <path>`, `--tab <tab>`, `--debug` (log to `~/.local/state/lode/debug.log`, mode 0600, secrets never logged), `--version`, `-h` / `--help`. Flags may appear anywhere. Subcommand names win over connection names.
+- Exit status: `0` success; `1` a check failed, a name is unknown or invalid, or the config cannot be used; `2` invalid arguments.
+- `lode check` prints rows in config order (status, server version, latency) with errors on one line; an unknown name aborts before anything is checked. `lode ls` exits 1 only when the file itself is unusable.
+- The man page `lode(1)` is generated from the same command and flag definitions (`make man`), so it cannot drift from `lode help`.
 
 ## 6. UX
 
 ### 6.1 Global layout
 
 ```
-┌ header: ● orders-prod  postgres 16.4  PROD  READ-ONLY ───────── 1 Tables 2 Query 3 Activity 4 Info ┐
-│ main list (filterable)                       │ side panel (details of highlighted row)              │
-│                                              │                                                      │
-└ status bar: last action / error · spinner · elapsed · context key hints ──────────────────────────────┘
+ ● orders-prod  postgres 16.4  PROD   READ-ONLY                       1 Tables  2 Query  3 Activity  4 Info
+┌ main list (filterable) ──────────────────────┬ side panel (details of highlighted row) ──────────────────┐
+│                                              │                                                           │
+└──────────────────────────────────────────────┴───────────────────────────────────────────────────────────┘
+ status: last action / error · spinner · elapsed                                       context key hints
 ```
 
-- Header background by env: `prod` red, `stage` amber, `dev` blue, `local` neutral. `READ-ONLY` badge when read-only.
-- Side panel takes ~40% width; auto-hides below 100 columns; `v` toggles it.
-- Adaptive colours (`lipgloss.AdaptiveColor`) for light and dark terminals.
-- Mouse: click a row to select, click a tab to switch, wheel scrolls, click a column header to sort.
-- Every list supports `/` filter (substring, case-insensitive, `esc` clears) and column sorting (`<` `>` cycle sort column, `S` toggles direction).
+- Header: status dot, connection name, type and server version, env label and `READ-ONLY` badge; Redis adds `db0` or `cluster`. Header background by env: `prod` red, `stage` amber (black text), `dev` blue, `local` and no env neutral. The home header is always neutral.
+- Status bar: the status message on the left, the current view's key hints on the right. When both do not fit, hints are dropped from the end (they are all in `?`); the message is not cut.
+- Side panel takes 40% of the width; it auto-hides below 100 columns; `v` toggles it. Side-panel loads are debounced while the selection moves and cached until `r`.
+- Adaptive colours for light and dark terminals; the terminal background is queried before Bubble Tea starts. Target size ≥ 80×24; below 60×10 lode shows "terminal too small".
+- Mouse: click a row to select, click a tab to switch, wheel scrolls, click a column header to sort (again reverses).
+- Every list supports `/` filter (substring of any column, case-insensitive; `esc` clears) and column sorting (`<` `>` cycle the sort column, `S` toggles direction). Unknown values (`–`) sort last. Exceptions: the Redis Keys `/` sets a server-side MATCH glob (§6.5) and the Kafka Messages filter also takes `re:` regexes (§6.6).
+- **Terminal safety:** every server-provided string (names, values, errors, key names) is sanitised before rendering: control characters become `�`, newlines `↵` in single-line cells, invalid UTF-8 `�`. A stored escape sequence cannot redraw the screen.
 
 ### 6.2 Global keys
 
@@ -147,68 +185,92 @@ lode version
 |---|---|
 | `1`–`4`, `tab` / `shift+tab` | Switch tab |
 | `↑↓` / `jk`, `pgup/pgdn`, `g` / `G` | Move |
+| `←→` | Move between columns in grids (Data view, Query result) |
 | `enter` | Open / drill in |
-| `esc` | Back / clear filter / leave editor focus |
+| `esc` | Back / clear filter / leave editor focus; from a tab's top level, home |
 | `/` | Filter current list |
-| `r` | Refresh now |
+| `<` `>` / `S` | Sort column / direction |
+| `v` | Toggle the side panel |
+| `r` | Refresh now (on the picker: reload the config and re-check) |
 | `y` | Copy highlighted value / name |
+| `u` / `k` | Hand off to usql or redis-cli (SQL, Redis) / kcat (Kafka Topics and Messages) (§6.7) |
 | `ctrl+o` | Quick-switch connection (fuzzy overlay) |
 | `h` | Go to home (connection picker) |
-| `?` | Context help overlay (keys for the current tab) |
-| `ctrl+c` | Cancel the running operation; if nothing is running, quit |
+| `?` | Context help overlay (keys for the current view) |
+| `ctrl+c` | Cancel the running operation of the visible view; if nothing is running, quit |
 | `q` | Quit (when not typing) |
 
-**Focus rule:** when a text input (query editor, produce form, filter) has focus, all plain keys go to it; only `esc`, `ctrl+…` and `F`-keys are handled globally.
+**Focus rule:** when a text input (query editor, console, produce form, filter, dialog) has focus, all plain keys go to it; only `esc`, `ctrl+…` and `F`-keys are handled globally.
+
+- On the Kafka Topics and Messages tabs `k` is kcat, so `↑` moves up there.
+- **Help overlay** (`?`): the keys of the current view (list, Data view, record view, DDL, wizard step …), the tabs and the general keys. It fits the terminal: sections go side by side when one column is too tall, and the box scrolls when even that does not fit.
+- **Quick switcher** (`ctrl+o`, from anywhere, also while typing): every valid connection, the most recently shown workspaces first (so `ctrl+o enter` goes back), then the rest in config order, the current one last; open ones say `open`. Typing filters fuzzily on name, then type and env. `↑↓` / `tab` / `ctrl+p` / `ctrl+n` move, `enter` switches, `esc` / `ctrl+o` / `ctrl+c` close it (here `ctrl+c` does not quit). Switching hides the workspace on screen — its loads, refreshes and consumers stop as when going home — and shows the other one with its state.
 
 ### 6.3 Home — connection picker
 
 ```
- lode                                                     8 connections · 1 config warning
-┌ Connections ───────────────────────────────┬ orders-prod ──────────────────────────────┐
-│ / filter                                   │ type      postgres                        │
-│ SQL                                        │ host      orders.xxxx.rds.amazonaws.com   │
-│ ▸ ● orders-prod     postgres   PROD  RO    │ database  orders                          │
-│   ● billing-dev     mariadb    DEV         │ env       prod (read-only)                │
-│   ○ local-mysql     mysql      LOCAL       │ status    ● ok  16.4  23 ms               │
-│ REDIS                                      │ password  keychain:lode/orders-prod        │
-│   ● cache-prod      redis ⎈    PROD  RO    │                                           │
-│   ● redis-local     redis      LOCAL       │                                           │
-│ KAFKA                                      │                                           │
-│   ● events-msk      kafka      PROD  RO    │                                           │
-│   ✕ kafka-local     kafka      LOCAL       │ enter open · c check · e edit config      │
-└────────────────────────────────────────────┴───────────────────────────────────────────┘
+ lode                                                       7 connections · 1 config warning
+┌ Connections ──────────────────────────────────┬ orders-prod ─────────────────────────────┐
+│ / filter                                      │ type      postgres                       │
+│ SQL                                           │ host      orders.db.example.com:5432     │
+│ ▸ ● orders-prod     postgres   PROD  RO       │ database  orders                         │
+│   ● billing-dev     mariadb    DEV            │ user      app                            │
+│   ✕ local-mysql     mysql      LOCAL          │ env       prod (read-only)               │
+│ REDIS                                         │ status    ● ok  16.4  23 ms              │
+│   ● cache-prod      redis ⎈    PROD  RO       │ password  keychain:lode/orders-prod      │
+│   ● redis-local     redis      LOCAL          │                                          │
+│ KAFKA                                         │                                          │
+│   ● events-msk      kafka      PROD  RO       │                                          │
+│   ○ kafka-local     kafka      LOCAL          │                                          │
+└───────────────────────────────────────────────┴──────────────────────────────────────────┘
+ checked 6 · 5 ok · 1 failed                  / filter · a add · c check · r reload · ? help · q quit
 ```
 
-- Grouped by kind (SQL, Redis, Kafka); `⎈` marks Redis cluster mode. Status dot: `●` reachable, `✕` failed (error in side panel), `○` not checked.
-- Checks run in the background on start (parallel, with timeout) and on `c`.
-- `enter` opens the workspace. Opened workspaces stay alive in memory until quit, so `ctrl+o` back and forth is instant and keeps tab state (selection, query text, message buffer).
+- Grouped by kind (SQL, REDIS, KAFKA), config order within a group; `⎈` marks Redis cluster mode. Status: `●` reachable, `✕` failed (error in the side panel), `○` not checked, a spinner while checking, `!` invalid.
+- Checks (secret → connect → ping → a timed second ping for the latency → version) run in the background on start, in parallel, each bounded by `defaults.timeout`. A failing version query (e.g. a Redis ACL user without `INFO`) does not fail the check.
+- Side panel: connection details, the check result (errors in full), the password and user-name *sources*, the connection's problems and, when present, problems of the file itself.
+- Keys: `enter` open, `c` re-check the highlighted connection, `r` reload the config file and re-check everything, `e` edit the config in `$VISUAL` / `$EDITOR` (created if missing; reloaded when the editor exits), `a` add a connection, `/` filter (name, type, env; survives opening a workspace and coming back).
+- **Opened workspaces stay alive** until quit, so `ctrl+o` back and forth is instant and keeps tab state (selection, query text, message buffer). On a config reload a workspace whose connection was removed, became invalid or changed type is closed; one whose connection changed otherwise is reset (fresh tabs that reconnect lazily), and changed defaults reset the workspaces they affect.
+
+**Add connection** (`a`): a form with type and name, then only the fields that type uses — `url` and optional `username` (SQL, Redis), `mode` (Redis), `brokers` / `tls` / `sasl` (Kafka) — then `password`, `env` and `read-only` (`auto` follows the env). `ctrl+t` tests the entry with the home check without touching the file; `ctrl+s` saves; `esc` closes.
+- Validation is `config.Load`'s own, plus two stricter rules: the password must be a source (`env:`, `cmd:`, `keychain:`) and the URL must not hold one. The password field is masked as soon as its text cannot be the start of a source.
+- The file is edited as text, not re-encoded: the new entry is inserted after the last item of `connections` with the list's own indentation, line endings and spacing, so comments and order survive. The edited text is parsed again and must hold every existing connection and the defaults unchanged plus exactly the new entry, else nothing is written; the file is replaced atomically (temporary file + rename, mode kept, symlinks followed). Layouts it cannot edit safely (flow lists, aliases, several documents, invalid YAML) are refused with a pointer to `e`.
+- After saving, the config is reloaded and re-checked and the new connection selected.
 
 ### 6.4 SQL workspace (postgres, mysql, mariadb)
 
 Same four tabs for all three engines; engine differences live in the backend dialect.
 
-**Namespace selector:** Postgres lists `schema.table` within the URL's database, with a schema selector (`s` cycles, default `public`, `*` = all non-system schemas). MySQL/MariaDB list `database.table` with a database selector (default from URL, `*` = all non-system databases). Hide system schemas/databases unless `a` toggles them (like witr's `a`).
+The backend opens on the first request (the password resolved through the shared caching resolver); a failed open is retried by the next request. Each view has one request slot: a new request cancels the previous one and stale results are dropped. Leaving a view cancels its requests and showing it again resumes them. Every read cancels on the server when its context ends: Postgres sends a cancel request; MySQL / MariaDB drop the connection and send `KILL QUERY` from another one.
+
+**Namespace selector:** Postgres lists `schema.table` within the URL's database, with a schema selector (`s` cycles the schemas, then `*`; default `public`); MySQL / MariaDB list `database.table` with a database selector (default from URL). `*` always means every non-system schema / database. System namespaces (`pg_catalog`, `information_schema`, `pg_toast`; `information_schema`, `mysql`, `performance_schema`, `sys`) are hidden unless `a` shows them; Postgres temporary schemas are never listed.
 
 **Tab 1 — Tables**
 
 ```
 ┌ public · 42 tables ───────────────────────┬ public.orders ───────────────────────────┐
-│ / filter                                  │ COLUMNS                                   │
-│ name           kind   rows≈   size        │ id          bigint       PK               │
-│ ▸ orders       table  1.2M    840 MB      │ user_id     bigint       not null  ix     │
-│   order_items  table  4.8M    2.1 GB      │ status      text         not null         │
-│   payments     table  900K    310 MB      │ created_at  timestamptz  default now()    │
-│   v_daily      view   –       –           │ INDEXES                                   │
+│ / filter                                  │ table · ≈ 1.2M rows · 840 MB              │
+│ name ▲         kind   rows≈   size        │ COLUMNS                                   │
+│ ▸ orders       table  1.2M    840 MB      │ id          bigint       PK               │
+│   order_items  table  4.8M    2.1 GB      │ user_id     bigint       not null  fk ix  │
+│   payments     table  900K    310 MB      │ status      text         not null         │
+│   v_daily      view   –       –           │ created_at  timestamptz  default now()    │
+│                                           │ INDEXES                                   │
 │                                           │ orders_pkey  (id)  unique                 │
-│                                           │ orders_user_id_idx  (user_id)             │
 └───────────────────────────────────────────┴───────────────────────────────────────────┘
- enter preview · d DDL · u usql · y copy name · a system schemas
+ enter preview · d DDL · u usql · s schema · a system schemas · y copy name · ? help
 ```
 
-- Row counts are estimates (`pg_class.reltuples`, `information_schema.TABLES.TABLE_ROWS`), labelled `≈`.
-- Side panel: columns (name, type, nullability, default, key), indexes, foreign keys (out and in), total size.
-- `enter` → **Data view** (full screen): `SELECT * … LIMIT 100`, `n`/`N` next/previous page (keyset when PK exists, else OFFSET), uses the same result grid as the Query tab.
-- `d` → DDL: `SHOW CREATE TABLE` for MySQL/MariaDB; for Postgres show column + index + constraint definitions (`pg_get_indexdef`, `pg_get_constraintdef`), clearly labelled as reconstructed.
+- Kinds: table, partitioned, view, matview, foreign (Postgres), sequence (MariaDB).
+- Row counts are estimates (`pg_class.reltuples`, `information_schema.TABLES.TABLE_ROWS`), labelled `≈`, `–` when unknown (views, never-analysed tables). Sizes are data + indexes (+ TOAST) with 1024-based units.
+- Side panel: a summary line, columns (name, type, flags: PK, not null, key roles `uq` `fk` `ix`, extra, default), indexes, foreign keys out and in. A panel that does not fit ends with "… N more lines · d shows the DDL".
+- `y` copies the qualified name (`public.orders`).
+- `enter` → **Data view** (full screen), 100 rows a page, the same grid as the Query tab:
+  - With a primary key, pages are keyset-ordered by it — unless a key column does not compare the way it sorts on MySQL / MariaDB (DECIMAL, FLOAT, ENUM, SET, BIT, JSON …), which page with `ORDER BY key … OFFSET`. Without a primary key, `LIMIT … OFFSET` in the server's natural order. The title says which. `n` / `N` next / previous page.
+  - `←→` move the column cursor; `enter` opens the record view; `y` copies the value.
+  - **Ordering:** `o` / `O` order by the selected column ascending / descending; the same key again restores the default order. A click on the selected column's header cycles ascending → descending → default. The ORDER BY is the column plus the primary key as tie-breakers, all in one direction, so pages neither repeat nor skip rows; ordering by the key's first column keeps keyset paging. NULLs sort where the server puts them.
+  - **Before an order that may be slow**, lode asks the server whether an index serves exactly that ORDER BY (checked once per column). Without one, and unless the table is small (estimate ≤ 10,000 rows), a dialog explains why — no index, a view or foreign table, or a failed check — with the row estimate and the request timeout; `y` orders anyway, `n` / `esc` / `ctrl+c` keep the current order. Read-only connections order too.
+- `d` → DDL: `SHOW CREATE TABLE` for MySQL / MariaDB; for Postgres a definition reconstructed from the catalog (columns, constraints, indexes, partitioning, inheritance, foreign-table options, view definitions), clearly labelled as reconstructed. `y` copies it.
 
 **Tab 2 — Query**
 
@@ -221,62 +283,57 @@ Same four tabs for all three engines; engine differences live in the backend dia
 │ ▸ paid      18234                                                                    │
 │   pending   1203                                                                     │
 └──────────────────────────────────────────────────────────────────────────────────────┘
- ctrl+r run · ctrl+p/n history · esc results · enter row view · e export csv/json
+ 4 rows · 38 ms                                  ctrl+r run · ctrl+p/n history · esc results
 ```
 
-- Editor (bubbles `textarea`) on top, result grid below; `esc` moves focus editor → grid, `i` returns to the editor.
-- `ctrl+r` runs the whole buffer as one statement. Execution is cancellable (`ctrl+c` cancels the context → driver cancels the query).
-- Results capped at `query_row_limit`; status bar says "showing first 1000 rows" when capped.
-- Non-row statements show "N rows affected".
-- Grid: horizontal + vertical scroll, column width auto-fit with a max (truncate with `…`), NULL rendered dim as `NULL`.
-- `enter` on a row → **record view**: vertical `column: value` list, full values, JSON pretty-printed. Essential for wide tables.
-- `e` export current result (path prompt with a format choice, `tab` cycles CSV / JSON lines / JSON; default `~/Downloads/<conn>-<timestamp>.csv`, the extension follows the format). `e` starts at the last format used, `E` at JSON lines.
-- History: per connection, persisted to `~/.local/state/lode/history/<conn>.sql`, last 500 entries.
+- Editor (bubbles `textarea`, a third of the height) on top, result grid below. Entering the tab focuses the editor, where every plain key is text; `esc` moves focus to the result, `i` returns to the editor.
+- `ctrl+r` runs the whole buffer as **one statement**: Postgres rejects several (extended protocol), MySQL / MariaDB keep `multiStatements` off; trailing semicolons are trimmed.
+- **Each run uses a pooled connection; no session state carries over.** Statements that change the session (`BEGIN`, `SET`, `USE`, `LOCK`, temporary tables, advisory locks …) close their connection afterwards and the result says so.
+- **No request timeout** for Query statements (`defaults.timeout` bounds connecting only). `ctrl+c` cancels on the server (Postgres cancel request; MySQL / MariaDB `KILL QUERY`). A running statement survives leaving the tab; a second `ctrl+c` quits.
+- Results are capped at `query_row_limit`; the title says "first 1000 rows" when capped, and a reading statement is stopped at the cap rather than streamed to the end. A statement that may write (`… RETURNING`, a data-modifying CTE) is never stopped that way; its remaining rows are read and dropped.
+- Statements without rows show "N rows affected" (Postgres: the command tag, e.g. `UPDATE 3`).
+- Grid: horizontal + vertical scroll, columns auto-fit up to 40 cells (truncate with `…`), numbers right-aligned, NULL dim as `NULL`.
+- `enter` on a row → **record view**: vertical `column: value` list, full values, JSON (by column type or content) pretty-printed, binary as a hex dump; `←→` previous / next row. Shared with the Data view.
+- `e` exports the result through a dialog with a format choice (`tab` cycles CSV / JSON lines / JSON); `e` starts at the last format used, `E` at JSON lines. Default path `~/Downloads/<conn>-<YYYYMMDD-HHMMSS>.csv`, the extension follows the format. Files are created 0600 and **never overwritten**; missing directories are created 0700. The rows are the ones shown (at most `query_row_limit`).
+- History: per connection in `~/.local/state/lode/history/<conn>.sql` (0600), newest 500, walked with `ctrl+p` / `ctrl+n`. Statements that mention `password` or `IDENTIFIED BY|WITH` stay in memory for the session and are never written.
 
-**Tab 3 — Activity** (auto-refresh every `refresh`, like witr's processes tab)
+**Tab 3 — Activity** (auto-refresh every `refresh`, §8)
 
-- Postgres: `pg_stat_activity` (excluding own backend); MySQL/MariaDB: `information_schema.PROCESSLIST`.
-- Columns: id/pid, user, db, client, state, duration (sorted desc by default), query (truncated).
-- Side panel: full query text, wait event / state info, transaction start.
-- `a` toggles idle sessions.
-- `x` cancel query (`pg_cancel_backend` / `KILL QUERY`), `X` terminate session (`pg_terminate_backend` / `KILL`). Both ask for confirmation; both disabled in read-only.
+- Postgres: `pg_stat_activity`; MySQL / MariaDB: `information_schema.PROCESSLIST` (+ `INNODB_TRX` for transaction starts). lode's own session is excluded.
+- Columns: pid / id, user, db, client, state, duration (server clock; sorted descending by default), query (one line, never narrower than 16 cells: on a narrow terminal `client` is dropped first; it is in the side panel anyway).
+- Side panel: state, wait event (Postgres), duration, transaction start and age, application, client, database, connection age, the whole query. `y` copies the query.
+- **Idle** sessions — Postgres `idle`, MySQL / MariaDB `Sleep` without an open transaction — and background processes are hidden until `a` (`· 3 idle hidden`). A sleeping connection inside a transaction stays visible (`Sleep · in transaction`), as `idle in transaction` does.
+- `x` cancel query (`pg_cancel_backend` / `KILL QUERY`), `X` terminate session (`pg_terminate_backend` / `KILL CONNECTION`). Both always ask (§7.2) and are unavailable on read-only connections.
 
-**Tab 4 — Info**
+**Tab 4 — Info** (loads when shown and on `r`; no auto-refresh)
 
-- Server version, uptime, current / max connections, database sizes (top 10), key settings (Postgres: `max_connections`, `shared_buffers`, `work_mem`, `statement_timeout`; MySQL/MariaDB: `max_connections`, `innodb_buffer_pool_size`, `long_query_time`, `sql_mode`), replication role if cheaply available.
+- Five sections, each with its own error: version; uptime and replication role; connections (current / max with a usage bar); the 10 largest databases; key settings (Postgres: `max_connections`, `shared_buffers`, `work_mem`, `statement_timeout`; MySQL / MariaDB: `max_connections`, `innodb_buffer_pool_size`, `long_query_time`, `sql_mode`).
 
 ### 6.5 Redis workspace (Redis 6.2+, Valkey 7.2+; standalone and cluster)
 
-Header shows the current DB (`db0`) and mode. `D` switches DB (0–15) in standalone mode; not available in cluster mode.
+The header shows the current DB (`db0`) or `cluster`. `D` switches DB (0–15) in standalone mode; not available in cluster mode. Both Keys and Console follow the DB.
 
 **Tab 1 — Keys**
 
 ```
-┌ keys · match user:* · 2,140 scanned ───────┬ user:88213:session ── hash · TTL 23m ──────┐
-│ / match pattern (glob)                     │ field        value                        │
-│ key                   type    TTL    size  │ user_id      88213                        │
-│ ▸ user:88213:session  hash    23m    412B  │ created      2026-11-30T17:58:02Z         │
-│   user:88213:cart     string  –      2.1K  │ device       ios                          │
-│   user:88210:feed     zset    1h     18K   │ ip           10.0.4.17                    │
-│   user:88199:events   stream  –      1.2M  │                                           │
+┌ keys · match user:* · 2,140 scanned ───────┬ user:88213:session ───────────────────────┐
+│ / match pattern (glob), e.g. user:*        │ hash · 4 fields · TTL 23m · mem 412 B     │
+│ key                   type    TTL    size  │ field        value                        │
+│ ▸ user:88213:session  hash    23m    412B  │ user_id      88213                        │
+│   user:88213:cart     string  –      2.1K  │ created      2026-11-30T17:58:02Z         │
+│   user:88210:feed     zset    1h     18K   │ device       ios                          │
+│   user:88199:events   stream  –      1.2M  │ ip           10.0.4.17                    │
 └────────────────────────────────────────────┴───────────────────────────────────────────┘
- enter full value · t tree/flat · T set TTL · x delete · y copy key · u redis-cli
+ match user:* · 2,140 keys scanned · complete   enter value · t tree/flat · T TTL · x delete · D db · / match
 ```
 
-- **Never use `KEYS`.** Load keys with `SCAN … MATCH <pattern> COUNT 500`, page by page as the user scrolls, up to a cap of 10,000 keys per search (configurable) with a "scan more" prompt at the cap. In cluster mode, SCAN every master and merge.
-- In this tab `/` sets the server-side MATCH glob (default `*`), unlike the substring filter elsewhere; the status bar shows the active pattern and how many keys were scanned.
-- For visible rows only, fetch `TYPE`, `PTTL` and `MEMORY USAGE … SAMPLES 0` in one pipeline; rows scrolled out of view are not refreshed.
-- `t` toggles a tree view grouped by the `:` separator (configurable), with key counts per branch, like RedisInsight.
-- Side panel renders by type (first 100 items, with a count of the total):
-  - string → JSON pretty-printed / UTF-8 text / hex dump (same decoder as Kafka messages)
-  - hash → field/value table (`HSCAN`)
-  - list → index/value (`LRANGE 0 99`), total from `LLEN`
-  - set → members (`SSCAN`), total from `SCARD`
-  - zset → member/score (`ZRANGE … WITHSCORES`), total from `ZCARD`
-  - stream → last 50 entries (`XREVRANGE`) plus consumer groups with pending count and lag (`XINFO GROUPS`)
-  - ReJSON (if the module is loaded) → `JSON.GET` pretty-printed
-- `enter` → full-screen value view with paging for large collections (`HSCAN` / `SSCAN` / `ZSCAN` cursors, `LRANGE` windows, `XRANGE` pages).
-- `T` set or remove TTL, `x` delete key (`UNLINK`, confirm). Both disabled in read-only.
+- **Never use `KEYS`.** Keys load with `SCAN … MATCH <pattern> COUNT 500`, one request running steps until it has 500 keys, the scan ends or 1 s passed; the next page loads when the selection nears the end. In cluster mode every master is scanned and the results merged. At `redis_scan_limit` keys scanning stops with a note; `m` scans another limit's worth; `ctrl+c` stops scanning.
+- In this tab `/` sets the server-side MATCH glob (default `*`; `enter` scans, `esc` goes back to `*`). The title and status bar show the pattern, how many keys were scanned and whether the scan is complete.
+- For visible rows only, `TYPE`, `PTTL` and `MEMORY USAGE … SAMPLES 0` are fetched in one pipeline; rows scrolled out of view are not refreshed. A refused `MEMORY USAGE` leaves the size `–`.
+- `t` toggles a tree grouped by `redis_separator`, branches first with key counts (of the loaded keys); `enter` / `→` open a branch, `←` closes it. Sorting is off in the tree.
+- Side panel renders by type (first 100 items, with a count of the total): string → JSON pretty-printed / UTF-8 text / hex dump (the decoder Kafka uses); hash → field / value (`HSCAN`); list → index / value (`LRANGE`), total from `LLEN`; set → members (`SSCAN`), total from `SCARD`; zset → score / member (`ZRANGE … WITHSCORES` windows, in score order), total from `ZCARD`; stream → consumer groups with pending count and lag (`XINFO GROUPS`) then the 50 newest entries (`XREVRANGE`); RedisJSON → `JSON.GET` pretty-printed. Other types say "use the Console".
+- `enter` → full-screen value view, paged as it scrolls (`HSCAN` / `SSCAN` cursors, `LRANGE` / `ZRANGE` windows, `XREVRANGE` pages), up to 200,000 items or 32 MiB; strings up to 256 KiB. `y` copies the value.
+- `T` sets or removes a TTL (`90s`, `15m`, `1d12h` or seconds; `0` = `PERSIST`), `x` deletes the key (`UNLINK`, confirm, §7.2). Both unavailable in read-only. `y` copies the key (or a branch's prefix).
 
 **Tab 2 — Console**
 
@@ -291,31 +348,35 @@ Header shows the current DB (`db0`) and mode. `D` switches DB (0–15) in standa
  enter run · ↑↓ history · tab complete · ctrl+l clear · esc leave input
 ```
 
-- redis-cli-like single-line input with scrollback, command history (persisted per connection, mode 0600) and `tab` completion of command names (from `COMMAND`).
-- Replies rendered like redis-cli (RESP3 types: maps, sets, doubles, nulls); long replies are truncated with "N more…" and can be opened in the full-screen value view.
-- `SUBSCRIBE` / `PSUBSCRIBE` / `SSUBSCRIBE` switch the console into a streaming view of messages (channel, time, decoded payload) until `esc`, which unsubscribes.
-- **Blocked always** (with an explanation): `MONITOR` (too heavy for production; use redis-cli via `u` if really needed), `SHUTDOWN`, `DEBUG`, and `KEYS` (suggest the Keys tab, which uses SCAN).
-- **Confirmation required** (typed connection name on `env: prod`): `FLUSHDB`, `FLUSHALL`, `CONFIG SET`, `CLIENT KILL`, `SCRIPT FLUSH`, `FUNCTION FLUSH`.
-- **Read-only:** before running, look up the command's flags via `COMMAND INFO` (cache them per connection) and refuse anything flagged `write`, `admin` or `dangerous`.
+- redis-cli-like single-line input; arguments are split with redis-cli's quoting rules. A scrollback of the last 200 commands; each reply shows at most 20 lines. `esc` leaves the input: `↑↓` select a reply, `enter` opens it whole, `y` copies it, `i` returns.
+- Replies rendered like redis-cli (RESP3 types: maps, sets, doubles, booleans, big numbers, nulls).
+- History per connection (`<conn>.redis`, 0600, newest 500). Commands carrying secrets (`AUTH`, `HELLO … AUTH`, `CONFIG SET` of a `pass` / `auth` parameter, `MIGRATE … AUTH`, `ACL SETUSER`) are shown redacted and never written.
+- `tab` completes the command name (from `COMMAND`).
+- `SUBSCRIBE` / `PSUBSCRIBE` / `SSUBSCRIBE` switch to a streaming view of messages (time, channel, decoded payload; last 1,000 kept) until `esc` or `ctrl+c`, which unsubscribes.
+- `SELECT n` switches the workspace's DB (refused in cluster mode).
+- **Blocked always** (with an explanation): `MONITOR` (use redis-cli via `u`), `SHUTDOWN`, `DEBUG`, `KEYS` (the Keys tab uses SCAN), `SYNC`, `PSYNC`; and commands that change one connection's state, since each command runs on a pooled connection: `MULTI` / `EXEC` / `DISCARD` / `WATCH` / `UNWATCH`, `AUTH`, `HELLO`, `RESET`, `QUIT`, `READONLY` / `READWRITE`, `ASKING`, `UNSUBSCRIBE`, `CLIENT REPLY | TRACKING | CACHING | NO-EVICT | NO-TOUCH`.
+- **Confirmation required** (§7.2): `FLUSHDB`, `FLUSHALL`, `CONFIG SET`, `CLIENT KILL`, `SCRIPT FLUSH`, `FUNCTION FLUSH`.
+- **Read-only:** before running, the command's flags are looked up in the connection's cached `COMMAND` table (subcommands first, so `CONFIG GET` and `CONFIG SET` are judged apart), and anything flagged `write` or `admin`, or in the categories `@write`, `@admin` or `@dangerous`, is refused; so are `EVAL`, `EVALSHA`, `FCALL` (use the `_RO` variants), the confirmation list, and unknown commands or commands whose flags cannot be read.
+- **Cluster:** keyless commands that address every shard (`DBSIZE`, `INFO`, `FLUSHDB`, `CONFIG SET`, `SCRIPT FLUSH` …) run on every master and the replies are combined; the confirmation says so. Blocking commands are bounded by `defaults.timeout`.
 
 **Tab 3 — Activity** (auto-refresh)
 
-- Default view: `CLIENT LIST` — id, addr, name, lib, db, age, idle, last command. Sorted by idle ascending (busiest first); `a` toggles hiding idle > 60 s.
-- Side panel: all fields of the selected client.
-- `s` switches to **slowlog**: `SLOWLOG GET 128` — time, duration, command (truncated), client; side panel shows the full command. `L` toggles to `LATENCY LATEST` where available.
-- `x` kill client (`CLIENT KILL ID`, confirm); disabled in read-only.
-- In cluster mode, a node selector (`n`) chooses which node's clients / slowlog to show (default: all, merged, with a node column).
+- Default view: `CLIENT LIST` — id, addr, name, lib, db, age, idle, last command. Sorted by idle ascending (busiest first); `a` hides clients idle more than 60 s.
+- Side panel: all fields of the selected client, in the server's order.
+- `s` switches to **slowlog** (`SLOWLOG GET 128`, newest first; the panel shows the whole command); `L` to `LATENCY LATEST` (usually empty: the latency monitor is off by default, and the list says so).
+- `x` kills a client (`CLIENT KILL ID` on its own node; confirm); unavailable in read-only.
+- In cluster mode `n` cycles a node selector (all nodes, merged with a node column → each node).
+- These are fixed read commands, so they work on read-only connections. An ACL user that may not run them gets a clear message ("the ACL user may not run CLIENT LIST") instead of an error.
 
-**Tab 4 — Info**
+**Tab 4 — Info** (loads when shown and on `r`)
 
-- Version, mode (standalone / cluster with node list and slot ranges), role and replicas, uptime.
-- Memory: `used_memory_human`, `maxmemory` and `maxmemory-policy`, fragmentation ratio, a usage bar.
-- Throughput: `instantaneous_ops_per_sec`, connected / blocked clients, hit ratio = `keyspace_hits / (keyspace_hits + keyspace_misses)`, evicted and expired keys.
-- Keyspace per DB: keys, keys with expiry, average TTL.
-- Persistence: RDB last save and status, AOF enabled and status.
-- **Big keys** (on demand, `b`): sampled SCAN over up to N keys (default 50,000) with `MEMORY USAGE`, showing the top 20 by size. Progress is shown; it can be cancelled; it is rate-limited so it doesn't load production.
+- From one `INFO`: version, mode, role and replicas, uptime; memory (`used_memory`, `maxmemory` and its policy, fragmentation, a usage bar); throughput (ops/s, connected / blocked clients, hit ratio = `keyspace_hits / (keyspace_hits + keyspace_misses)`, evicted and expired keys); keyspace per DB (the current one marked); persistence (RDB, AOF).
+- Cluster mode adds a CLUSTER section (every node with role, slot ranges, health) and shows one node's stats; `n` cycles the nodes.
+- **Big keys** (on demand, `b`): a SCAN over up to 50,000 keys (every master in cluster mode) with `MEMORY USAGE`, showing the top 20 by size as they are found. Rate-limited to 5,000 keys a second so it doesn't load production; progress is shown; `ctrl+c` stops and keeps what was found; hiding the tab stops it.
 
 ### 6.6 Kafka workspace
+
+The backend never joins a consumer group or commits offsets while browsing (§7.1). Every read uses direct partition assignment on a client of its own.
 
 **Tab 1 — Topics**
 
@@ -327,13 +388,13 @@ Header shows the current DB (`db0`) and mode. `D` switches DB (0–15) in standa
 │   payments.events    6    3      3.1M   7d         │ 0  1       1,2,3     1,2,3  0      4.1M  │
 │   users.cdc          3    3    902.4K   compact    │ 1  2       2,3,1     2,3,1  0      4.0M  │
 └────────────────────────────────────────────────────┴──────────────────────────────────────────┘
- enter messages · p produce · k kcat · a internal topics
+ enter messages · p produce · k kcat · a internal topics · y copy name · ? help
 ```
 
-- Messages ≈ Σ(high − low watermark) over partitions.
-- Internal topics (`__consumer_offsets`, `_schemas`, …) hidden; `a` toggles.
-- Side panel: partition table (leader, replicas, ISR, under-replicated highlighted), non-default topic configs.
-- `enter` → Messages tab for this topic.
+- Messages ≈ Σ(high − low watermark) over partitions. Retention shows `7d`, `∞`, `compact` or `7d+compact`. Offsets or configs that cannot be read show `–` rather than failing the list.
+- Internal topics (flagged by the broker, or starting with `_`: `__consumer_offsets`, `_schemas`, …) hidden; `a` toggles.
+- Side panel: partition table (leader, replicas, ISR, low / high; under-replicated or leaderless partitions highlighted with `!`), non-default topic configs with their source; sensitive values are never shown.
+- `enter` → Messages tab for this topic; `p` → produce form.
 
 **Tab 2 — Messages** (for the selected topic)
 
@@ -348,197 +409,191 @@ Header shows the current DB (`db0`) and mode. `D` switches DB (0–15) in standa
 │                                                             │   "type": "paid",          │
 │                                                             │   "amount": 129.90         │
 └─────────────────────────────────────────────────────────────┴────────────────────────────┘
- f follow · o start position · P partition · e export · y copy value · k kcat
+ t topic · f stop · o start · P partition · space pause · e export · y copy value · p produce · k kcat
 ```
 
-- **Never joins a consumer group or commits offsets.** Use direct partition assignment (`kgo.ConsumePartitions`) so browsing has zero side effects on the cluster.
-- Start position (`o`): `newest` (tail; default), `newest − N` per partition, `oldest`, exact `offset` (with partition), `timestamp` (absolute or relative such as `-15m`, `-2h`; resolved via ListOffsets by timestamp).
+- Opening a topic starts at `newest`, following, all partitions. `t` picks another topic (full-screen, filterable).
+- Start position (`o`): `newest` (tail; default), `newest − N` per partition, `oldest`, exact `offset` (with a partition), `timestamp` — relative (`-15m`, `-2h`, `-1d12h`), local (`2026-11-30 18:24`), RFC 3339, or Unix seconds / milliseconds; resolved to exact offsets per partition via ListOffsets, clamped to each partition's range.
 - `P` partition filter: all or one.
-- `f` follow on/off (live tail); `space` pauses rendering without dropping messages.
-- `/` filter: substring on key or value; prefix `re:` for regex. Applied client-side to the buffer.
-- Buffer: ring of 5,000 messages (configurable); oldest dropped with a status-bar note.
-- Decoding of key and value: valid JSON → pretty-printed in the side panel and compact in the list; valid UTF-8 → text; otherwise hex dump preview.
-- `e` export the filtered buffer as JSON lines (partition, offset, timestamp, key, value, headers).
-- `p` → produce form (also from Topics): key, value (multi-line), headers (`k=v` per line), optional partition. Shows the resulting partition/offset. Disabled in read-only.
+- `f` follow on / off. Follow off is a bounded read up to the high watermarks of when it started. `space` pauses rendering without dropping messages (`paused ‖ +37`).
+- Leaving the tab stops the consumer; showing it again resumes at the next offsets per partition, so nothing is skipped and nothing runs in the background. `ctrl+c` stops reading; `r` restarts from the start position, dropping the buffer.
+- `/` filter: substring of key or value (case-insensitive); prefix `re:` for a Go regular expression (case-sensitive). Applied client-side to the buffer and to new messages as they arrive.
+- Buffer: a ring of `kafka_buffer` messages; dropping the oldest shows a status-bar note. Listed newest first.
+- Decoding of key and value: valid JSON → pretty-printed in the side panel and compact in the list; valid UTF-8 → text; otherwise a hex dump (`hexdump -C`). `enter` shows the whole message; `y` copies the value (binary as `0x…`).
+- `e` exports the filtered buffer, oldest first, as JSON lines: `topic`, `partition`, `offset`, `timestamp`, `key`, `value`, `headers`; bytes that are not UTF-8 are base64 with a `*_encoding` field. Same file rules as the Query export.
+- `p` → produce form (also from Topics): key (empty = none), value and headers (multi-line, `key=value` per line), optional partition; `ctrl+s` sends and shows the resulting partition / offset, and the form stays open for the next record. The topic and partition are checked first (producing must not auto-create a topic); acknowledgement from all in-sync replicas; an empty value is sent as an empty value, never a tombstone. Unavailable in read-only.
 
 **Tab 3 — Groups** (auto-refresh)
 
 ```
-┌ consumer groups · 14 ─────────────────────────────────────┬ billing-consumer ─────────────────────┐
-│ / filter                                                  │ state Stable · 3 members              │
-│ group               state    members  topics  lag ▼       │ topic            p  committed  end    lag   │
-│ ▸ billing-consumer  Stable   3        1       182,331     │ payments.events  0  1.02M     1.08M  60.1K  │
-│   orders-indexer    Stable   6        2       1,204       │ payments.events  1  1.01M     1.07M  61.0K  │
-│   old-reporting     Empty    0        1       9.8M        │ …                                       │
-└───────────────────────────────────────────────────────────┴───────────────────────────────────────┘
- enter details · o reset offsets · a show empty/dead
+┌ consumer groups · 14 · 2 idle hidden ─────────────────────┬ billing-consumer ──────────────────────────┐
+│ / filter                                                  │ state Stable · 3 members · range           │
+│ group               state    members  topics  lag ▼       │ lag 182,331 · 1 topic · 6 partitions       │
+│   old-reporting     Empty    0        1       9.8M        │ topic            p  committed  end    lag  │
+│ ▸ billing-consumer  Stable   3        1       182,331 ↑   │ payments.events  0  1.02M      1.08M  60.1K│
+│   orders-indexer    Stable   6        2       1,204   =   │ …                                          │
+└───────────────────────────────────────────────────────────┴────────────────────────────────────────────┘
+ enter details · o reset offsets · a show idle · y copy name · ? help
 ```
 
-- Lag = end offset − committed offset per partition (partitions without commits shown as `–`, not 0).
-- Sorted by total lag desc; lag trend indicator (`↑` / `↓` / `=`) compared with the previous refresh.
-- Side panel: per topic-partition committed, end, lag, assigned member / client id / host.
-- `o` **reset offsets wizard** (disabled in read-only):
-  1. Scope: all topics of the group or one topic; all partitions or one.
-  2. Target: `earliest`, `latest`, `timestamp`, `offset`, `shift ±N`.
-  3. Dry-run table: partition, current → new, delta.
-  4. Confirm by typing the group name.
-  - Refuse unless the group state is `Empty` (Kafka requirement) and explain why.
+- Classic groups and KIP-848 consumer-protocol groups.
+- Lag = end offset − committed offset per partition, computed by lode; partitions without a commit are `–`, not 0, and left out of the total. Sorted by total lag descending, with a trend (`↑` / `↓` / `=`) against the previous refresh.
+- Dead groups and Empty groups without lag ("idle") are hidden until `a`; Empty groups *with* lag stay visible — they are the ones an offset reset is for. At most 500 groups are described per refresh (active ones first); the rest are listed with their state and `–` (`lag of 500 of 3,214`).
+- Side panel: state, members and protocol, lag summary, per topic-partition committed / end / lag and client, and the members (client, host, assigned partitions). `enter` opens the full per-partition details.
+- `o` **reset offsets wizard** (unavailable in read-only; refused before step 1 unless the group is `Empty`, and why):
+  1. Scope: all topics of the group (the partitions it committed) or one topic; all partitions or one.
+  2. Target: `earliest`, `latest`, `timestamp`, `offset`, `shift ±N` (partitions without a commit are skipped).
+  3. Dry-run table: topic, partition, current → new, delta (`b` goes back to the target).
+  4. Confirm by typing the group name — on every connection, since a reset cannot be undone.
+  - The backend refuses a group that is not Empty (Kafka's requirement) or does not exist, both at the dry run and again right before committing.
 
-**Tab 4 — Brokers**
+**Tab 4 — Brokers** (auto-refresh)
 
-- Cluster ID, controller, Kafka version where available, broker list (id, host:port, rack), under-replicated partition count across the cluster.
+- Cluster ID, controller (`*`), Kafka version (per-broker guesses from ApiVersions), broker list (id, host:port, rack, leaders, replicas, out-of-sync partitions; brokers partitions name but metadata does not list are `unavailable`), under-replicated and offline partition counts across the cluster. `y` copies host:port.
 
 ### 6.7 Hand-off to external tools
 
 | Key | Tool | Behaviour |
 |---|---|---|
-| `u` (SQL workspace) | `usql` | `tea.ExecProcess` with the connection URL; dashboard resumes when usql exits |
-| `u` (Redis workspace) | `redis-cli` (or `valkey-cli`) | Opens on the current host / DB (`-c` in cluster mode, `--tls` for `rediss://`); password passed via the `REDISCLI_AUTH` environment variable |
-| `k` (Kafka Topics / Messages) | `kcat` | Opens `kcat -C -t <topic>` with the current start position |
+| `u` (any tab of a SQL workspace, when not typing) | `usql` | Opens on the connection's URL; dashboard resumes when usql exits |
+| `u` (any tab of a Redis workspace, when not typing) | `redis-cli`, else `valkey-cli` | Opens on the current host / DB (`-n <db>`; `-c` in cluster mode, `--tls --sni <host>` for `rediss://`, `--user` when the URL names one) |
+| `k` (Kafka Topics / Messages) | `kcat` | Opens `kcat -C -t <topic>` with the tab's partition and start position (newest → `end`, newest − N → `-N`, oldest → `beginning`, offset, timestamp → `s@<ms>`) |
 
-- If the binary isn't on PATH, show `install with: brew install usql` (or `redis`, `kcat`) in the status bar instead.
-- **Never put secrets in argv.** For kcat write a temporary `-F` config file (mode 0600, removed on exit) with broker and SASL/TLS settings. For usql prefer its passfile / environment support; only fall back to a password in the URL if there is no alternative, and document it.
-- Read-only must carry over to usql (see 7.1 session parameters in the URL).
+- If the binary isn't on PATH, the status bar says how to install it (`brew install xo/xo/usql`, `redis`, `kcat`) — before any keychain prompt.
+- **Never put secrets in argv.** usql: Postgres passwords go in a temporary pgpass file named by `PGPASSFILE`; MySQL / MariaDB passwords (and Postgres ones a pgpass line cannot hold) go in the URL inside the `USQL_DSN` environment variable. redis-cli: `REDISCLI_AUTH` (and `VALKEYCLI_AUTH`). kcat: a temporary `-F` config file with brokers and SASL / TLS settings; `aws-msk-iam` is refused (kcat cannot do it).
+- Temporary files: a private directory (0700) per launch, files 0600, removed when the tool exits (any status, also when it cannot start) or when lode quits first.
+- **Read-only carries over to usql** through the same session parameters in its URL (§7.1). redis-cli cannot be made read-only: on read-only connections lode prints "redis-cli is not read-only — use a read-only ACL user" before starting it.
+- Back in lode the status bar says `back from usql` or the exit error.
 
 ## 7. Safety
 
 ### 7.1 Read-only mode
 - Defaults: `true` when `env: prod`, `false` otherwise; explicit `readonly:` always wins.
-- **Postgres:** set `default_transaction_read_only=on` as a startup parameter (URL `options=-c default_transaction_read_only=on`).
+- **Postgres:** `default_transaction_read_only=on` as a startup parameter (`options=-c default_transaction_read_only=on`, appended to any existing `options`).
 - **MySQL:** session variable `transaction_read_only=1` (go-sql-driver treats unknown DSN params as system variables).
-- **MariaDB:** `tx_read_only=1` (MariaDB name for the same variable).
-- **Redis:** there is no server-side read-only session, so lode enforces it in the Console via `COMMAND INFO` flags (see 6.5) and hides key actions. The real protection is an ACL user without write permissions (e.g. `+@read -@write -@dangerous`); the README should show how to create one.
-- **Redis hand-off:** redis-cli cannot be made read-only by lode. On read-only connections, show a one-line warning before opening it ("redis-cli is not read-only — use a read-only ACL user").
-- UI-level: write actions (kill/cancel sessions, kill clients, delete keys, set TTL, produce, offset reset) hidden from hints and refused with a status-bar explanation.
-- Docs must state that the real protection is a read-only DB user / Kafka ACL; lode read-only mode is a guardrail.
+- **MariaDB:** `tx_read_only=1` (MariaDB's name for the same variable).
+- **Before every Query statement** on a read-only connection the setting is applied again, so an earlier `set_config(…)` or `SET SESSION …` cannot open the door to writes.
+- **Redis:** there is no server-side read-only session, so lode enforces it in the Console via the command flags (§6.5) and hides key actions. The real protection is an ACL user without write permissions; the README shows how to create one.
+- **Kafka:** browsing never joins a group or commits; produce and offset reset are refused.
+- **UI and backend both refuse.** Write actions (cancel / terminate sessions, kill clients, delete keys, set TTLs, produce, offset reset) are hidden from hints and help and refused with a status-bar explanation; the backends refuse them again on read-only connections (`ErrReadOnly`), so a UI bug cannot write. lode's own fixed reads (Redis `CLIENT LIST`, `INFO`, `SLOWLOG`) stay available.
+- Docs must state that the real protection is a read-only database user / Redis ACL user / Kafka ACL; lode's read-only mode is a guardrail.
 
 ### 7.2 Confirmations
-- Destructive actions confirm with a dialog; offset reset and terminating sessions on `prod` require typing the target name.
-- Running a non-`SELECT` statement on an `env: prod` connection that is not read-only asks for confirmation first.
+- Destructive actions confirm with a dialog that says what will happen:
+  - SQL cancel query / terminate session; Redis kill client — yes / no; on `env: prod` (only reachable with `readonly: false`) the session or client id must be typed.
+  - Redis delete key — yes / no; on `env: prod` the key name must be typed.
+  - Redis console `FLUSHDB`, `FLUSHALL`, `CONFIG SET`, `CLIENT KILL`, `SCRIPT FLUSH`, `FUNCTION FLUSH` — yes / no; on `env: prod` the connection name must be typed.
+  - Kafka offset reset — the group name is always typed, after a dry run.
+- Running a statement that may write on an `env: prod` connection that is not read-only asks first (`y` only; `enter` does nothing). "May write" is anything but a plain read (`SELECT`, `WITH`, `VALUES`, `TABLE`, `EXPLAIN`, `SHOW` … without data-modifying words), and includes built-ins with side effects (`nextval`, `pg_advisory_lock`, `pg_terminate_backend`, `GET_LOCK`, …). User-defined functions are not detected; the read-only session is the real protection.
+- Ordering the Data view where no index serves the order asks first (§6.4): not destructive, but it can load the server.
 
 ### 7.3 Secrets
-- Never logged, never rendered, never written to history, never in argv. History files are mode 0600.
+- Never logged, never rendered, never written to history, never in argv. Resolved secrets are wrapped in a type whose every formatting path redacts. History files are mode 0600; the debug log records password *sources* and, for console commands, only the command word and argument count.
+- Hand-off tools get passwords through a temporary 0600 file or one environment variable (§6.7). Those variables are in the child's environment, which only the same user and root can read.
 
 ## 8. Architecture
 
 ```
 cmd/lode/main.go
-internal/config/          load, defaults, validation, env → readonly resolution
-internal/secret/          keychain:, env:, cmd: resolvers
-internal/backend/backend.go     Kind, Open(conn) dispatch by type
-internal/backend/sqldb/         SQL interface + dialects
-    sqldb.go  postgres.go  mysql.go (mysql + mariadb, with flavour switches)
-internal/backend/redis/         go-redis wrapper (standalone + cluster), command-flag cache
-internal/backend/kafka/         franz-go wrapper
-internal/tui/app.go       root model: home | workspace stack, overlays (help, switcher, confirm)
-internal/tui/home/
-internal/tui/sqlws/       tables.go  query.go  activity.go  info.go  dataview.go  recordview.go
-internal/tui/redisws/     keys.go  valueview.go  console.go  activity.go  info.go  bigkeys.go
-internal/tui/kafkaws/     topics.go  messages.go  groups.go  brokers.go  produce.go  reset.go
-internal/tui/components/  splitlist (list + side panel), grid, filterbar, statusbar, header, tabs,
-                          confirm, form, help, spinner
+internal/config/          load, defaults, validation, env → readonly; the template; Add (edit the file as text)
+internal/secret/          keychain:, env:, cmd: resolvers; secret.Value (redacts)
+internal/backend/backend.go     Kind, Open(conn) dispatch by type, Conn (ping, version), Credentials
+internal/backend/sqldb/         SQL interfaces + dialects: postgres*.go, mysql*.go (mysql + mariadb flavours),
+                                page.go, query.go, statement.go (MayWrite), cancel.go; sqldbtest/ (fake)
+internal/backend/redis/         go-redis wrapper (standalone + cluster): browse, console + policy.go, admin, info, bigkeys
+internal/backend/kafka/         franz-go wrapper: topics, consume, start, produce, groups, reset, cluster, awsiam;
+                                kafkatest/ (fake)
+internal/cli/             ls, check, config, version, help; command / flag definitions; man page
+internal/tui/app.go       root model: home | workspaces, overlays (help, switcher), hand-off
+internal/tui/home/        picker, add-connection form
+internal/tui/workspace/   the workspace shell: tabs, header, message routing
+internal/tui/session/     lazily opened backend, per-view request slots, auto-refresh
+internal/tui/sqlws/       tables, dataview, recordview, ddlview, query, export, activity, info
+internal/tui/redisws/     keys, tree, value, console, reply, activity, info, bigkeys
+internal/tui/kafkaws/     topics, messages, buffer, topicpick, produce, export, groups, reset, brokers
+internal/tui/components/  splitlist (list + side panel), grid, filterbar, confirm, form, textview, bars, frame
+internal/tui/keys/        global key bindings (also used by the man page)
+internal/tui/status/      background check results
 internal/tui/theme/       colours, env palette, adaptive colours
-internal/handoff/         usql, redis-cli, kcat launchers (temp config files, env)
-internal/decode/          shared value decoder (JSON / UTF-8 / hex) for Kafka and Redis
-internal/cli/             ls, check, config subcommands
+internal/handoff/         usql, redis-cli, kcat launchers (temp files, environment)
+internal/decode/          shared value decoder (JSON / UTF-8 / hex) and terminal-safe strings
+internal/export/          export files (0600, never overwrite, ~ expansion)
+internal/history/         per-connection history files
+internal/clipboard/       OSC 52 + pbcopy
+tools/                    genman (man page), formulatag (release tag check), kafkaseed, redisseed (sample data)
 ```
 
-### Backend interfaces (sketch)
+### Backend interfaces
 
-```go
-type SQL interface {
-    Info(ctx context.Context) (ServerInfo, error)
-    Namespaces(ctx context.Context, includeSystem bool) ([]string, error) // pg schemas / mysql databases
-    Tables(ctx context.Context, ns string) ([]Table, error)
-    Describe(ctx context.Context, ns, table string) (TableDetail, error)
-    DDL(ctx context.Context, ns, table string) (string, error)
-    Query(ctx context.Context, sql string, limit int) (*ResultSet, error)
-    Page(ctx context.Context, ns, table string, after PageCursor, size int) (*ResultSet, PageCursor, error)
-    Activity(ctx context.Context, includeIdle bool) ([]Session, error)
-    Cancel(ctx context.Context, id string, terminate bool) error
-    Close() error
-}
+The UI depends only on these interfaces; each kind's interface embeds smaller ones, so a feature adds methods without changing the others. The code is the reference for signatures.
 
-type Redis interface {
-    Info(ctx context.Context) (RedisInfo, error)                 // parsed INFO + cluster topology
-    Scan(ctx context.Context, cur ScanCursor, match string, count int) ([]string, ScanCursor, error) // merges cluster masters
-    Meta(ctx context.Context, keys []string) ([]KeyMeta, error)  // TYPE, PTTL, MEMORY USAGE, pipelined
-    Value(ctx context.Context, key string, page ValuePage) (Value, ValuePage, error) // type-aware, paged
-    Exec(ctx context.Context, args []string) (Reply, error)      // console; caller checks Flags first
-    Flags(ctx context.Context, cmd string) (CommandFlags, error) // cached COMMAND INFO
-    Subscribe(ctx context.Context, kind SubKind, channels []string) (<-chan PubSubMsg, error)
-    Clients(ctx context.Context, node string) ([]Client, error)
-    SlowLog(ctx context.Context, node string, n int) ([]SlowEntry, error)
-    KillClient(ctx context.Context, node, id string) error
-    SetTTL(ctx context.Context, key string, ttl time.Duration) error // ttl 0 = PERSIST
-    Delete(ctx context.Context, key string) error                    // UNLINK
-    SelectDB(ctx context.Context, db int) error                      // standalone only
-    Close() error
-}
+| Kind | Interface | Embeds (methods) |
+|---|---|---|
+| SQL | `sqldb.SQL` | `Browser` (Flavor, DefaultNamespace, Namespaces, Tables, Describe, DDL, Page, OrderIndex), `Querier` (Query), `Admin` (Activity, Cancel, Info), Close |
+| Redis | `redis.Redis` | `Browser` (Scan, Meta, Value, SetTTL, Delete, SelectDB), `Console` (Check, Exec, Flags, Commands, Subscribe), `Admin` (Nodes, Clients, SlowLog, Latency, KillClient, Info, BigKeys), IsCluster, ReadOnly, DB, Close |
+| Kafka | `kafka.Kafka` | `Browser` (Topics, TopicDetail, Resolve, Consume, Produce), `GroupAdmin` (Groups, GroupDetail, PlanReset, ApplyReset), `ClusterAdmin` (Cluster), Close |
 
-type Kafka interface {
-    Cluster(ctx context.Context) (ClusterInfo, error)
-    Topics(ctx context.Context, includeInternal bool) ([]Topic, error)
-    TopicDetail(ctx context.Context, name string) (TopicDetail, error)
-    Consume(ctx context.Context, spec ConsumeSpec) (<-chan Record, <-chan error) // no group, no commits
-    Produce(ctx context.Context, rec ProduceRecord) (Produced, error)
-    Groups(ctx context.Context) ([]GroupSummary, error)
-    GroupDetail(ctx context.Context, id string) (GroupDetail, error)
-    PlanReset(ctx context.Context, group string, spec ResetSpec) ([]OffsetChange, error)
-    ApplyReset(ctx context.Context, group string, plan []OffsetChange) error
-    Close() error
-}
-```
+- `Consume` returns a record channel and an error channel; it never uses a group id. Redis `Check` turns a console command into a plan (run, blocked, refused, confirm, subscribe, select) so the UI and `Exec` share one policy.
+- A workspace tab implements `workspace.Tab` (Key, Update, View, Status, Hints, Help); the shell routes each tab's command results back to that tab, so tabs must not use `tea.Sequence`.
 
 ### Rules
 - All I/O happens in `tea.Cmd`s; `Update` and `View` never block.
-- Each request gets a context with `defaults.timeout`; navigating away cancels in-flight requests for that view.
-- Auto-refresh via `tea.Tick`; back off (double the interval, max 30 s) when a refresh takes longer than the interval, as witr does.
+- Each request gets a context with `defaults.timeout` (except Query statements, §6.4, and waiting for a keychain prompt); navigating away cancels in-flight requests for that view, and showing it again resumes them.
+- Auto-refresh via `tea.Tick`: the next tick is scheduled only after a refresh finished; a refresh slower than the interval doubles it (max 30 s) and the title says `every 6s (slow)`; a hidden tab gets no ticks and refreshes when shown; a failed refresh keeps the last rows; a failed first load does not auto-refresh.
 - Errors go to the status bar (and the side panel when tied to a row); the app never panics on backend errors.
 - The UI depends only on the interfaces; backends are testable without the TUI.
-- Debug log (`--debug`) to `~/.local/state/lode/debug.log`, secrets redacted.
+- Debug log (`--debug`) to `~/.local/state/lode/debug.log`, secrets redacted, no query text, key names or command arguments.
 
 ## 9. Testing
 
-- **Kafka backend unit tests:** `franz-go/pkg/kfake` in-process cluster (topics, produce/consume, groups with lag, offset reset rules).
-- **Redis backend unit tests:** `miniredis` for SCAN paging, type-aware value reads, TTL, delete, console flag checks. (miniredis lacks `MEMORY USAGE`, `CLIENT LIST` details and cluster mode — cover those in integration tests.)
-- **Integration tests** (build tag `integration`): `testdata/docker-compose.yml` with `mysql:8.4`, `mariadb:11.4`, `postgres:17`, `redis:7.4`, `valkey/valkey:8`, a 3-master Redis cluster, and `apache/kafka` (KRaft, single node); `make seed` creates sample schemas and data, Redis keys of every type (including large ones and a stream with a consumer group), Kafka topics and a lagging consumer group.
-- **TUI tests:** `teatest` golden-file tests for home → open → each tab, filter, read-only refusal, and the reset wizard dry run.
-- **Minimum supported versions** (verify in CI or document): Postgres 13+, MySQL 8.0+, MariaDB 10.6+, Redis 6.2+ / Valkey 7.2+, Kafka 2.8+.
-- `make lint` (`golangci-lint`), `make test`, `make it` (integration), `make build`.
+- **Unit tests** (`make test`): config, secrets, CLI output; Kafka backend on `franz-go/pkg/kfake` (topics, produce / consume, groups with lag, KIP-848, offset reset rules); Redis backend on `miniredis` (SCAN paging, values, TTL, delete, console policy; a hook records every command sent). miniredis lacks `MEMORY USAGE`, `CLIENT LIST` details and cluster mode — those are covered by integration tests.
+- **TUI tests:** `teatest` golden files for every screen (`internal/tui/testdata/*.golden`: ASCII profile, forced dark background, mostly 120×30), plus `TestViewFitsTerminal`, which renders every screen at 80×24, 99×30, 120×30 and 200×50 and asserts every line is exactly the terminal width. UI tests use `sqldbtest.Fake`, `kafkatest.Fake` and the real Redis backend on miniredis.
+- **Integration tests** (build tag `integration`, names `TestIntegration*`, `make it`): `testdata/docker-compose.yml` with `postgres:17`, `mysql:8.4`, `mariadb:11.4`, `redis:7.4`, `valkey/valkey:8`, a 3-master Redis cluster and `apache/kafka` (KRaft, single node), on offset localhost ports. `make seed` loads sample data: SQL schemas (`testdata/seed`), Kafka topics and lagging Empty groups (`tools/kafkaseed`), Redis keys of every type including large ones and a stream with a consumer group (`tools/redisseed`). Packages run in parallel against the same services, so test-made objects are named `lode_it_…` / `lode-it…` and checks leave those out.
+- **Supported versions:** Postgres 13+, MySQL 8.0+, MariaDB 10.6+, Redis 6.2+ / Valkey 7.2+, Kafka 2.8+. CI runs the versions in the compose file; engine-specific queries say in a comment which versions they were checked against.
+- `make ci` runs what CI runs except integration: tidy, vet, lint, test, race, build, cross-compile, govulncheck, the formula's release tag, goreleaser check + snapshot. Details in [docs/development.md](docs/development.md).
 
-## 10. Milestones
+## 10. History
 
-| # | Scope | Done when |
-|---|---|---|
-| M1 | Config, secrets, `lode ls` / `lode check`, home picker with live status, theme, header, help overlay | Can list and ping all connection types from config |
-| M2 | SQL Tables tab + Data view + record view | Browse schemas and preview data on all three engines |
-| M3 | Query tab: editor, grid, cancel, history, CSV/JSON export | Run, cancel and export queries |
-| M4 | Kafka Topics + Messages (all start positions, follow, filter, decode, export) + produce | Tail and inspect messages without creating a consumer group |
-| M5 | Groups tab with lag + reset wizard | Reset offsets of an Empty group with dry run + typed confirmation |
-| M6 | Redis: Keys tab (SCAN, tree view, type-aware side panel, value view) + Console (flag checks, pub/sub) | Browse and inspect every key type on standalone and cluster |
-| M7 | Activity and Info tabs for SQL and Redis (incl. slowlog, big keys); Brokers tab; `ctrl+o` switcher; usql / redis-cli / kcat hand-off; read-only end-to-end | Full feature set; read-only verified on all engines |
-| M8 | goreleaser, Homebrew tap, README with GIF (vhs), man page | `brew install` works on macOS arm64 |
+lode v1 was built in eight milestones, one pull request each, by a coding agent working from this spec and a brief per milestone:
 
-## 11. Acceptance checklist (v1)
+| # | Scope |
+|---|---|
+| M1 | Config, secrets, `lode ls` / `lode check`, home picker with live status, theme, header, help overlay |
+| M2 | SQL Tables tab + Data view + record view |
+| M3 | Query tab: editor, grid, cancel, history, CSV / JSON export |
+| M4 | Kafka Topics + Messages (all start positions, follow, filter, decode, export) + produce |
+| M5 | Groups tab with lag + reset wizard |
+| M6 | Redis: Keys tab (SCAN, tree view, type-aware side panel, value view) + Console (flag checks, pub/sub) |
+| M7 | Activity and Info tabs for SQL and Redis (incl. slowlog, big keys); Brokers tab; `ctrl+o` switcher; usql / redis-cli / kcat hand-off; read-only end to end |
+| M8 | goreleaser, Homebrew formula, README with GIF (vhs), man page — released as v0.1.0 |
 
-- [ ] `lode` opens the picker in < 300 ms; unreachable hosts don't block the UI.
-- [ ] Opening a Postgres connection shows Tables / Query / Activity / Info; Redis shows Keys / Console / Activity / Info; Kafka shows Topics / Messages / Groups / Brokers.
-- [ ] Browsing 1M Redis keys never issues `KEYS` and never blocks the server (verify with `SLOWLOG` / `INFO commandstats`).
-- [ ] On a read-only Redis connection, `SET`, `DEL` and `FLUSHDB` are refused in the Console before reaching the server.
-- [ ] Switching between two open connections with `ctrl+o` keeps each workspace's state.
-- [ ] A 50-column, 1,000-row result scrolls smoothly; record view shows full values.
-- [ ] A long query can be cancelled with `ctrl+c` and the DB shows it cancelled.
-- [ ] Message browsing creates no consumer group (`kadm` describe shows nothing new).
-- [ ] Timestamp start position `-15m` lands on the right offsets per partition.
-- [ ] Offset reset refuses a non-Empty group and shows a correct dry run for an Empty one.
-- [ ] On an `env: prod` connection: header red, `READ-ONLY` badge, write SQL rejected by the server, produce/reset/kill/delete unavailable, usql hand-off also read-only.
-- [ ] No secret appears in `ps`, logs, history files or screenshots of the UI.
-- [ ] Works in macOS Terminal, iTerm2, Ghostty and WezTerm, light and dark themes, ≥ 80×24.
+Since then lode changes one pull request at a time (§12). The milestone briefs, the original spec and the list of later changes by release are in [docs/history/](docs/history/).
 
-## 12. Notes for the implementing agent
+## 11. Acceptance checks
 
-- Work milestone by milestone; keep `main` building and tests green after each one; commit per milestone.
-- Where this spec is silent, pick the simplest behaviour consistent with witr's style and note the decision in `docs/decisions.md` rather than stopping to ask.
-- Prefer small, composable components (`splitlist`, `grid`) reused across tabs over per-tab custom widgets.
+What must stay true. Each check names the tests that keep it; a change that breaks one is a regression.
+
+- `lode` opens the picker at once; unreachable hosts don't block the UI — checks run in the background with a timeout (tests use a closed port and a listener that never answers).
+- Postgres / MySQL / MariaDB show Tables / Query / Activity / Info; Redis Keys / Console / Activity / Info; Kafka Topics / Messages / Groups / Brokers — `TestOpenWorkspaceTabsPerKind`, a golden per tab.
+- Browsing Redis keys never issues `KEYS` and never blocks the server — `INFO commandstats` before and after browsing and big keys in `internal/backend/redis` integration tests (seeded keys, not 1M).
+- On a read-only Redis connection, `SET`, `DEL` and `FLUSHDB` are refused in the Console before reaching the server — `TestIntegrationReadOnlyConsole`, `TestIntegrationReadOnlyRedis` (Redis, Valkey, cluster).
+- Switching between two open connections with `ctrl+o` keeps each workspace's state — `TestSwitcherKeepsWorkspaceState`.
+- A 50-column, 1,000-row result scrolls smoothly; the record view shows full values — grid and record view tests.
+- A long query can be cancelled with `ctrl+c` and the database shows it cancelled — `TestIntegrationQueryCancel`, `TestIntegrationReadCancel`.
+- Message browsing creates no consumer group — `TestIntegrationBrowseAndProduce`, the kfake tests.
+- Timestamp start position `-15m` lands on the right offsets per partition — `TestResolveStartPositions` and the integration read.
+- Offset reset refuses a non-Empty group and shows a correct dry run for an Empty one — `TestIntegrationResetRefusesNonEmptyGroup`, `TestIntegrationResetEmptyGroup`, the reset goldens.
+- On an `env: prod` connection: red header, `READ-ONLY` badge, write SQL rejected by the server, produce / reset / kill / delete unavailable and refused by the backend, usql hand-off also read-only — `TestIntegrationReadOnlySQL`, `TestIntegrationReadOnlyRedis`, `TestIntegrationReadOnlyKafka`, the read-only goldens, the hand-off tests.
+- No secret appears in `ps`, logs, history files or the UI — hand-off tests assert argv, environment and temporary files; history and debug-log tests; `secret.Value` redaction tests.
+- Every screen fits the terminal from 80×24 up — `TestViewFitsTerminal`.
+- Works in macOS Terminal, iTerm2, Ghostty and WezTerm, light and dark themes, ≥ 80×24 — **manual**: the checklist in [docs/development.md](docs/development.md#manual-check-terminals-and-themes).
+
+## 12. Changing lode
+
+- **This file describes lode as it is.** A change in behaviour — a key, a screen, a rule, a default — updates the relevant section here in the same pull request. Choices this file does not need to carry go to `docs/decisions.md`, in a new section at the end.
+- Where this spec is silent, pick the simplest behaviour consistent with the rest of lode (and witr's style) and record the decision in `docs/decisions.md` rather than stopping to ask.
+- Keep the safety rules (§7) and the acceptance checks (§11). A change that touches read-only mode or secrets comes with tests that show writes are still refused and secrets still never reach logs, history, the screen or argv.
+- Prefer small, composable components (`splitlist`, `grid`, `confirm`, `form`) reused across tabs over per-tab custom widgets.
 - Keep engine-specific SQL in the dialect files only, with each query in a named constant and a comment saying which versions it was checked against.
+- New dependencies only for a clear reason (§3), recorded in `docs/decisions.md`.
+- Scope beyond §2 ("not supported yet") starts with an issue, so the change is agreed before it is built.

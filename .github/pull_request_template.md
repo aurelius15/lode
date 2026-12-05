@@ -1,10 +1,10 @@
-## What was built
+## What changed
 
-<!-- Milestone (SPEC §10) and the main pieces. Link the brief: docs/tasks/M<n>.md -->
+<!-- What the change does for a user (or for CI / the docs), and the main pieces. -->
 
 ## Decisions and deviations
 
-<!-- New entries in docs/decisions.md, and anything that differs from SPEC.md. -->
+<!-- New sections in docs/decisions.md and the SPEC.md sections updated. "None" if behaviour did not change. -->
 
 ## How to try it
 
@@ -19,9 +19,9 @@ export LODE_TEST_PASSWORD=lode-test
 - [ ] `make ci` passes locally (tidy, vet, lint, test, race, build, cross, vuln)
 - [ ] `make it` passes (integration, needs Docker)
 - [ ] Review pass on the full diff; findings fixed or listed below
-- [ ] Docs updated: README status, `docs/decisions.md`, `docs/tasks/M<n>.md`
+- [ ] Docs updated: `SPEC.md` (behaviour), `docs/decisions.md` (choices), README / help (user-visible)
 - [ ] No real hosts or secrets in code, tests, fixtures or commits
 
 ## Screens
 
-<!-- Golden render(s) of new or changed screens, in a code block. -->
+<!-- Golden render(s) of new or changed screens, in a code block. "None" otherwise. -->
