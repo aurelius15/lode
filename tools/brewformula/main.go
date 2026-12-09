@@ -1,8 +1,8 @@
-// Command brewformula writes the Homebrew formula of the
-// aurelius15/homebrew-tap repository for a stable release: the release's
+// Command brewformula writes lode's Homebrew formula, in the
+// aurelius15/homebrew-tap repository, for a stable release: the release's
 // prebuilt archives for darwin / linux × arm64 / amd64, with their SHA-256
-// sums from goreleaser's checksums.txt, and a HEAD build from source like
-// Formula/lode.rb's. The tap workflow (.github/workflows/tap.yml) runs it
+// sums from goreleaser's checksums.txt, and a HEAD build of main from
+// source with Go. The tap workflow (.github/workflows/tap.yml) runs it
 // once a release is published; `make brew-formula` runs it on goreleaser's
 // snapshot (CI's cross job), so a renamed archive or a missing platform
 // fails the pull request (docs/releasing.md). A summary goes to standard
@@ -250,14 +250,16 @@ func newFormula(tag string, sums map[string]string) (Formula, error) {
 	return f, nil
 }
 
-// The tap's formula. The stable build installs the archive's binary and
-// man page (goreleaser's archives.files); HEAD builds main like
-// Formula/lode.rb. The `version` line is explicit: Homebrew before 6.0.14
-// cannot read it from these URLs (it would take `64` from `…_arm64`),
-// and a wrong version breaks `test do` and upgrades, while a redundant
-// one only draws a `brew audit --strict` note. Every value in it is
-// checked above (a version, hex sums, URLs made of both), so nothing
-// needs quoting.
+// The tap's formula; this template and its golden file are its only
+// definition. The stable build installs the archive's binary and man page
+// (goreleaser's archives.files); HEAD builds main with Go as a release
+// does (CGO_ENABLED=0, the Makefile's version ldflags with the commit and
+// its date) and generates the man page with tools/genman. The `version`
+// line is explicit: Homebrew before 6.0.14 cannot read it from these URLs
+// (it would take `64` from `…_arm64`), and a wrong version breaks `test
+// do` and upgrades, while a redundant one only draws a `brew audit
+// --strict` note. Every value in it is checked above (a version, hex
+// sums, URLs made of both), so nothing needs quoting.
 var formulaTemplate = template.Must(template.New("lode.rb").Parse(`# Homebrew formula for lode (https://github.com/aurelius15/lode):
 #
 #   brew install aurelius15/tap/lode          # the release below, prebuilt
@@ -327,7 +329,7 @@ func render(f Formula) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// The stable version rules of tools/formulatag (a copy: both are
+// The stable version rules of tools/releasetag (a copy: both are
 // commands): no leading zeros, no pre-release or build part.
 
 type version [3]uint64

@@ -29,13 +29,14 @@ Each of these focuses on SQL, Redis or Kafka; lode puts all three in one tool, w
 
 lode runs on macOS and Linux. **Windows** is not supported yet: there are no Windows builds and CI does not test it. If you need it, say so in an [issue](https://github.com/aurelius15/lode/issues).
 
-**Homebrew** (macOS, Linux) — the repository is its own tap; the formula builds from source with Go:
+**Homebrew** (macOS, Linux) — installs the prebuilt binary and the man page from the tap [aurelius15/homebrew-tap](https://github.com/aurelius15/homebrew-tap):
 
 ```sh
-brew tap aurelius15/lode https://github.com/aurelius15/lode
-brew install aurelius15/lode/lode          # latest release
-brew install --HEAD aurelius15/lode/lode   # main
+brew install aurelius15/tap/lode          # latest release, prebuilt
+brew install --HEAD aurelius15/tap/lode   # main, built from source with Go
 ```
+
+**Installed from the old `aurelius15/lode` tap** (this repository, through v0.5.1)? lode moved to `aurelius15/tap`; if `brew update` does not move your install, run `brew uninstall lode && brew untap aurelius15/lode && brew install aurelius15/tap/lode`.
 
 **Go** 1.27.4+:
 
@@ -164,7 +165,7 @@ export LODE_TEST_PASSWORD=lode-test
 
 ## Status
 
-Every engine, tab and safety feature in [SPEC.md](SPEC.md) is built. Changes ship as [releases](https://github.com/aurelius15/lode/releases) (the release notes list them); `brew upgrade aurelius15/lode/lode` picks them up.
+Every engine, tab and safety feature in [SPEC.md](SPEC.md) is built. Changes ship as [releases](https://github.com/aurelius15/lode/releases) (the release notes list them); `brew upgrade lode` (or `brew upgrade aurelius15/tap/lode`) picks them up.
 
 Not supported yet: Windows, SSH tunnels, Schema Registry / Avro / Protobuf, Redis Sentinel and ElastiCache IAM auth, Kafka TLS beyond the system roots (CA file, client certificates), editing rows or values in a form, other backends. Ideas and requests are welcome as [issues](https://github.com/aurelius15/lode/issues).
 

@@ -34,6 +34,7 @@ A change that makes a choice adds a section at the end, headed
 - [After v0.5.0 — checks read secrets again](#after-v050--checks-read-secrets-again)
 - [After v0.5.1 — README pitch, comparison and Windows](#after-v051--readme-pitch-comparison-and-windows)
 - [After v0.5.1 — prebuilt Homebrew formula in aurelius15/homebrew-tap](#after-v051--prebuilt-homebrew-formula-in-aurelius15homebrew-tap)
+- [After v0.5.1 — releases from RELEASE; the in-repo formula retired](#after-v051--releases-from-release-the-in-repo-formula-retired)
 
 ## M1 — config, secrets, CLI and connection picker
 
@@ -2134,3 +2135,79 @@ adds it: the source formula here stays, and so does its release trigger.
   `Formula/lode.rb` here and retiring it, and pointing the README's
   Install at the tap once it carries a release (v0.5.1 is backfilled by
   hand with `gh workflow run tap.yml -f tag=v0.5.1` after this merges).
+
+## After v0.5.1 — releases from RELEASE; the in-repo formula retired
+
+The previous change put a prebuilt formula in `aurelius15/homebrew-tap`
+and left `Formula/lode.rb` here, which built from source and triggered
+releases. The tap now carries v0.5.1 (backfilled by hand; `brew install
+aurelius15/tap/lode` and `brew test` checked on a Mac), so this change
+moves the release trigger and retires the formula here.
+
+- **The in-repo formula is retired.** It built lode from source on every
+  install (about 30 s, with Go as a build dependency); the tap's formula
+  installs the release archive in seconds, and its `--HEAD` build is the
+  one the old formula had. Two formulae for one program would drift, and
+  users would have to choose a tap. `Formula/lode.rb` is deleted; the
+  README, releasing.md and SPEC §3 name `aurelius15/tap` only.
+- **The release trigger is a `RELEASE` file**: one line, the tag
+  (`v0.5.1` now). Merging a PR that changes it releases, as the formula
+  bump did. `tools/releasetag` (`make release-tag`; formerly
+  `tools/formulatag`, `make formula-tag`) keeps every rule: one stable
+  `vMAJOR.MINOR.PATCH`, not below the latest stable tag on `origin`,
+  checked in `make ci` and the `cross` job, so a bad bump fails its pull
+  request. The file must be the tag and at most a final newline (no
+  spaces, carriage return or second line), so release.yml's shell
+  comparison with a pushed tag (`"$(cat RELEASE)"`) agrees with the
+  tool. The `cross` step's id becomes `release-tag`; the job output
+  stays `tag`, which the `release` and `tap` jobs read. Nothing else in
+  the release path changes: the `release` job, its re-run rules,
+  release.yml (a stable tag must be the one `RELEASE` names; a
+  pre-release need not) and the tap jobs.
+- **Why a file named `RELEASE`.** The tag has to be in the merged commit,
+  so that a reviewed pull request is what releases and CI can check the
+  version before the merge. Nothing else here can hold it: `main.version`
+  is set by ldflags, goreleaser takes the version from the tag, and the
+  tap's formula is written after the release. Not `VERSION`: the
+  Makefile's `VERSION` is `git describe` (the build's version, such as
+  `0.5.1-3-gabc1234` between releases), and a file of that name holding
+  something else would mislead. `RELEASE` names what it holds: the
+  release the next merge publishes, or the latest one.
+- **`tap_migrations.json`** at the repository root, `{"lode":
+  "aurelius15/tap"}`, for users who tapped `aurelius15/lode` (this
+  repository as its own tap). The format is Homebrew's (docs, "Migrating
+  a formula to a tap": delete the formula in the old tap and add it to
+  `tap_migrations.json`; Homebrew's own taps use it): old formula name to
+  the new tap, or to `tap/new-name` for a formula also renamed, which
+  lode is not. In Homebrew's current code (`brew update`'s reporter),
+  when the deleted formula is installed from the old tap, the install
+  moves to `aurelius15/tap` if that tap is installed, the tap is added
+  first if it is trusted, and otherwise brew prints the commands
+  (`brew tap`, `brew trust`, `brew reinstall lode`). Homebrew migrates
+  formulae within its own organisation; **between two third-party taps
+  this is unverified** (no one has run it on a Mac with the old tap).
+  The manual fallback, in the README and releasing.md: `brew uninstall
+  lode && brew untap aurelius15/lode && brew install
+  aurelius15/tap/lode`. The file stays: it costs nothing while anyone
+  may still have the old tap.
+- **brewformula's template and golden file are the formula's only
+  definition.** Its test comparing the HEAD build, head URL and Go
+  dependency with `Formula/lode.rb` went with the file. The rendered
+  formula is unchanged, and so is the golden.
+- **releasing.md's examples** move from v0.4.0, which is below the latest
+  release and would now be refused, to v0.5.2 (and v0.6.0-rc.1 for a
+  pre-release).
+- **On merge**, `RELEASE` names v0.5.1, which is released: the `release`
+  job finds the tag and its release and publishes nothing; the tap is
+  untouched.
+- **Supersedes**: *After v0.3.1 — releases from the formula bump*, for
+  where the version comes from (its mechanism stands, with `RELEASE` in
+  place of the formula's `tag:`); the source-formula parts of *M8*
+  (*Private repository; source formula in this repository*, with the
+  release bumping the formula's `tag:` and `release.yml` refusing a tag
+  the formula does not name) and of *After v0.2.0 — public repository*
+  (*Homebrew: the same source formula, over HTTPS*); and, in *After
+  v0.5.1 — prebuilt Homebrew formula in aurelius15/homebrew-tap*, "the
+  source formula here stays, and so does its release trigger", the test
+  comparing the HEAD build with `Formula/lode.rb`, and *Left for a later
+  change* (this is that change).

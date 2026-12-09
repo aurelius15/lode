@@ -2,10 +2,11 @@
 # (+ `make it`; goreleaser installed for the release dry run) reproduces
 # it locally. `ci-ok` is the single gate: a PR may be merged only
 # when it is green. See docs/development.md. On a push to main, the
-# release job then publishes the release the Homebrew formula names if
-# it is new, and the tap job writes it to aurelius15/homebrew-tap
-# (tap.yml; docs/releasing.md). release.yml calls this workflow on a
-# `v*` tag pushed by hand before goreleaser publishes anything.
+# release job then publishes the release the RELEASE file names if it is
+# new, and the tap job writes its Homebrew formula to
+# aurelius15/homebrew-tap (tap.yml; docs/releasing.md). release.yml calls
+# this workflow on a `v*` tag pushed by hand before goreleaser publishes
+# anything.
 name: CI
 
 on:
@@ -68,8 +69,8 @@ jobs:
         run: make build
       - *save-go-cache
 
-  # The release tag Formula/lode.rb names (checked: a stable version not
-  # below the latest release, so a bad bump fails its PR), the four
+  # The release tag RELEASE names (checked: a stable version not below
+  # the latest release, so a bad bump fails its PR), the four
   # release platforms, then the goreleaser check and snapshot on the same
   # build cache (seconds): it checks .goreleaser.yaml and builds the
   # archives and the man page exactly as a release would, without
@@ -82,14 +83,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
-      tag: ${{ steps.formula.outputs.tag }}
+      tag: ${{ steps.release-tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
       - id: go
         uses: ./.github/actions/setup-go
-      - id: formula
-        name: release tag of the Homebrew formula
-        run: make -s formula-tag >> "$GITHUB_OUTPUT"
+      - id: release-tag
+        name: release tag in RELEASE
+        run: make -s release-tag >> "$GITHUB_OUTPUT"
       - name: cross-compile release platforms
         run: make cross
       - uses: goreleaser/goreleaser-action@v7
@@ -169,9 +170,9 @@ jobs:
             esac
           done
 
-  # Release from the formula (docs/releasing.md): on a push to main whose
-  # Formula/lode.rb names a tag that does not exist yet, once ci-ok
-  # passed, tag this commit and publish the release with goreleaser. Here
+  # Release from RELEASE (docs/releasing.md): on a push to main whose
+  # RELEASE file names a tag that does not exist yet, once ci-ok passed,
+  # tag this commit and publish the release with goreleaser. Here
   # and not through release.yml, because a tag pushed with the
   # GITHUB_TOKEN starts no workflow. release.yml publishes the tags people
   # push; this job publishes only the tags it creates (tagger
@@ -249,7 +250,7 @@ jobs:
           GORELEASER_CURRENT_TAG: ${{ needs.cross.outputs.tag }}
 
   # The Homebrew tap (tap.yml), once the release job above published a
-  # release (a stable one: the formula names stable tags only): write its
+  # release (a stable one: RELEASE names stable tags only): write its
   # formula to aurelius15/homebrew-tap. Skipped on every other run, pull
   # requests included; not part of the gate. If it fails, the release is
   # out and only the tap is behind: re-run it (docs/releasing.md).

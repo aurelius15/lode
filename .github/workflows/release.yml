@@ -1,11 +1,11 @@
 # Release by hand: pushing a `v*` tag on a commit of main runs the full CI
 # (ci.yml), then goreleaser publishes the GitHub release:
-# archives, checksums, changelog. Homebrew installs come from
-# Formula/lode.rb, which must name the tag, unless it is a pre-release.
-# A stable release's formula then goes to aurelius15/homebrew-tap
-# (tap.yml). Stable releases normally need no tag push: merging the
-# formula bump publishes it from ci.yml's release job, whose tag starts
-# no workflow. See docs/releasing.md.
+# archives, checksums, changelog. A stable tag must be the one the
+# RELEASE file names; a pre-release need not. A stable release's Homebrew
+# formula then goes to aurelius15/homebrew-tap (tap.yml). Stable releases
+# normally need no tag push: merging a RELEASE bump publishes it from
+# ci.yml's release job, whose tag starts no workflow. See
+# docs/releasing.md.
 name: Release
 
 on:
@@ -36,18 +36,19 @@ jobs:
             echo "::error::the tagged commit $GITHUB_SHA is not on main"
             exit 1
           fi
-      # The formula is what `brew install` builds, so it names stable
-      # releases only; a pre-release (v0.4.0-rc.1) leaves it alone.
-      - name: the Homebrew formula names this tag, unless a pre-release
+      # RELEASE names stable releases only (tools/releasetag checks it on
+      # every PR): the tap's formula, which `brew install` gives everyone,
+      # follows them. A pre-release (v0.6.0-rc.1) leaves it alone.
+      - name: RELEASE names this tag, unless a pre-release
         run: |
           version='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
           if [[ "$GITHUB_REF_NAME" =~ $version-[0-9A-Za-z.-]+$ ]]; then
-            echo "pre-release $GITHUB_REF_NAME: the formula keeps its stable tag"
+            echo "pre-release $GITHUB_REF_NAME: RELEASE keeps its stable tag"
           elif ! [[ "$GITHUB_REF_NAME" =~ $version$ ]]; then
             echo "::error::$GITHUB_REF_NAME is not vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-<pre-release>"
             exit 1
-          elif ! grep -qF "tag: \"$GITHUB_REF_NAME\"" Formula/lode.rb; then
-            echo "::error::Formula/lode.rb does not name $GITHUB_REF_NAME (bump its tag: first; merging the bump releases it)"
+          elif [ "$(cat RELEASE)" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::RELEASE does not name $GITHUB_REF_NAME (bump it first; merging the bump releases it)"
             exit 1
           fi
 

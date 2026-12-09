@@ -1,12 +1,13 @@
 # Homebrew tap: after a stable release is published, write its formula
-# to the tap repository aurelius15/homebrew-tap (Formula/lode.rb), so
-# `brew install aurelius15/tap/lode` installs the release's prebuilt
-# archive. tools/brewformula renders the formula from the release's
-# checksums.txt (all four archives, checked against it first). Called by
-# ci.yml's tap job after its release job published a release, and by
-# release.yml's after a stable tag pushed by hand; run it by hand to
-# backfill a release or to recover (`gh workflow run tap.yml -f
-# tag=v0.5.1`). See docs/releasing.md.
+# to the tap repository aurelius15/homebrew-tap (the tap's
+# Formula/lode.rb, lode's only Homebrew formula), so `brew install
+# aurelius15/tap/lode` installs the release's prebuilt archive.
+# tools/brewformula renders the formula from the release's checksums.txt
+# (all four archives, checked against it first). Called by ci.yml's tap
+# job after its release job published a release (a RELEASE bump merged),
+# and by release.yml's after a stable tag pushed by hand; run it by hand
+# to recover or to backfill a release (`gh workflow run tap.yml -f
+# tag=v0.5.2`). See docs/releasing.md.
 name: Homebrew tap
 
 on:

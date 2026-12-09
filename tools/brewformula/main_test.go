@@ -10,8 +10,10 @@ import (
 )
 
 // The golden file is the formula for v0.5.1, from that release's own
-// checksums.txt. After an intended change to the template, regenerate it
-// with the command itself and read the diff (tools have no -update flag):
+// checksums.txt. It and the template in main.go are the one definition
+// of lode's Homebrew formula, the HEAD build included. After an intended
+// change to the template, regenerate it with the command itself and read
+// the diff (tools have no -update flag):
 //
 //	go run ./tools/brewformula -tag v0.5.1 -checksums tools/brewformula/testdata/checksums.txt -o tools/brewformula/testdata/lode.rb.golden
 //	git diff tools/brewformula/testdata
@@ -59,73 +61,6 @@ func TestGoldenIsRuby(t *testing.T) {
 	if err != nil || !strings.Contains(string(out), "Syntax OK") {
 		t.Fatalf("ruby -c %s: %v\n%s", golden, err, out)
 	}
-}
-
-// A HEAD install builds exactly as Formula/lode.rb's install does (the
-// source formula in this repository), and so does its test.
-func TestHeadBuildMatchesRepositoryFormula(t *testing.T) {
-	src, err := os.ReadFile("../../Formula/lode.rb")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, err := os.ReadFile(golden)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, head, ok := strings.Cut(string(want), "    if build.head?\n")
-	if !ok {
-		t.Fatal("the formula has no `if build.head?`")
-	}
-	head, _, _ = strings.Cut(head, "    else\n")
-	install, ok := block(string(src), "  def install\n")
-	if !ok {
-		t.Fatal("Formula/lode.rb has no def install")
-	}
-	if got := trimLines(head); got != trimLines(install) {
-		t.Errorf("HEAD install:\n%s\nFormula/lode.rb's install:\n%s", got, trimLines(install))
-	}
-	test, ok := block(string(src), "  test do\n")
-	if !ok {
-		t.Fatal("Formula/lode.rb has no test do")
-	}
-	if got, _ := block(string(want), "  test do\n"); got != test {
-		t.Errorf("test do:\n%s\nFormula/lode.rb's:\n%s", got, test)
-	}
-	// Formula/lode.rb's `head "<url>", branch: "main"` and its Go build
-	// dependency are the head block's.
-	headBlock, ok := block(string(want), "  head do\n")
-	if !ok {
-		t.Fatal("the formula has no head do")
-	}
-	_, srcHead, ok := strings.Cut(string(src), "\n  head ")
-	srcHead, _, _ = strings.Cut(srcHead, "\n")
-	if !ok || !strings.Contains(headBlock, "url "+srcHead+"\n") {
-		t.Errorf("head block:\n%s\nFormula/lode.rb's head: %s", headBlock, srcHead)
-	}
-	if dep := `depends_on "go" => :build`; !strings.Contains(string(src), dep) || !strings.Contains(headBlock, dep) {
-		t.Errorf("head block:\n%s\nwant %s, as in Formula/lode.rb", headBlock, dep)
-	}
-}
-
-// block returns the lines after start up to the `end` at start's indent.
-func block(src, start string) (string, bool) {
-	_, rest, ok := strings.Cut(src, start)
-	if !ok {
-		return "", false
-	}
-	indent := start[:len(start)-len(strings.TrimLeft(start, " "))]
-	body, _, ok := strings.Cut(rest, "\n"+indent+"end\n")
-	return body, ok
-}
-
-func trimLines(s string) string {
-	var lines []string
-	for line := range strings.Lines(s) {
-		if line = strings.TrimSpace(line); line != "" {
-			lines = append(lines, line)
-		}
-	}
-	return strings.Join(lines, "\n")
 }
 
 func TestParseChecksums(t *testing.T) {

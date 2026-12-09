@@ -22,7 +22,7 @@ maintained).
 | `make build` | Build `./lode` with version ldflags |
 | `make test` | Unit tests (miniredis, kfake, teatest goldens) |
 | `make lint` | `golangci-lint` (config in `.golangci.yml`, gofmt + goimports included) |
-| `make ci` | Everything CI checks except integration: `tidy vet lint test race build cross vuln formula-tag release-dry brew-formula` (the goreleaser check and snapshot run only when goreleaser is installed, the tap's formula only when there is a `dist/`) |
+| `make ci` | Everything CI checks except integration: `tidy vet lint test race build cross vuln release-tag release-dry brew-formula` (the goreleaser check and snapshot run only when goreleaser is installed, the tap's formula only when there is a `dist/`) |
 | `make tidy` | Fails if `go.mod` / `go.sum` are not tidy |
 | `make race` | Tests with the race detector (cgo on for tests only) |
 | `make cross` | Compile darwin/linux × amd64/arm64 |
@@ -33,7 +33,7 @@ maintained).
 | `make it-down` / `make it-logs` | Stop the services / show their logs |
 | `make man` | Generate `manpages/lode.1.gz` from the CLI's own definitions (`tools/genman`; not committed) |
 | `make install` | build, then install `lode` and `lode(1)` under `PREFIX` (default `/usr/local`) |
-| `make formula-tag` | Print the release tag `Formula/lode.rb` names (`tag=…`, `new=true\|false`); fails unless it is one stable `vX.Y.Z` not below the latest tag on `origin` (`tools/formulatag`) |
+| `make release-tag` | Print the release tag `RELEASE` names (`tag=…`, `new=true\|false`); fails unless the file is one line, a stable `vX.Y.Z` not below the latest tag on `origin` (`tools/releasetag`) |
 | `make release-check` / `make release-snapshot` | `goreleaser check` / build every archive and the checksums into `dist/` without publishing |
 | `make brew-formula` | Render the Homebrew tap's formula from the snapshot's `dist/checksums.txt` into `dist/lode.rb`, as the tap workflow does for a release (`tools/brewformula`); fails if an archive it installs is missing or renamed. Skipped when there is no `dist/` |
 | `make demo` | Re-record `docs/demo.gif` from `docs/demo.tape` with vhs against the seeded services |
@@ -61,12 +61,12 @@ same command.
 |---|---|---|
 | `lint` | every PR and `main` | `make tidy`, golangci-lint, `make vuln` |
 | `test` | every PR and `main` | `make vet test build` |
-| `cross` | every PR and `main` | `make formula-tag` (the formula's release tag, for `release`), `make cross`, then `make release-check release-snapshot` (goreleaser; own job so it runs in parallel) and `make brew-formula` on the snapshot |
+| `cross` | every PR and `main` | `make release-tag` (the release tag in `RELEASE`, for `release`), `make cross`, then `make release-check release-snapshot` (goreleaser; own job so it runs in parallel) and `make brew-formula` on the snapshot |
 | `race` | every PR and `main` | `make race` (own job so it runs in parallel) |
 | `integration` | every PR and `main` | `make it` against the compose stack (Postgres 17, MySQL 8.4, MariaDB 11.4, Redis 7.4, Valkey 8, Redis cluster, Kafka 3.9) |
 | `macos` | every PR, `main` and manual runs | `make vet test build` on macOS (the job's condition skips PRs only while the repository is private, where macOS minutes cost 10×) |
 | `ci-ok` | always | Gate: fails unless every job above passed or was skipped |
-| `release` | pushes to `main`, after `ci-ok` passed | If the formula's tag does not exist yet: tag this commit and publish the release with goreleaser (`contents: write`); otherwise nothing. Not part of the gate. See [releasing.md](releasing.md) |
+| `release` | pushes to `main`, after `ci-ok` passed | If the tag `RELEASE` names does not exist yet: tag this commit and publish the release with goreleaser (`contents: write`); otherwise nothing. Not part of the gate. See [releasing.md](releasing.md) |
 | `tap` | pushes to `main`, after `release` published a release | Calls [tap.yml](../.github/workflows/tap.yml): writes the release's formula to `aurelius15/homebrew-tap` (environment `homebrew-tap`). Skipped otherwise; not part of the gate. See [releasing.md](releasing.md#homebrew-tap) |
 
 Each check job sets Go up with
@@ -76,13 +76,14 @@ the newest one that job saved on `main`. Only pushes to `main` save
 caches (the job's last step), so a PR starts from `main`'s warm build.
 Both release paths' goreleaser steps restore the `cross` job's cache.
 
-Merging a PR that bumps the `tag:` in `Formula/lode.rb` releases it: the
+Merging a PR that bumps the tag in `RELEASE` releases it: the
 `release` job tags the merge commit and publishes it once that run's
 `ci-ok` passed, then the `tap` job updates the Homebrew tap. A `v*` tag
 pushed by hand (pre-releases, or the fallback) runs
 [.github/workflows/release.yml](../.github/workflows/release.yml)
-instead: the tag must be on `main`, the whole CI above runs on it, then
-goreleaser publishes and, for a stable tag, tap.yml updates the tap. See
+instead: the tag must be on `main` (and, if stable, be the one `RELEASE`
+names), the whole CI above runs on it, then goreleaser publishes and,
+for a stable tag, tap.yml updates the tap. See
 [releasing.md](releasing.md).
 
 **`ci-ok` is the merge gate.** Never merge a PR whose `ci-ok` is not

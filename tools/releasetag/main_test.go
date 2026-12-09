@@ -6,14 +6,14 @@ import (
 	"testing"
 )
 
-// The formula in the repository names one stable tag (the remote's tags,
-// and so the downgrade check, are CI's: `make formula-tag`).
-func TestRepositoryFormula(t *testing.T) {
-	src, err := os.ReadFile("../../Formula/lode.rb")
+// RELEASE in the repository names one stable tag (the remote's tags, and
+// so the downgrade check, are CI's: `make release-tag`).
+func TestRepositoryRelease(t *testing.T) {
+	src, err := os.ReadFile("../../RELEASE")
 	if err != nil {
 		t.Fatal(err)
 	}
-	tag, err := formulaTag(src)
+	tag, err := releaseTag(src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,19 +22,26 @@ func TestRepositoryFormula(t *testing.T) {
 	}
 }
 
-func TestFormulaTag(t *testing.T) {
+func TestReleaseTag(t *testing.T) {
 	tests := []struct {
 		name, src, want, err string
 	}{
-		{name: "url line", src: "  url \"https://github.com/aurelius15/lode.git\", tag: \"v0.3.1\"\n", want: "v0.3.1"},
-		{name: "spacing", src: `url "x", tag:"v1.2.3"`, want: "v1.2.3"},
-		{name: "comment mentions the tag", src: "# bump the tag below\nurl \"x\", tag: \"v0.4.0\"\n", want: "v0.4.0"},
-		{name: "none", src: `url "x"`, err: "found 0"},
-		{name: "two", src: "url \"x\", tag: \"v1.0.0\"\nurl \"y\", tag: \"v1.0.1\"\n", err: "found 2"},
+		{name: "one line", src: "v0.5.2\n", want: "v0.5.2"},
+		{name: "no final newline", src: "v0.5.2", want: "v0.5.2"},
+		// The version itself is plan's to check.
+		{name: "any word", src: "0.5\n", want: "0.5"},
+		{name: "empty", src: "", err: "want one line"},
+		{name: "newline only", src: "\n", err: "want one line"},
+		{name: "two lines", src: "v0.5.1\nv0.5.2\n", err: "want one line"},
+		{name: "blank line after", src: "v0.5.2\n\n", err: "want one line"},
+		{name: "trailing space", src: "v0.5.2 \n", err: "want one line"},
+		{name: "leading space", src: " v0.5.2\n", err: "want one line"},
+		{name: "CRLF", src: "v0.5.2\r\n", err: "want one line"},
+		{name: "formula line", src: `url "x", tag: "v0.5.2"`, err: "want one line"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := formulaTag([]byte(tt.src))
+			got, err := releaseTag([]byte(tt.src))
 			if tt.err != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.err) {
 					t.Fatalf("err = %v, want %q", err, tt.err)
@@ -42,7 +49,7 @@ func TestFormulaTag(t *testing.T) {
 				return
 			}
 			if err != nil || got != tt.want {
-				t.Fatalf("formulaTag = %q, %v; want %q", got, err, tt.want)
+				t.Fatalf("releaseTag = %q, %v; want %q", got, err, tt.want)
 			}
 		})
 	}

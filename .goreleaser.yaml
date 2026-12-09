@@ -1,5 +1,5 @@
 # goreleaser v2 config for lode (SPEC §3 Release row). See
-# docs/releasing.md: ci.yml's release job (after a formula bump) or
+# docs/releasing.md: ci.yml's release job (after a RELEASE bump) or
 # release.yml (a `v*` tag pushed by hand) runs this; `make
 # release-snapshot` builds the same artifacts locally into dist/ without
 # publishing anything.
@@ -67,8 +67,8 @@ release:
   draft: false
 
 # No Homebrew cask: the archives are not signed or notarized, so macOS
-# would quarantine a cask's binary. Formula/lode.rb in this repository
-# builds from source; after a stable release, tap.yml writes a formula
-# that installs these archives to aurelius15/homebrew-tap (formulae are
-# not quarantined). No `brews` section either: it is deprecated, so
-# tools/brewformula renders that formula (docs/releasing.md).
+# would quarantine a cask's binary. Instead, after a stable release,
+# tap.yml writes a formula that installs these archives to
+# aurelius15/homebrew-tap (formulae are not quarantined). No `brews`
+# section either: it is deprecated, so tools/brewformula renders that
+# formula (docs/releasing.md).

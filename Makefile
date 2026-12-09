@@ -13,7 +13,7 @@ COMPOSE  := $(shell docker compose version >/dev/null 2>&1 && echo "docker compo
 export CGO_ENABLED := 0
 export LODE_TEST_PASSWORD ?= lode-test
 
-.PHONY: build install test lint it it-names it-up it-down it-logs seed clean ci tidy vet race cross vuln man formula-tag release-check release-snapshot release-dry brew-formula demo
+.PHONY: build install test lint it it-names it-up it-down it-logs seed clean ci tidy vet race cross vuln man release-tag release-check release-snapshot release-dry brew-formula demo
 
 build:
 	go build -trimpath -ldflags '$(LDFLAGS)' -o $(BINARY) $(PKG)
@@ -34,7 +34,7 @@ lint:
 # Everything CI checks except the integration tests (`make it`); the
 # goreleaser check and snapshot only when goreleaser is installed, and the
 # tap's formula only from a snapshot in dist/.
-ci: tidy vet lint test race build cross vuln formula-tag release-dry brew-formula
+ci: tidy vet lint test race build cross vuln release-tag release-dry brew-formula
 
 # Fails if go.mod / go.sum are not tidy.
 tidy:
@@ -62,10 +62,10 @@ vuln:
 man:
 	go run ./tools/genman -o manpages/lode.1.gz -version $(VERSION) -date $(DATE)
 
-# The release tag Formula/lode.rb names, checked against the remote's
-# tags (tools/formulatag): tag=… and new=true|false for CI's release job.
-formula-tag:
-	go run ./tools/formulatag
+# The release tag RELEASE names, checked against the remote's tags
+# (tools/releasetag): tag=… and new=true|false for CI's release job.
+release-tag:
+	go run ./tools/releasetag
 
 # goreleaser (https://goreleaser.com, v2): validate .goreleaser.yaml, or
 # build every archive and the checksums into dist/
