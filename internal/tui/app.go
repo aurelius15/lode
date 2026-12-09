@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sync"
 	"time"
 
@@ -218,6 +219,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case configLoadedMsg:
 		return m, m.reload(msg.cfg, msg.note)
+
+	case home.SecretsChangedMsg:
+		return m, m.resetForSecrets(msg.Sources)
 
 	case home.EditConfigMsg:
 		return m, m.editConfig()
@@ -534,6 +538,24 @@ func (m *Model) reload(cfg *config.Config, msg string) tea.Cmd {
 		m.home.SetMessage(msg, false)
 	}
 	m.log.Debug("config reloaded", "path", cfg.Path, "connections", len(cfg.Connections), "problems", len(cfg.Problems))
+	return tea.Batch(cmds...)
+}
+
+// resetForSecrets resets the open workspaces whose connection uses one of
+// srcs: a check read new values for them, and the workspaces' backends
+// hold the old ones. Like a config change, the reset gives fresh tabs that
+// reconnect lazily with the new value.
+func (m *Model) resetForSecrets(srcs []string) tea.Cmd {
+	var cmds []tea.Cmd
+	for name, ws := range m.workspaces {
+		c := ws.Conn()
+		if !slices.ContainsFunc(backend.SecretSources(&c), func(s string) bool { return slices.Contains(srcs, s) }) {
+			continue
+		}
+		tabs, closer := m.content(c)
+		cmds = append(cmds, ws.Reset(c, tabs, closer))
+		m.log.Debug("workspace reset after secret change", "conn", name)
+	}
 	return tea.Batch(cmds...)
 }
 

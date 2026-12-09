@@ -33,6 +33,11 @@ type EditConfigMsg struct{}
 // CopyMsg asks the app to copy text to the clipboard.
 type CopyMsg struct{ Text string }
 
+// SecretsChangedMsg tells the app that a check read new values for these
+// credential sources (backend.Result.SecretsChanged): workspaces opened
+// with the old values must reconnect.
+type SecretsChangedMsg struct{ Sources []string }
+
 // checkResultMsg carries one check result. gen guards against results from
 // a previous config.
 type checkResultMsg struct {
@@ -226,8 +231,11 @@ func (m *Model) checkCmd(c config.Connection) tea.Cmd {
 func (m *Model) Update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case checkResultMsg:
+		// The new secret is cached even when the result is stale (a
+		// reload superseded it), so its change is reported either way.
+		changed := secretsChanged(msg.result)
 		if msg.gen != m.gen {
-			return nil
+			return changed
 		}
 		m.pending = max(m.pending-1, 0)
 		st := status.Status{State: status.Failed, Result: msg.result}
@@ -238,7 +246,7 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 		if m.pending == 0 {
 			m.setMessage(m.summary(), false)
 		}
-		return nil
+		return changed
 	case spinner.TickMsg:
 		if m.pending == 0 {
 			return nil
@@ -248,7 +256,7 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 		return cmd
 	case addTestedMsg:
 		m.addTested(msg)
-		return nil
+		return secretsChanged(msg.result)
 	case addSavedMsg:
 		return m.addSaved(msg)
 	case tea.KeyMsg:
@@ -262,6 +270,16 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 		return cmd
 	}
 	return nil
+}
+
+// secretsChanged reports the credential sources a check read new values
+// for, if any.
+func secretsChanged(r backend.Result) tea.Cmd {
+	if len(r.SecretsChanged) == 0 {
+		return nil
+	}
+	srcs := r.SecretsChanged
+	return func() tea.Msg { return SecretsChangedMsg{Sources: srcs} }
 }
 
 func (m *Model) summary() string {

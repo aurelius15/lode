@@ -1969,3 +1969,50 @@ behaviour; this section records the choices behind it.
   - columns of subqueries and CTEs;
   - function signatures;
   - filtering keys by type.
+
+## After v0.5.0 — checks read secrets again
+
+A connection broken by a missing or wrong secret stayed broken after `c`
+or `r`, even once the secret was fixed. The TUI's resolver cached every
+value it read for the life of the process, including an empty `cmd:`
+output (a password-manager command in a pipeline exits 0 when the item is
+missing) and a wrong value, and checks read from that cache. Only errors
+were not cached, so a `keychain item not found` recovered while an empty
+or stale value never did.
+
+- **Checks read the sources again.** Every check (on start, `c`, `r`,
+  after the editor, the add form's `ctrl+t`) re-reads the user name and
+  password sources (`secret.Resolver.Reread`) and caches the result.
+  Workspaces and hand-offs keep using the cache, so opening one still
+  does not prompt. A keychain item that asks the user each time
+  ("Allow" rather than "Always Allow") now asks on every check too: a
+  check is how the user asks whether the secret works, so it has to read
+  it.
+- **Considered: clearing the cache on `r` only.** That left `c`, the add
+  form's test and the reload after the editor on the old value, and it
+  could not tell which open workspaces hold a stale secret.
+- **A failed re-read keeps the cached value.** The check reports the
+  error, but a denied or timed-out prompt does not take away a value that
+  works, and open workspaces carry on.
+- **Workspaces holding the old value are reset**, like a config change:
+  fresh tabs that reconnect lazily with the new value. A check reports the
+  sources whose value differed from the cached one
+  (`backend.Result.SecretsChanged`, sources only); the app resets every
+  open workspace whose connection uses one of them, so connections sharing
+  a keychain item or variable move together. Reconnecting in place would
+  keep tab state but would also drop a running consumer or transaction
+  without a word; a reset is what a config change already does.
+- **A `cmd:` that prints a new value on every call** (a short-lived token
+  such as `aws rds generate-db-auth-token`) resets its open workspaces on
+  every check. Such tokens expire, so a workspace that kept the first one
+  would fail on its next reconnect; the reset reconnects with a fresh
+  one. Telling a rotating token from a fixed secret is not possible from
+  the output alone.
+- **A stale check result still reports its change.** A check superseded
+  by `r` has already cached the new value, so its result is dropped for
+  the status but not for the workspace reset; otherwise a workspace would
+  keep the old value with nothing left to reset it.
+- **`env:` is unchanged:** it reads lode's own environment, which a
+  running process cannot see change. Restart lode after exporting a new
+  value.
+- `lode check` never cached, so nothing changes there.

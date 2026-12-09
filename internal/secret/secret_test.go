@@ -189,6 +189,76 @@ func TestResolverCache(t *testing.T) {
 	}
 }
 
+// A check re-reads sources (Reread): a value cached before is replaced and
+// reported as changed when it differs; a failed re-read keeps it.
+func TestReread(t *testing.T) {
+	ctx := context.Background()
+	out, fail := "", error(nil)
+	r := NewResolver(true)
+	runs := 0
+	r.Run = func(context.Context, []string, string, ...string) ([]byte, error) {
+		runs++
+		return []byte(out), fail
+	}
+
+	// Not cached yet: nothing to compare with.
+	v, changed, err := r.Reread(ctx, "cmd:get-pw")
+	if err != nil || changed || v.Reveal() != "" {
+		t.Fatalf("first read: %q changed=%v err=%v", v.Reveal(), changed, err)
+	}
+	// The secret appears (e.g. created in the password manager): an empty
+	// value cached before is replaced, and Resolve serves the new one.
+	out = "s3cret\n"
+	v, changed, err = r.Reread(ctx, "cmd:get-pw")
+	if err != nil || !changed || v.Reveal() != "s3cret" {
+		t.Fatalf("new secret: %q changed=%v err=%v", v.Reveal(), changed, err)
+	}
+	runs = 0
+	if v, err := r.Resolve(ctx, "cmd:get-pw"); err != nil || v.Reveal() != "s3cret" || runs != 0 {
+		t.Fatalf("Resolve after Reread: %q err=%v runs=%d", v.Reveal(), err, runs)
+	}
+	// Same value again: no change.
+	if _, changed, _ := r.Reread(ctx, "cmd:get-pw"); changed || runs != 1 {
+		t.Fatalf("unchanged secret reported changed=%v runs=%d", changed, runs)
+	}
+	// A failed re-read (prompt denied, item gone) keeps the cached value.
+	fail = errors.New("boom")
+	if _, changed, err := r.Reread(ctx, "cmd:get-pw"); err == nil || changed {
+		t.Fatalf("failed re-read: changed=%v err=%v", changed, err)
+	}
+	if v, err := r.Resolve(ctx, "cmd:get-pw"); err != nil || v.Reveal() != "s3cret" {
+		t.Fatalf("cached value lost after a failed re-read: %q err=%v", v.Reveal(), err)
+	}
+	// An empty source reads nothing.
+	runs = 0
+	if v, changed, err := r.Reread(ctx, ""); err != nil || changed || !v.IsEmpty() || runs != 0 {
+		t.Fatalf("empty source: changed=%v err=%v runs=%d", changed, err, runs)
+	}
+}
+
+// Without a cache (lode check) nothing is ever reported as changed.
+func TestRereadWithoutCache(t *testing.T) {
+	r, calls := fakeResolver("a", nil)
+	for range 2 {
+		if _, changed, err := r.Reread(context.Background(), "cmd:x"); err != nil || changed {
+			t.Fatalf("changed=%v err=%v", changed, err)
+		}
+	}
+	if len(*calls) != 2 {
+		t.Fatalf("calls = %d", len(*calls))
+	}
+}
+
+// The error of a failed re-read names the source, never a value.
+func TestRereadErrorHasNoSecret(t *testing.T) {
+	r, _ := fakeResolver("hunter2", &ExitError{Code: 1, Stderr: "denied"})
+	r.cache = true
+	_, _, err := r.Reread(context.Background(), "cmd:get-pw")
+	if err == nil || strings.Contains(err.Error(), "hunter2") || !strings.Contains(err.Error(), "cmd:get-pw") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestValueNeverPrints(t *testing.T) {
 	v := New("hunter2")
 	type wrapper struct{ Pw Value }

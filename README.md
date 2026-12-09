@@ -130,7 +130,8 @@ ACL SETUSER lode-ro on >choose-a-password ~* &* +@read +@connection -@write -@da
 - **A connection fails**: `lode check <name>` prints the error, server version and latency; the home screen shows config problems next to the connection.
 - **Something hangs or looks wrong**: run with `--debug` and read `~/.local/state/lode/debug.log` (connections, requests, timings, errors; no secrets).
 - **Timeouts on slow networks**: raise `defaults.timeout` (default 5s).
-- **Keychain prompts**: macOS asks once per `keychain:` source per run; allow `security` to read the item to stop the prompts.
+- **Keychain prompts**: macOS asks when lode reads a `keychain:` source: at each connection check (start, `c`, `r`) and, if not cached yet, when a workspace opens; choose "Always Allow" for `security` to stop the prompts.
+- **Fixed a secret while lode runs**: press `c` (or `r`): checks read keychain and `cmd:` sources again, and open workspaces that used the old value reconnect. `env:` values only change when lode restarts.
 - **Colours**: lode adapts to light and dark terminals; it needs at least 80×24.
 - **`u` / `k` say "not installed"**: install the tool (`brew install xo/xo/usql`, `redis`, `kcat`) or put it on `PATH`.
 - **MSK IAM**: `aws-msk-iam` uses the AWS profile in `sasl.profile`; kcat hand-off does not support it.

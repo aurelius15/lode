@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -108,6 +109,74 @@ func TestCheckRedisUserSource(t *testing.T) {
 	}
 	if r := check(t, c, map[string]string{"PW": "pw"}); r.OK || r.Err == nil || !strings.Contains(r.Err.Error(), "username: env:RUSER") {
 		t.Fatalf("missing user source: %+v", r)
+	}
+}
+
+// A secret that was missing or wrong when first read (an empty `cmd:`
+// output is cached like any value) is read again by the next check, which
+// reports the change; workspaces then reuse the new value from the cache.
+func TestCheckRereadsSecrets(t *testing.T) {
+	s := miniredis.RunT(t)
+	s.RequireUserAuth("reader", "s3cret-1")
+	env := map[string]string{"RUSER": "reader", "PW": ""}
+	res := secret.NewResolver(true)
+	res.LookupEnv = func(k string) (string, bool) {
+		v, ok := env[k]
+		return v, ok
+	}
+	ch := NewChecker(res, 2*time.Second)
+	c := conn(t, "  - {name: r, type: redis, url: 'redis://"+s.Addr()+"', username: 'env:RUSER', password: 'env:PW'}\n")
+	ctx := context.Background()
+
+	if r := ch.Check(ctx, c); r.OK || len(r.SecretsChanged) != 0 {
+		t.Fatalf("empty password: %+v", r)
+	}
+	env["PW"] = "s3cret-1"
+	r := ch.Check(ctx, c)
+	requireOK(t, r)
+	if fmt.Sprint(r.SecretsChanged) != "[env:PW]" {
+		t.Fatalf("SecretsChanged = %v, want [env:PW]", r.SecretsChanged)
+	}
+	if strings.Contains(fmt.Sprintf("%+v", r), "s3cret") {
+		t.Fatalf("result holds a value: %+v", r)
+	}
+	if _, pw, err := Credentials(ctx, res, c); err != nil || pw.Reveal() != "s3cret-1" {
+		t.Fatalf("the cache should hold the new password: %v", err)
+	}
+	if r := ch.Check(ctx, c); !r.OK || len(r.SecretsChanged) != 0 {
+		t.Fatalf("unchanged secret: %+v", r)
+	}
+	// Both sources change at once.
+	s.RequireUserAuth("writer", "s3cret-2")
+	env["RUSER"], env["PW"] = "writer", "s3cret-2"
+	r = ch.Check(ctx, c)
+	requireOK(t, r)
+	if fmt.Sprint(r.SecretsChanged) != "[env:RUSER env:PW]" {
+		t.Fatalf("SecretsChanged = %v", r.SecretsChanged)
+	}
+	// A source that fails now keeps the last value for workspaces; the
+	// check reports the error.
+	delete(env, "PW")
+	if r := ch.Check(ctx, c); r.OK || r.Err == nil || len(r.SecretsChanged) != 0 {
+		t.Fatalf("missing source: %+v", r)
+	}
+	if _, pw, err := Credentials(ctx, res, c); err != nil || pw.Reveal() != "s3cret-2" {
+		t.Fatalf("a failed re-read dropped the cached password: %v", err)
+	}
+}
+
+func TestSecretSources(t *testing.T) {
+	cases := map[string]string{
+		"  - {name: r, type: redis, url: 'redis://localhost', username: 'env:U', password: 'keychain:lode/r'}\n":             "[env:U keychain:lode/r]",
+		"  - {name: r, type: redis, url: 'redis://ops@localhost', password: 'cmd:op read x'}\n":                              "[cmd:op read x]",
+		"  - {name: r, type: redis, url: 'redis://localhost', username: 'env:P', password: 'env:P'}\n":                       "[env:P]",
+		"  - {name: r, type: redis, url: 'redis://localhost', password: 'plain-text'}\n":                                     "[]",
+		"  - {name: k, type: kafka, brokers: ['localhost:1'], sasl: {mechanism: plain, username: svc, password: 'env:K'}}\n": "[env:K]",
+	}
+	for yml, want := range cases {
+		if got := fmt.Sprint(SecretSources(conn(t, yml))); got != want {
+			t.Errorf("%s: got %s, want %s", yml, got, want)
+		}
 	}
 }
 

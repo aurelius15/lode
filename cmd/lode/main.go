@@ -118,8 +118,10 @@ func runTUI(inv cli.Invocation, cfg *config.Config, log *slog.Logger, stderr io.
 	// stdin, so the reply cannot race key input; the result is cached.
 	lipgloss.HasDarkBackground()
 
-	// One caching resolver for checks and workspaces, so a keychain or
-	// password-manager prompt appears once per source.
+	// One caching resolver for checks and workspaces. Workspaces and
+	// hand-offs use the cached value, so opening one does not prompt
+	// again; checks read every source again (a secret created or changed
+	// while lode runs shows on `c` / `r`) and cache what they read.
 	secrets := secret.NewResolver(true)
 	checker := backend.NewChecker(secrets, cfg.Defaults.Timeout)
 	// Query history lives in ~/.local/state/lode/history; without a home
@@ -164,6 +166,10 @@ func loggedCheck(log *slog.Logger, ch *backend.Checker) cli.CheckFunc {
 			log.Debug("check ok", "conn", c.Name, "version", r.Version, "latency", r.Latency, "elapsed", r.Elapsed)
 		} else {
 			log.Debug("check failed", "conn", c.Name, "err", r.Err, "elapsed", r.Elapsed)
+		}
+		if len(r.SecretsChanged) > 0 {
+			// Sources only (keychain:, env:, cmd:), never values.
+			log.Debug("check read changed secrets", "conn", c.Name, "sources", r.SecretsChanged)
 		}
 		return r
 	}

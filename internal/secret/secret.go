@@ -156,7 +156,8 @@ type Resolver struct {
 
 // NewResolver returns a resolver using the real environment. When cache is
 // true, resolved values are kept in memory for the life of the process so
-// that keychain or password-manager prompts appear only once.
+// that keychain or password-manager prompts appear only once; Reread
+// replaces a cached value.
 func NewResolver(cache bool) *Resolver {
 	return &Resolver{
 		Run:       runCommand,
@@ -192,6 +193,30 @@ func (r *Resolver) Resolve(ctx context.Context, src string) (Value, error) {
 		r.mu.Unlock()
 	}
 	return v, nil
+}
+
+// Reread resolves src again, ignoring the cache, and caches the new value.
+// changed reports that a value was cached for src before and differs from
+// the new one, so whatever was opened with the old value holds a stale
+// secret. On error the cached value is kept: a denied or timed-out prompt
+// does not take away a value that worked. An empty src resolves to an
+// empty Value. Errors never contain the secret.
+func (r *Resolver) Reread(ctx context.Context, src string) (v Value, changed bool, err error) {
+	if src == "" {
+		return Value{}, false, nil
+	}
+	v, err = r.resolve(ctx, src)
+	if err != nil {
+		return Value{}, false, err
+	}
+	if r.cache {
+		r.mu.Lock()
+		old, ok := r.vals[src]
+		r.vals[src] = v
+		r.mu.Unlock()
+		changed = ok && old.v != v.v
+	}
+	return v, changed, nil
 }
 
 func (r *Resolver) resolve(ctx context.Context, src string) (Value, error) {
