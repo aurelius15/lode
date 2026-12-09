@@ -22,7 +22,7 @@ Each of these focuses on SQL, Redis or Kafka; lode puts all three in one tool, w
 | [Harlequin](https://github.com/tconbeer/harlequin) | A SQL IDE for the terminal, in Python: DuckDB and SQLite built in, dozens of databases through adapter plug-ins | One Go binary with its drivers built in; also Redis and Kafka |
 | [pgcli](https://github.com/dbcli/pgcli), [mycli](https://github.com/dbcli/mycli) | REPLs for PostgreSQL and MySQL / MariaDB with auto-completion and syntax highlighting | Full screen: tables, data, sessions and server info around a query editor with completion |
 | [iredis](https://github.com/laixintao/iredis) | A `redis-cli` alternative with auto-completion and syntax highlighting that guards against dangerous commands such as `KEYS *` | A key list and tree, values by type, clients, slowlog and big keys around the console |
-| [kaskade](https://github.com/sauljabin/kaskade) | A Kafka TUI: topic and consumer-group admin, consuming and producing with JSON / Avro / Protobuf and Schema Registry | No Avro, Protobuf or Schema Registry yet, and it does not create, edit or delete topics; Kafka sits next to SQL and Redis |
+| [kaskade](https://github.com/sauljabin/kaskade) | A Kafka TUI: topic and consumer-group admin, consuming and producing with JSON / Avro / Protobuf and Schema Registry | lode has no Avro, Protobuf or Schema Registry support yet and does not create, edit or delete topics; its Kafka workspace sits next to SQL and Redis |
 | [kcat](https://github.com/edenhill/kcat) | A command-line producer and consumer, "a netcat for Kafka" | Interactive; `k` opens kcat at lode's current topic, partition and start position |
 
 ## Install
