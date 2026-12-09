@@ -11,7 +11,7 @@
 class Lode < Formula
   desc "Terminal UI for MySQL, MariaDB, PostgreSQL, Redis/Valkey and Kafka"
   homepage "https://github.com/aurelius15/lode"
-  url "https://github.com/aurelius15/lode.git", tag: "v0.5.0"
+  url "https://github.com/aurelius15/lode.git", tag: "v0.5.1"
   license "MIT"
   head "https://github.com/aurelius15/lode.git", branch: "main"
 
