@@ -453,6 +453,14 @@ func TestRedisReadOnlyKeys(t *testing.T) {
 }
 
 func TestRedisConsoleConfirmAndHistory(t *testing.T) {
+	// Every command run saves the history file in a command; the default
+	// cmdTimeout drops one that the race detector on a busy runner slows
+	// past 30 ms, and the dropped save finishes in the background, so the
+	// second workspace could read the file before the GET was written.
+	// Wait for the commands (as TestQueryHistoryPersists does).
+	old := cmdTimeout
+	cmdTimeout = 5 * time.Second
+	t.Cleanup(func() { cmdTimeout = old })
 	s := newMiniRedis(t)
 	state := t.TempDir()
 	var logBuf bytes.Buffer
