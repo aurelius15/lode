@@ -2,17 +2,32 @@
 
 [![CI](https://github.com/aurelius15/lode/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/aurelius15/lode/actions/workflows/ci.yml)
 
-Terminal UI for MySQL, MariaDB, PostgreSQL, Redis/Valkey and Apache Kafka — pick a connection, get a workspace built for its type.
+One terminal UI for PostgreSQL, MySQL, MariaDB, Redis/Valkey and Apache Kafka: pick a connection and get a workspace built for its type. Made to be safe with production: `env: prod` connections open read-only under a red header, destructive actions ask first, and passwords never reach argv or logs.
 
 ![lode: connection picker, Postgres tables and query, Redis key tree, Kafka messages](docs/demo.gif)
 
 - **SQL** (PostgreSQL, MySQL, MariaDB): browse schemas and tables, preview data ordered by any column (lode warns before an order no index serves), run and cancel queries, export CSV / JSON, watch and cancel sessions.
 - **Redis / Valkey** (standalone and cluster): browse keys with `SCAN` (never `KEYS`) as a list or a tree, inspect every type, a console with `redis-cli` quoting and pub/sub, clients, slowlog, memory and big keys.
 - **Kafka**: topics and partitions, read messages from newest / oldest / an offset / a time and follow them — without a consumer group — produce, consumer-group lag and safe offset resets, brokers.
-- **Safe with production**: read-only mode (on by default for `env: prod`), a red header, confirmations, passwords from the keychain / environment / a command, never in argv or logs.
+- **Safe with production**: on read-only connections the database itself refuses SQL writes and lode refuses Redis write commands before sending them; passwords come from the keychain, the environment or a command ([details](#production-safety)).
 - One binary, macOS and Linux; `usql`, `redis-cli` and `kcat` one key away when installed.
 
+## Compared to other tools
+
+Each of these focuses on SQL, Redis or Kafka; lode puts all three in one tool, with one config and the same production guardrails. What each tool is, as its own README describes it (December 2026):
+
+| Tool | What it is | Where lode differs |
+|---|---|---|
+| [lazysql](https://github.com/jorgerojas26/lazysql) | A Go TUI for MySQL, PostgreSQL, SQLite, MSSQL and ClickHouse, with a read-only mode | Also Redis and Kafka; read-only is on by default for `env: prod` connections |
+| [Harlequin](https://github.com/tconbeer/harlequin) | A SQL IDE for the terminal, in Python: DuckDB and SQLite built in, dozens of databases through adapter plug-ins | One Go binary with its drivers built in; also Redis and Kafka |
+| [pgcli](https://github.com/dbcli/pgcli), [mycli](https://github.com/dbcli/mycli) | REPLs for PostgreSQL and MySQL / MariaDB with auto-completion and syntax highlighting | Full screen: tables, data, sessions and server info around a query editor with completion |
+| [iredis](https://github.com/laixintao/iredis) | A `redis-cli` alternative with auto-completion and syntax highlighting that guards against dangerous commands such as `KEYS *` | A key list and tree, values by type, clients, slowlog and big keys around the console |
+| [kaskade](https://github.com/sauljabin/kaskade) | A Kafka TUI: topic and consumer-group admin, consuming and producing with JSON / Avro / Protobuf and Schema Registry | No Avro, Protobuf or Schema Registry yet, and it does not create, edit or delete topics; Kafka sits next to SQL and Redis |
+| [kcat](https://github.com/edenhill/kcat) | A command-line producer and consumer, "a netcat for Kafka" | Interactive; `k` opens kcat at lode's current topic, partition and start position |
+
 ## Install
+
+lode runs on macOS and Linux. **Windows** is not supported yet: there are no Windows builds and CI does not test it. If you need it, say so in an [issue](https://github.com/aurelius15/lode/issues).
 
 **Homebrew** (macOS, Linux) — the repository is its own tap; the formula builds from source with Go:
 
@@ -151,7 +166,7 @@ export LODE_TEST_PASSWORD=lode-test
 
 Every engine, tab and safety feature in [SPEC.md](SPEC.md) is built. Changes ship as [releases](https://github.com/aurelius15/lode/releases) (the release notes list them); `brew upgrade aurelius15/lode/lode` picks them up.
 
-Not supported yet: SSH tunnels, Schema Registry / Avro / Protobuf, Redis Sentinel and ElastiCache IAM auth, Kafka TLS beyond the system roots (CA file, client certificates), editing rows or values in a form, other backends. Ideas and requests are welcome as [issues](https://github.com/aurelius15/lode/issues).
+Not supported yet: Windows, SSH tunnels, Schema Registry / Avro / Protobuf, Redis Sentinel and ElastiCache IAM auth, Kafka TLS beyond the system roots (CA file, client certificates), editing rows or values in a form, other backends. Ideas and requests are welcome as [issues](https://github.com/aurelius15/lode/issues).
 
 ## Development
 

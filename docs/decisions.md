@@ -2016,3 +2016,29 @@ or stale value never did.
   running process cannot see change. Restart lode after exporting a new
   value.
 - `lode check` never cached, so nothing changes there.
+
+## After v0.5.1 — README pitch, comparison and Windows
+
+- **The opening says two things**: one terminal UI for every engine, with
+  a workspace per type, and safety with production (read-only for
+  `env: prod`, the red header, confirmations, secrets out of argv and
+  logs). The feature bullets keep the detail; the safety bullet now says
+  how read-only is enforced rather than repeating the opening.
+- **"Compared to other tools" follows the feature bullets**, before
+  Install: it answers the first question a new reader has after the
+  pitch, and Install stays one short scroll away. Six rows, the tools a
+  user of each engine is most likely to know: lazysql, Harlequin,
+  pgcli / mycli, iredis, kaskade, kcat.
+- **Claims about other tools come only from their own README**, read in
+  December 2026, and the section says so. A capability their README does
+  not state is left out rather than guessed, and "Where lode differs"
+  only states facts about lode. The table also says where lode does less
+  (Avro, Protobuf, Schema Registry, creating or editing topics), so it
+  reads as a map, not a pitch. When a row goes stale, fix it from the
+  tool's README or drop it.
+- **Windows is "not supported yet", not a non-goal.** SPEC names macOS
+  and Linux (§1, the release platforms in §3) but rules nothing out; there
+  are no Windows builds and CI does not run there (`cmd:` sources and the
+  editor also go through `/bin/sh`). The README says so under Install and
+  in the Status list and asks for an issue, as scope beyond §2 does
+  (§12). No SPEC change: behaviour is the same.
