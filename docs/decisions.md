@@ -2200,6 +2200,13 @@ moves the release trigger and retires the formula here.
 - **On merge**, `RELEASE` names v0.5.1, which is released: the `release`
   job finds the tag and its release and publishes nothing; the tap is
   untouched.
+- **CodeQL drops Ruby.** Default setup had picked Ruby up from the
+  formula. Without it the repository has no Ruby code (the brewformula
+  golden file is `*.golden`), and CodeQL's Ruby analysis fails with
+  "could not process any code written in Ruby". The owner removes Ruby
+  from the default setup's languages, leaving GitHub Actions and Go
+  ([releasing.md](releasing.md#repository-settings)). It is not part of
+  `ci-ok`, so it holds up neither merges nor releases.
 - **Supersedes**: *After v0.3.1 — releases from the formula bump*, for
   where the version comes from (its mechanism stands, with `RELEASE` in
   place of the formula's `tag:`); the source-formula parts of *M8*

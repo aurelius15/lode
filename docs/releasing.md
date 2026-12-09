@@ -214,7 +214,10 @@ In the web UI:
   through.
 - *Settings → Advanced Security*: Dependabot alerts and security updates,
   secret scanning with push protection, private vulnerability reporting
-  (used by [SECURITY.md](../SECURITY.md)), CodeQL default setup.
+  (used by [SECURITY.md](../SECURITY.md)), CodeQL default setup for
+  GitHub Actions and Go. Not Ruby: the repository has no Ruby code since
+  the in-repo formula went, and CodeQL fails a language it finds no code
+  for.
 - *Settings → Actions → General*: "Require approval for first-time
   contributors" for fork pull requests; workflow token read-only.
 - *Settings → Environments*: `homebrew-tap`, limited to `main` and `v*`
