@@ -252,9 +252,10 @@ func newFormula(tag string, sums map[string]string) (Formula, error) {
 
 // The tap's formula. The stable build installs the archive's binary and
 // man page (goreleaser's archives.files); HEAD builds main like
-// Formula/lode.rb. Homebrew reads the version from the GitHub release
-// URL, so there is no `version` line. Every value in it is checked above
-// (a version, hex sums, URLs made of both), so nothing needs quoting.
+// Formula/lode.rb. Homebrew (6.0.14 and later) reads the version from
+// the GitHub release URL, so there is no `version` line (its audit flags
+// a redundant one). Every value in it is checked above (a version, hex
+// sums, URLs made of both), so nothing needs quoting.
 var formulaTemplate = template.Must(template.New("lode.rb").Parse(`# Homebrew formula for lode (https://github.com/aurelius15/lode):
 #
 #   brew install aurelius15/tap/lode          # the release below, prebuilt

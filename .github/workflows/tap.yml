@@ -2,7 +2,7 @@
 # to the tap repository aurelius15/homebrew-tap (Formula/lode.rb), so
 # `brew install aurelius15/tap/lode` installs the release's prebuilt
 # archive. tools/brewformula renders the formula from the release's
-# checksums.txt (all four archives, verified against it first). Called by
+# checksums.txt (all four archives, checked against it first). Called by
 # ci.yml's tap job after its release job published a release, and by
 # release.yml's after a stable tag pushed by hand; run it by hand to
 # backfill a release or to recover (`gh workflow run tap.yml -f
@@ -56,13 +56,14 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-go
-      - name: download the release's checksums and archives
+      # Every asset, so each file checksums.txt lists must be there and
+      # match it.
+      - name: download the release and check it
         env:
           TAG: ${{ inputs.tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release \
-            --pattern checksums.txt --pattern 'lode_*.tar.gz'
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release
           cd release
           sha256sum --check --strict checksums.txt
       - name: check out the tap

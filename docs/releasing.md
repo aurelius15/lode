@@ -141,8 +141,8 @@ for a stable release that is already published (`brew install
 aurelius15/tap/lode`). One job, `tap`, in the `homebrew-tap` environment:
 
 1. stops if the environment has no deploy key, then downloads the
-   release's `checksums.txt` and its archives and checks them against it
-   (`sha256sum --check`);
+   release's assets and checks every file `checksums.txt` lists against
+   it (`sha256sum --check`);
 2. checks the tap out with the environment's deploy key;
 3. renders the formula with
    [tools/brewformula](../tools/brewformula/main.go): each platform's

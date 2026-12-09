@@ -2087,12 +2087,15 @@ adds it: the source formula here stays, and so does its release trigger.
   them), so `--HEAD` keeps working from the tap; `test do` checks `lode
   --version`. No `version` line: Homebrew reads the version from the
   `/releases/download/vX.Y.Z/` URL, and its audit flags a `version` that
-  repeats it.
+  repeats it. That URL rule is in Homebrew since 6.0.14; an older one
+  would read `64` from the archive name (`…_arm64`), but `brew update`,
+  which is how a new formula reaches a tap, updates Homebrew too. Add a
+  `version` line if that ever bites.
 - **Written after the release is published, from its `checksums.txt`.**
   The sums exist only then, so the tap never decides whether a release
-  happens; the release trigger is untouched. The job downloads the four
-  archives and checks them against `checksums.txt` before rendering. The
-  tool requires all four archives, refuses a pre-release tag and a tag
+  happens; the release trigger is untouched. The job downloads the
+  release's assets and checks them against `checksums.txt` before
+  rendering. The tool requires all four archives, refuses a pre-release tag and a tag
   below the release the tap names (`-current`; the same tag again is a
   re-run), and the job pushes only when the formula changed, so a re-run
   or a second call is harmless.
@@ -2104,7 +2107,7 @@ adds it: the source formula here stays, and so does its release trigger.
   written once. One call site was not possible: a release created with
   the `GITHUB_TOKEN` starts no workflow, so tap.yml cannot listen for
   `release: published`. Neither job is in `ci-ok`'s `needs`: they run
-  after the merge, and skipped on pull requests. tap.yml is also
+  after the merge, and are skipped on pull requests. tap.yml is also
   `workflow_dispatch`, for recovery and for backfilling v0.5.1. Job-level
   `concurrency: homebrew-tap` (it holds when called and when run by
   hand) without cancelling.
