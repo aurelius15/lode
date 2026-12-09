@@ -13,7 +13,7 @@ COMPOSE  := $(shell docker compose version >/dev/null 2>&1 && echo "docker compo
 export CGO_ENABLED := 0
 export LODE_TEST_PASSWORD ?= lode-test
 
-.PHONY: build install test lint it it-names it-up it-down it-logs seed clean ci tidy vet race cross vuln man formula-tag release-check release-snapshot release-dry demo
+.PHONY: build install test lint it it-names it-up it-down it-logs seed clean ci tidy vet race cross vuln man formula-tag release-check release-snapshot release-dry brew-formula demo
 
 build:
 	go build -trimpath -ldflags '$(LDFLAGS)' -o $(BINARY) $(PKG)
@@ -32,8 +32,9 @@ lint:
 	golangci-lint run ./...
 
 # Everything CI checks except the integration tests (`make it`); the
-# goreleaser check and snapshot only when goreleaser is installed.
-ci: tidy vet lint test race build cross vuln formula-tag release-dry
+# goreleaser check and snapshot only when goreleaser is installed, and the
+# tap's formula only from a snapshot in dist/.
+ci: tidy vet lint test race build cross vuln formula-tag release-dry brew-formula
 
 # Fails if go.mod / go.sum are not tidy.
 tidy:
@@ -81,6 +82,17 @@ release-dry:
 		$(MAKE) --no-print-directory release-check release-snapshot; \
 	else \
 		echo "goreleaser not installed (brew install goreleaser): skipping release-check release-snapshot"; \
+	fi
+
+# The Homebrew tap's formula (tools/brewformula) rendered from the
+# snapshot's dist/checksums.txt into dist/lode.rb, as the tap workflow
+# renders a release's: fails if an archive it installs is missing or
+# renamed. Skipped when there is no dist/ (make release-snapshot).
+brew-formula:
+	@if [ -d dist ]; then \
+		go run ./tools/brewformula -snapshot -checksums dist/checksums.txt -o dist/lode.rb; \
+	else \
+		echo "no dist/ (make release-snapshot): skipping brew-formula"; \
 	fi
 
 # The README's GIF (docs/demo.gif) from docs/demo.tape: needs vhs

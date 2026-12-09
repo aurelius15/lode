@@ -2,9 +2,10 @@
 # (ci.yml), then goreleaser publishes the GitHub release:
 # archives, checksums, changelog. Homebrew installs come from
 # Formula/lode.rb, which must name the tag, unless it is a pre-release.
-# Stable releases normally need no tag push: merging the formula bump
-# publishes it from ci.yml's release job, whose tag starts no workflow.
-# See docs/releasing.md.
+# A stable release's formula then goes to aurelius15/homebrew-tap
+# (tap.yml). Stable releases normally need no tag push: merging the
+# formula bump publishes it from ci.yml's release job, whose tag starts
+# no workflow. See docs/releasing.md.
 name: Release
 
 on:
@@ -83,3 +84,14 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # The Homebrew tap (tap.yml) for a stable release. on-main lets through
+  # only vX.Y.Z and vX.Y.Z-<pre-release>, so a tag without "-" is stable;
+  # pre-releases never reach the tap (tools/brewformula refuses them too).
+  tap:
+    name: tap
+    needs: goreleaser
+    if: ${{ !contains(github.ref_name, '-') }}
+    uses: ./.github/workflows/tap.yml
+    with:
+      tag: ${{ github.ref_name }}

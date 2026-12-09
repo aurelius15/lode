@@ -3,7 +3,8 @@
 # it locally. `ci-ok` is the single gate: a PR may be merged only
 # when it is green. See docs/development.md. On a push to main, the
 # release job then publishes the release the Homebrew formula names if
-# it is new (docs/releasing.md). release.yml calls this workflow on a
+# it is new, and the tap job writes it to aurelius15/homebrew-tap
+# (tap.yml; docs/releasing.md). release.yml calls this workflow on a
 # `v*` tag pushed by hand before goreleaser publishes anything.
 name: CI
 
@@ -72,8 +73,10 @@ jobs:
   # release platforms, then the goreleaser check and snapshot on the same
   # build cache (seconds): it checks .goreleaser.yaml and builds the
   # archives and the man page exactly as a release would, without
-  # publishing. The release jobs (below, and release.yml's) restore this
-  # job's cache.
+  # publishing. Last, the Homebrew tap's formula from the snapshot's
+  # checksums, as tap.yml renders a release's, so a renamed archive or a
+  # missing platform fails here. The release jobs (below, and
+  # release.yml's) restore this job's cache.
   cross:
     name: cross
     runs-on: ubuntu-latest
@@ -96,6 +99,8 @@ jobs:
           install-only: true
       - name: goreleaser check and snapshot
         run: make release-check release-snapshot
+      - name: Homebrew tap formula from the snapshot
+        run: make brew-formula
       - *save-go-cache
 
   # Separate job so the race build does not hold up the test feedback.
@@ -173,6 +178,7 @@ jobs:
   # github-actions[bot]), so no tag is published twice. A re-run of a
   # run whose tag this job pushed, but whose release is missing,
   # publishes it. On every other push it stops after the tag step.
+  # `published` tells the tap job whether this run published a release.
   release:
     name: release
     needs: [ci-ok, cross]
@@ -181,6 +187,8 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write # push the tag, create the release and upload its assets
+    outputs:
+      published: ${{ steps.tag.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -239,3 +247,16 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GORELEASER_CURRENT_TAG: ${{ needs.cross.outputs.tag }}
+
+  # The Homebrew tap (tap.yml), once the release job above published a
+  # release (a stable one: the formula names stable tags only): write its
+  # formula to aurelius15/homebrew-tap. Skipped on every other run, pull
+  # requests included; not part of the gate. If it fails, the release is
+  # out and only the tap is behind: re-run it (docs/releasing.md).
+  tap:
+    name: tap
+    needs: [cross, release]
+    if: needs.release.outputs.published == 'true'
+    uses: ./.github/workflows/tap.yml
+    with:
+      tag: ${{ needs.cross.outputs.tag }}

@@ -61,7 +61,7 @@ The key idea: **pick a connection first, then get a workspace built for that con
 | Config | `github.com/goccy/go-yaml` |
 | Clipboard | OSC 52 escape sequence, plus `pbcopy` on macOS |
 | TUI tests | `github.com/charmbracelet/x/exp/teatest` and `x/exp/golden`; `muesli/termenv` to pin the colour profile |
-| Release | goreleaser v2 → darwin / linux × arm64 / amd64 archives + checksums on GitHub releases; a source-built Homebrew formula in this repository (its own tap); `lode(1)` generated from the CLI's definitions |
+| Release | goreleaser v2 → darwin / linux × arm64 / amd64 archives + checksums on GitHub releases; a source-built Homebrew formula in this repository (its own tap); after each stable release, a formula installing those archives in `aurelius15/homebrew-tap` (rendered by `tools/brewformula`); `lode(1)` generated from the CLI's definitions |
 
 Keep the dependency list minimal; a new dependency needs a reason, recorded in `docs/decisions.md`. Tools (`govulncheck`, `golangci-lint`, `goreleaser`, `vhs`) are not module dependencies.
 
@@ -540,7 +540,7 @@ internal/decode/          shared value decoder (JSON / UTF-8 / hex) and terminal
 internal/export/          export files (0600, never overwrite, ~ expansion)
 internal/history/         per-connection history files
 internal/clipboard/       OSC 52 + pbcopy
-tools/                    genman (man page), formulatag (release tag check), kafkaseed, redisseed (sample data)
+tools/                    genman (man page), formulatag (release tag check), brewformula (Homebrew tap formula), kafkaseed, redisseed (sample data)
 ```
 
 ### Backend interfaces
@@ -570,7 +570,7 @@ The UI depends only on these interfaces; each kind's interface embeds smaller on
 - **TUI tests:** `teatest` golden files for every screen (`internal/tui/testdata/*.golden`: ASCII profile, forced dark background, mostly 120×30), plus `TestViewFitsTerminal`, which renders every screen at 80×24, 99×30, 120×30 and 200×50 and asserts every line is exactly the terminal width. UI tests use `sqldbtest.Fake`, `kafkatest.Fake` and the real Redis backend on miniredis.
 - **Integration tests** (build tag `integration`, names `TestIntegration*`, `make it`): `testdata/docker-compose.yml` with `postgres:17`, `mysql:8.4`, `mariadb:11.4`, `redis:7.4`, `valkey/valkey:8`, a 3-master Redis cluster and `apache/kafka` (KRaft, single node), on offset localhost ports. `make seed` loads sample data: SQL schemas (`testdata/seed`), Kafka topics and lagging Empty groups (`tools/kafkaseed`), Redis keys of every type including large ones and a stream with a consumer group (`tools/redisseed`). Packages run in parallel against the same services, so test-made objects are named `lode_it_…` / `lode-it…` and checks leave those out.
 - **Supported versions:** Postgres 13+, MySQL 8.0+, MariaDB 10.6+, Redis 6.2+ / Valkey 7.2+, Kafka 2.8+. CI runs the versions in the compose file; engine-specific queries say in a comment which versions they were checked against.
-- `make ci` runs what CI runs except integration: tidy, vet, lint, test, race, build, cross-compile, govulncheck, the formula's release tag, goreleaser check + snapshot. Details in [docs/development.md](docs/development.md).
+- `make ci` runs what CI runs except integration: tidy, vet, lint, test, race, build, cross-compile, govulncheck, the formula's release tag, goreleaser check + snapshot, the tap's formula from the snapshot. Details in [docs/development.md](docs/development.md).
 
 ## 10. History
 

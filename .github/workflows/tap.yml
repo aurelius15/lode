@@ -1,0 +1,101 @@
+# Homebrew tap: after a stable release is published, write its formula
+# to the tap repository aurelius15/homebrew-tap (Formula/lode.rb), so
+# `brew install aurelius15/tap/lode` installs the release's prebuilt
+# archive. tools/brewformula renders the formula from the release's
+# checksums.txt (all four archives, verified against it first). Called by
+# ci.yml's tap job after its release job published a release, and by
+# release.yml's after a stable tag pushed by hand; run it by hand to
+# backfill a release or to recover (`gh workflow run tap.yml -f
+# tag=v0.5.1`). See docs/releasing.md.
+name: Homebrew tap
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Stable release tag (vX.Y.Z) whose formula goes to the tap.
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable release tag (vX.Y.Z) whose formula goes to the tap.
+        required: true
+        type: string
+
+# Reading the release is all this repository's token does; the push to
+# the tap uses the deploy key of the homebrew-tap environment.
+permissions:
+  contents: read
+
+jobs:
+  tap:
+    name: tap
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Holds the secret HOMEBREW_TAP_DEPLOY_KEY (write access to the tap
+    # only); its deployment rules let only main and v* tags use it.
+    environment: homebrew-tap
+    # One tap update at a time, however it was started: one that starts
+    # while another runs waits for it (a newer waiting one replaces an
+    # older). Job-level, so it holds whether this workflow is called or
+    # run by hand.
+    concurrency:
+      group: homebrew-tap
+      cancel-in-progress: false
+    steps:
+      - name: the deploy key is set
+        env:
+          HAS_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" != true ]; then
+            echo "::error::no HOMEBREW_TAP_DEPLOY_KEY in the homebrew-tap environment (docs/releasing.md, Homebrew tap)"
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+      - name: download the release's checksums and archives
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release \
+            --pattern checksums.txt --pattern 'lode_*.tar.gz'
+          cd release
+          sha256sum --check --strict checksums.txt
+      - name: check out the tap
+        uses: actions/checkout@v7
+        with:
+          repository: aurelius15/homebrew-tap
+          ref: main
+          path: tap
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+      # Refuses a pre-release, a missing archive, or a tag below the one
+      # the tap names already.
+      - name: render Formula/lode.rb
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          current=()
+          if [ -f tap/Formula/lode.rb ]; then
+            current=(-current tap/Formula/lode.rb)
+          fi
+          go run ./tools/brewformula -tag "$TAG" -checksums release/checksums.txt \
+            "${current[@]}" -o tap/Formula/lode.rb
+      - name: push it to the tap if it changed
+        working-directory: tap
+        env:
+          TAG: ${{ inputs.tag }}
+          BOT: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          git add Formula/lode.rb
+          if git diff --cached --quiet; then
+            echo "the tap's Formula/lode.rb is $TAG already: nothing to push"
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' -c user.email="$BOT" \
+            commit -q -m "lode ${TAG#v}"
+          git push origin HEAD:main
+          echo "::notice::aurelius15/homebrew-tap: Formula/lode.rb installs $TAG"

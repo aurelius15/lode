@@ -1,7 +1,8 @@
 # goreleaser v2 config for lode (SPEC §3 Release row). See
-# docs/releasing.md: a `v*` tag runs .github/workflows/release.yml, which
-# runs this; `make release-snapshot` builds the same artifacts locally
-# into dist/ without publishing anything.
+# docs/releasing.md: ci.yml's release job (after a formula bump) or
+# release.yml (a `v*` tag pushed by hand) runs this; `make
+# release-snapshot` builds the same artifacts locally into dist/ without
+# publishing anything.
 version: 2
 
 project_name: lode
@@ -33,6 +34,10 @@ archives:
   - id: lode
     ids: [lode]
     formats: [tar.gz]
+    # The Homebrew tap's formula (tools/brewformula) downloads these by
+    # name and installs `lode` and manpages/lode.1.gz from them; CI's
+    # cross job renders it from the snapshot, so a change here that
+    # breaks it fails the pull request.
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     files:
       - README.md
@@ -42,6 +47,7 @@ archives:
         strip_parent: true
 
 checksum:
+  # tap.yml downloads it by this name.
   name_template: checksums.txt
   algorithm: sha256
 
@@ -62,4 +68,7 @@ release:
 
 # No Homebrew cask: the archives are not signed or notarized, so macOS
 # would quarantine a cask's binary. Formula/lode.rb in this repository
-# builds from source instead (docs/releasing.md).
+# builds from source; after a stable release, tap.yml writes a formula
+# that installs these archives to aurelius15/homebrew-tap (formulae are
+# not quarantined). No `brews` section either: it is deprecated, so
+# tools/brewformula renders that formula (docs/releasing.md).

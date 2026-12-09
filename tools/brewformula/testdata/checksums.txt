@@ -1,0 +1,4 @@
+12c5d7fff6daa51fd4f0c672ea01e77cecae734e3b9fe1770eb040fb58d5a5ed  lode_0.5.1_darwin_amd64.tar.gz
+10e1ccb3c66036d35f066675222062898992cf69a3ad98f55007ad1ef243d608  lode_0.5.1_darwin_arm64.tar.gz
+e5f832bf2756110e0aa02e70ff2c353283814b8ced7c6d8c1c3b682d098cde78  lode_0.5.1_linux_amd64.tar.gz
+598250c039ca68a8ff6f80ca9fcea4ddd3bdcdf116b0fbfdceab2bcc6d410b6a  lode_0.5.1_linux_arm64.tar.gz
