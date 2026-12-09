@@ -2085,12 +2085,12 @@ adds it: the source formula here stays, and so does its release trigger.
   `head do` block (the git URL, branch `main`, `depends_on "go" =>
   :build`) whose install is `Formula/lode.rb`'s exactly (a test compares
   them), so `--HEAD` keeps working from the tap; `test do` checks `lode
-  --version`. No `version` line: Homebrew reads the version from the
-  `/releases/download/vX.Y.Z/` URL, and its audit flags a `version` that
-  repeats it. That URL rule is in Homebrew since 6.0.14; an older one
-  would read `64` from the archive name (`…_arm64`), but `brew update`,
-  which is how a new formula reaches a tap, updates Homebrew too. Add a
-  `version` line if that ever bites.
+  --version`. An explicit `version` line: Homebrew reads the version from
+  the `/releases/download/vX.Y.Z/` URL only since 6.0.14, and an older one
+  (say with `HOMEBREW_NO_AUTO_UPDATE`) would read `64` from the archive
+  name (`…_arm64`), which breaks `test do` and upgrades. A redundant
+  `version` costs only a `brew audit --strict` note, an audit users never
+  run on a third-party tap.
 - **Written after the release is published, from its `checksums.txt`.**
   The sums exist only then, so the tap never decides whether a release
   happens; the release trigger is untouched. The job downloads the
