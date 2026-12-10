@@ -26,27 +26,6 @@ func TestUsageFromDocs(t *testing.T) {
 // The man page is generated from the same definitions as the usage text,
 // the config template, the key bindings and the tabs, so it cannot go
 // stale; mandoc lints it when installed (macOS has it).
-// The defaults text states each key's default and range, taken from the
-// config constants (#38).
-func TestManPageDefaultsValues(t *testing.T) {
-	page := ManPage("0.1.0", "2026-12-01")
-	for _, want := range []string{
-		"default 1,000",
-		"default 5s",
-		"default 3s",
-		"default 5,000",
-		"1 to 100,000",
-		"default 10,000",
-		"1 to 1,000,000",
-		`default ":"`,
-		"1 to 8 characters",
-	} {
-		if !strings.Contains(page, want) {
-			t.Errorf("man page misses %q", want)
-		}
-	}
-}
-
 func TestManPage(t *testing.T) {
 	page := ManPage("0.1.0", "2026-12-01")
 	want := []string{
@@ -111,6 +90,27 @@ func TestManPage(t *testing.T) {
 	}
 	if out, err := exec.Command(mandoc, "-T", "lint", "-W", "warning", path).CombinedOutput(); err != nil {
 		t.Fatalf("mandoc lint: %v\n%s", err, out)
+	}
+}
+
+// The defaults text states each key's default and range, taken from the
+// config constants.
+func TestManPageDefaultsValues(t *testing.T) {
+	page := ManPage("0.1.0", "2026-12-01")
+	for _, want := range []string{
+		"default 1,000",
+		"default 5s",
+		"default 3s",
+		"default 5,000",
+		"1 to 100,000",
+		"default 10,000",
+		"1 to 1,000,000",
+		`default ":"`,
+		"1 to 8 characters",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("man page misses %q", want)
+		}
 	}
 }
 
