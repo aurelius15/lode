@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/goccy/go-yaml"
 )
 
 func decode(t *testing.T, yml string) map[string]any {
@@ -43,8 +45,7 @@ func TestMergeKeys(t *testing.T) {
 		{"alias inside merged content", "c:\n  x: &v 1\n  <<: {k: *v}\n", map[string]any{"x": uint64(1), "k": uint64(1)}},
 		// A merge names the anchor defined last before it.
 		{"anchor redefined after", "d: &d {env: dev}\nc:\n  <<: *d\ne: &d {env: prod}\n", map[string]any{"env": "dev"}},
-		// A double-quoted "\0" is a NUL: keys that look like the marks
-		// merge keys are renamed to stay ordinary keys.
+		// Keys starting with NULs (a double-quoted "\0") are ordinary keys.
 		{"NUL key", "c:\n  \"\\0<<0\": {x: 1}\n  env: prod\n", map[string]any{"\x00<<0": map[string]any{"x": uint64(1)}, "env": "prod"}},
 		{"NUL keys and a merge", "c:\n  \"\\0<<0\": 1\n  \"\\0\\0<<0\": 2\n  <<: *a\n", map[string]any{"\x00<<0": uint64(1), "\x00\x00<<0": uint64(2), "env": "dev", "k": uint64(1)}},
 		// A quoted "<<" is an ordinary key.
@@ -59,10 +60,10 @@ func TestMergeKeys(t *testing.T) {
 	}
 }
 
-// TestMergeKeysAnchors: anchors and aliases outside merges decode as the
-// library decodes them: a list used as a merge keeps its order where it
-// is used as a value, and an anchor defined inside a merged mapping is
-// the one later aliases name.
+// TestMergeKeysAnchors: anchors and merges together: a list used as a
+// merge keeps its order where it is used as a value, an anchor defined
+// inside a merged mapping is the one later aliases name, and a merge
+// leaves the anchors it merges unchanged.
 func TestMergeKeysAnchors(t *testing.T) {
 	top := decode(t, `a: &a {env: dev}
 b: &b {env: stage}
@@ -86,6 +87,11 @@ g: *v
 	if f := top["f"].(map[string]any); f["b"] != uint64(1) || f["k"] != uint64(2) || top["g"] != uint64(2) {
 		t.Errorf("f = %v, g = %v; want b 1, k 2, g 2", f, top["g"])
 	}
+	// A tag and an anchor name the same node, in either order (the
+	// library gives an alias the untagged value when the tag comes first).
+	if v := decode(t, "a: !!str &v 5\nb: *v\nc: &w !!str 6\nd: *w\n"); v["b"] != "5" || v["d"] != "6" {
+		t.Errorf("b = %#v, d = %#v; want \"5\", \"6\"", v["b"], v["d"])
+	}
 	// The anchors keep their own content: a merge adds to the mapping
 	// that has the merge key only.
 	if a := top["a"].(map[string]any); len(a) != 1 {
@@ -94,7 +100,8 @@ g: *v
 }
 
 // TestMergeKeysDocuments: the document decoded is the one yaml.Unmarshal
-// picks: a directive or an empty document before it is skipped.
+// picks: the first, after a directive; a file without content (the
+// parser drops what follows an empty document) gives nothing.
 func TestMergeKeysDocuments(t *testing.T) {
 	for _, yml := range []string{
 		"%YAML 1.2\n---\nc: 1\n",
@@ -134,10 +141,10 @@ func TestMergeKeysErrors(t *testing.T) {
 	requireProblem(t, parse(t, "connections:\n  - name: a\n    <<: 5\n"), "invalid YAML at 3:5: the value of << must be")
 }
 
-// TestMergeKeysLinear: every map and list is visited once however many
-// aliases name it, so neither a deep chain of merges (which goccy/go-yaml
-// alone decodes again at every merge) nor a deep chain of plain aliases
-// (which the library decodes once and shares) takes exponential time.
+// TestMergeKeysLinear: each node is decoded once however many aliases
+// name it, so neither a deep chain of merges (which goccy/go-yaml alone
+// decodes again at every merge) nor a deep chain of plain aliases takes
+// exponential time.
 func TestMergeKeysLinear(t *testing.T) {
 	const levels = 40
 	for name, line := range map[string]string{
@@ -224,5 +231,73 @@ func TestDirectiveKeepsLines(t *testing.T) {
 	a, ok := c.Lookup("a")
 	if !ok || !a.Valid || a.Line != 4 {
 		t.Fatalf("a = %+v, ok %v; want valid at line 4 (problems %v)", a, ok, problems(c))
+	}
+}
+
+// TestDecodeMatchesLibrary: where goccy/go-yaml decodes as YAML defines
+// it (merges written first, no anchored node holding anchors it then
+// uses), decodeYAML gives exactly what yaml.Unmarshal gives: the same
+// scalar types, tags, keys and anchors.
+func TestDecodeMatchesLibrary(t *testing.T) {
+	for _, yml := range []string{
+		"s: text\nq: \"a\\tb\\0\"\nsq: 'it''s'\nempty: ''\nn: ~\nnull2: null\nnone:\n",
+		"i: 1\nneg: -2\nhex: 0x1F\noct: 0o17\nbig: 18446744073709551615\nf: 1.5\nexp: 1e3\ninf: .inf\nninf: -.inf\n",
+		"t: true\nf: false\ny: yes\nts: 2001-12-14t21:59:43.10-05:00\nd: 2002-12-14\n",
+		"lit: |\n  a\n  b\nfold: >-\n  a\n  b\nkeep: |+\n  x\n\n",
+		"a: !!str 5\nb: !!int \"7\"\nc: !!float 1\nd: !!bool yes\ne: !!null x\nf: !!binary aGk=\ng: !!timestamp 2001-01-01\nh: !!map {k: 1}\ni: !custom v\nj: !!seq [1]\n",
+		"1: one\ntrue: t\n1.5: f\n\"<<\": quoted\nn:\n  1: one\n  ~: null\n  ? k\n  : explicit\n",
+		"a: &a 5\nb: *a\nc: !!str *a\nk: &k key\n*k : v\nl: &l [1, 2]\nm: *l\n",
+		"n: &n 5\na: !!str &v text\nb: *v\nc: !!int *n\nd: &w !!str 6\ne: *w\n",
+		"base: &base {env: dev, k: 1}\nc:\n  <<: *base\n  env: prod\nd: {<<: {x: 1}, y: 2}\n",
+		"seq:\n  - a\n  - {b: 1}\n  - [c, [d]]\n  - []\n  - {}\n",
+		"%YAML 1.2\n---\nk: v\n",
+		"%TAG !e! tag:example.com,2000:\n---\nk: !e!foo bar\n",
+	} {
+		var want map[string]any
+		if err := yaml.Unmarshal([]byte(yml), &want); err != nil {
+			t.Fatalf("%q: library: %v", yml, err)
+		}
+		if got := decode(t, yml); !reflect.DeepEqual(got, want) {
+			t.Errorf("%q:\n got %#v\nwant %#v", yml, got, want)
+		}
+	}
+}
+
+// TestAnchoredTemplates: merges and aliases inside an anchored node work
+// with anchors that node defines (goccy/go-yaml decodes such an alias as
+// null), so a template holder can itself be anchored.
+func TestAnchoredTemplates(t *testing.T) {
+	c := parse(t, `
+x-templates: &templates
+  pg: &pg
+    type: postgres
+    url: postgres://app@localhost:5432/orders
+  pg-prod: &pg-prod
+    <<: *pg
+    env: prod
+connections: &all
+  - name: orders
+    <<: *pg-prod
+  - &dev-pg
+    name: dev
+    type: postgres
+    url: postgres://app@localhost:5432/dev
+  - <<: *dev-pg
+    name: dev2
+`)
+	orders, _ := c.Lookup("orders")
+	if !orders.Valid || orders.Env != EnvProd || !orders.IsReadOnly() {
+		t.Errorf("orders: valid %v, env %q, read-only %v; want valid prod read-only (problems %v)", orders.Valid, orders.Env, orders.IsReadOnly(), problems(c))
+	}
+	if dev2, ok := c.Lookup("dev2"); !ok || !dev2.Valid || dev2.Type != "postgres" {
+		t.Errorf("dev2 = %+v, ok %v; want a valid postgres connection (problems %v)", dev2, ok, problems(c))
+	}
+	top := decode(t, "x: &x [&b {k: 1}, {<<: *b}, {y: *b}]\nt: &t\n  a: &a {k: 1}\n  b: {x: *a}\n")
+	x := top["x"].([]any)
+	if x[1].(map[string]any)["k"] != uint64(1) || x[2].(map[string]any)["y"] == nil {
+		t.Errorf("x = %v, want the merge and the alias to give {k: 1}", x)
+	}
+	if b := top["t"].(map[string]any)["b"].(map[string]any); b["x"] == nil {
+		t.Errorf("t.b = %v, want x: {k: 1}", b)
 	}
 }

@@ -2510,33 +2510,41 @@ wins. SPEC §4 says so; this records why and how.
   an entry's own keys would have been simpler, but it refuses valid YAML
   (and makes the connection unusable) for a style other tools read
   correctly.
-- **Merges are applied to the decoded values** (`decodeYAML`,
-  `internal/config/merge.go`). The file is parsed, each merge key in the
-  tree is renamed to a mark and a number (`"\x00<<0"`, with more NULs in
-  front if a string of the file starts with that: a double-quoted `"\0"`
-  is a NUL, so a key could otherwise pass for a merge), and the library
-  decodes the document with those as ordinary keys, so anchors and
-  aliases keep its semantics: one decoded value per anchor, shared by
-  every alias. Then each mapping's merges are applied to the
-  decoded maps, inner mappings first: a merged key is added only where
-  the mapping has no key of that name, from the first mapping of a list
-  that has it. A merged value is shared with the anchor it came from, as
-  an aliased one already was, so the loader must only read the decoded
-  maps (it does). A first version instead reordered the merges in the
-  syntax tree before decoding; moving a `<<:` ahead of its siblings
-  broke aliases to anchors those siblings define (`x: &v 1` then
-  `<<: {k: *v}`), and every case of that needed its own repair.
-- **Each map and list is visited once** (by pointer), so the work is
-  linear in the decoded data however many aliases name it. goccy alone
-  decodes a merged mapping again at every merge, which is exponential
-  in a chain of merges; a chain of plain aliases is fine in the library
-  but would not be in a walk that follows every alias
-  (`TestMergeKeysLinear` has both).
+- **lode decodes the tree itself** (`decodeYAML`,
+  `internal/config/merge.go`). The library parses the file; a small
+  decoder then walks mappings, lists, anchors, aliases and merges, and
+  decodes scalars as the library's decoder does (plain scalars by the
+  same rules, scalar tags such as `!!str` and `!!binary` by the library
+  itself). It makes the values the library makes (`map[string]any`,
+  `[]any`, its scalar types, its key strings): `TestDecodeMatchesLibrary`
+  compares the two wherever the library follows YAML. An alias gives
+  the value its anchor decoded to, shared, so each node is decoded once
+  and the work is linear (goccy decodes a merged mapping again at every
+  merge, which is exponential in a chain of merges;
+  `TestMergeKeysLinear`). A merged value is shared with its anchor too,
+  so the loader must only read the decoded maps (it does).
+- **Why not keep the library's decoder.** Two versions did, and both ran
+  into its alias handling. Reordering the merges in the syntax tree
+  before decoding broke aliases to anchors the merge's siblings define
+  (`x: &v 1` then `<<: {k: *v}`). Renaming merge keys so the library
+  decoded them as ordinary keys sent merges through its alias path,
+  which, inside an anchored node, decodes an alias to an anchor defined
+  in that node as null: an anchored template holder
+  (`x-templates: &t {pg: &pg {…}, pg-prod: {<<: *pg, env: prod}}`) or
+  an anchored `connections: &all` list then failed to load. The
+  library's merges resolve through another path that does not have that
+  bug, which is why these files loaded before.
 - **What else changes**, all at the edges:
-  - A merge names the anchor defined last *before* it, as YAML defines
-    aliases; the library used the anchor's last definition in the file,
-    so `d: &d {env: dev}`, `c: {<<: *d}`, `e: &d {env: prod}` gave `c`
-    env prod.
+  - Inside an anchored node, an alias to an anchor that node defines
+    gives the anchor's value; the library gave null (`TestAnchoredTemplates`).
+  - An alias names the anchor defined last *before* it, as YAML defines
+    it; the library used the anchor's last definition in the file for
+    merges, so `d: &d {env: dev}`, `c: {<<: *d}`, `e: &d {env: prod}`
+    gave `c` env prod.
+  - A tag and an anchor name the same node in either order: with
+    `a: !!str &v 5`, `*v` is `"5"`; the library gave the untagged 5.
+  - A `!!map` tag on the file's mapping is accepted; the library refused
+    it ("tag was used where mapping is expected").
   - A file starting with a `%YAML` or `%TAG` directive gives its
     connections their lines; they were 0 (the loader looked them up in
     the directive).
@@ -2546,8 +2554,11 @@ wins. SPEC §4 says so; this records why and how.
     cannot resolve no longer does: lode never reads that document.
   - A `<<:` whose value is not a mapping or a list of them reports
     "the value of << must be a mapping or a list of mappings" at the
-    merge key, instead of the library's type error at the value.
+    merge key, instead of the library's type error at the value. A
+    null key at the top level reads as `null` in an unknown-key warning
+    (it was empty).
 - **No new dependency**, and no change to goccy/go-yaml: a fix upstream
-  would be better, and this code can go when the library merges by the
-  spec (`TestMergeKeys`, `TestMergeKeysAnchors` and
+  would be better, and this decoder can go when the library merges by
+  the spec and resolves aliases inside anchored nodes (`TestMergeKeys`,
+  `TestMergeKeysAnchors`, `TestAnchoredTemplates` and
   `TestMergeKeyCannotDropProd` then pass on plain `yaml.Unmarshal`).

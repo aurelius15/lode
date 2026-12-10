@@ -2,9 +2,6 @@ package config
 
 import (
 	"fmt"
-	"reflect"
-	"strconv"
-	"strings"
 
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
@@ -21,34 +18,31 @@ import (
 // gives a nil map and no error; a document that is not a mapping, `~`
 // included, gives the library's error.
 //
-// goccy/go-yaml applies a mapping's entries in order and lets the last
-// write win, so `<<: *dev` written after `env: prod` used to turn the
-// entry into a dev one and drop its read-only default. Here the merge
-// keys are renamed (markMerges) so that the library decodes them as
-// ordinary keys, anchors and aliases included, and the merges are then
-// applied to the decoded maps (merger). Documents after the chosen one
-// are not decoded.
+// goccy/go-yaml parses the file, but its decoder is not used for
+// mappings, lists, anchors and aliases: it applies a mapping's entries in
+// order and lets the last write win, so `<<: *dev` written after
+// `env: prod` turned the entry into a dev one and dropped its read-only
+// default; and inside an anchored node it decodes an alias to an anchor
+// defined in that node as null. decoder walks those itself and leaves
+// scalars to the library's rules. Documents after the chosen one are not
+// decoded.
 func decodeYAML(data []byte) (map[string]any, ast.Node, error) {
 	f, err := parser.ParseBytes(data, 0)
 	if err != nil {
 		return nil, nil, err
 	}
+	d := decoder{anchors: map[string]*anchor{}}
 	for _, doc := range f.Docs {
 		body := doc.Body
 		if body == nil || body.Type() == ast.DirectiveType {
 			continue
 		}
-		mark, keys := markMerges(body)
-		var v any
-		if err := yaml.NodeToValue(body, &v); err != nil {
+		v, err := d.value(body)
+		if err != nil {
 			return nil, nil, err
 		}
 		if v == nil && body.Type() != ast.NullType {
 			continue // as yaml.Unmarshal skips it
-		}
-		m := merger{mark: mark, keys: keys, done: map[uintptr]bool{}}
-		if err := m.apply(v); err != nil {
-			return nil, nil, err
 		}
 		if top, ok := v.(map[string]any); ok {
 			return top, body, nil
@@ -63,160 +57,199 @@ func decodeYAML(data []byte) (map[string]any, ast.Node, error) {
 	return nil, nil, nil
 }
 
-// markMerges renames every merge key under body to a mark followed by its
-// number, the index of its position in keys, and returns the mark. The
-// mark is "\x00<<" with as many NULs in front as it takes for no string
-// of the document to start with it: a double-quoted "\0" is a NUL, so a
-// key of the file could otherwise pass for a merge. Aliases are not
-// followed: the node they name is marked where it is defined.
-func markMerges(body ast.Node) (mark string, keys []*token.Position) {
-	var merges []*ast.MappingValueNode
-	var strs []string
-	findMerges(body, &merges, &strs)
-	taken := map[int]bool{} // the numbers of NULs before "<<" in strs
-	for _, s := range strs {
-		if rest := strings.TrimLeft(s, "\x00"); strings.HasPrefix(rest, "<<") {
-			taken[len(s)-len(rest)] = true
-		}
-	}
-	n := 1
-	for taken[n] {
-		n++
-	}
-	mark = strings.Repeat("\x00", n) + "<<"
-	keys = make([]*token.Position, len(merges))
-	for i, mv := range merges {
-		pos := mv.Key.GetToken().Position
-		name := mark + strconv.Itoa(i)
-		keys[i] = pos
-		mv.Key = ast.String(token.New(name, name, pos))
-	}
-	return mark, keys
+// decoder turns a document's nodes into values as the library's
+// decoder does (map[string]any, []any, its scalar types), but with
+// anchors and merge keys as YAML defines them. An alias gives the value
+// its anchor decoded to, shared, so each node is decoded once and alias
+// chains stay linear.
+type decoder struct {
+	anchors map[string]*anchor // by name, the latest definition so far
 }
 
-// findMerges adds the mapping entries under n whose key is a merge key to
-// merges, in document order, and the strings under n to strs.
-func findMerges(n ast.Node, merges *[]*ast.MappingValueNode, strs *[]string) {
-	switch v := n.(type) {
+// anchor is an anchor's definition: its node, and its value once that is
+// decoded.
+type anchor struct {
+	node  ast.Node
+	value any
+	done  bool
+}
+
+func (d *decoder) value(n ast.Node) (any, error) {
+	switch n := n.(type) {
+	case *ast.NullNode:
+		return nil, nil
 	case *ast.StringNode:
-		*strs = append(*strs, v.Value)
+		return n.GetValue(), nil
+	case *ast.IntegerNode:
+		return n.GetValue(), nil
+	case *ast.FloatNode:
+		return n.GetValue(), nil
+	case *ast.BoolNode:
+		return n.GetValue(), nil
+	case *ast.InfinityNode:
+		return n.GetValue(), nil
+	case *ast.NanNode:
+		return n.GetValue(), nil
 	case *ast.LiteralNode:
-		findMerges(v.Value, merges, strs)
-	case *ast.MappingNode:
-		for _, mv := range v.Values {
-			findMerges(mv, merges, strs)
-		}
-	case *ast.MappingValueNode:
-		if v.Key.IsMergeKey() {
-			*merges = append(*merges, v)
-		} else {
-			findMerges(v.Key, merges, strs)
-		}
-		findMerges(v.Value, merges, strs)
-	case *ast.MappingKeyNode:
-		findMerges(v.Value, merges, strs)
-	case *ast.SequenceNode:
-		for _, e := range v.Values {
-			findMerges(e, merges, strs)
-		}
-	case *ast.AnchorNode:
-		findMerges(v.Value, merges, strs)
+		return n.Value.GetValue(), nil
 	case *ast.TagNode:
-		findMerges(v.Value, merges, strs)
+		return d.tagged(n)
+	case *ast.AnchorNode:
+		a := &anchor{node: n.Value}
+		d.anchors[n.Name.GetToken().Value] = a
+		v, err := d.value(n.Value)
+		if err != nil {
+			return nil, err
+		}
+		a.value, a.done = v, true
+		return v, nil
+	case *ast.AliasNode:
+		a, err := d.alias(n)
+		if err != nil || !a.done {
+			return nil, err // an alias inside its own anchor is null, as in the library
+		}
+		return a.value, nil
+	case *ast.MappingKeyNode:
+		return d.value(n.Value)
+	case *ast.MappingValueNode:
+		return d.mapping([]*ast.MappingValueNode{n})
+	case *ast.MappingNode:
+		return d.mapping(n.Values)
+	case *ast.SequenceNode:
+		list := make([]any, 0, len(n.Values))
+		for _, e := range n.Values {
+			v, err := d.value(e)
+			if err != nil {
+				return nil, err
+			}
+			list = append(list, v)
+		}
+		return list, nil
 	}
+	return nil, nil
 }
 
-// merger applies the renamed merge keys of a decoded document. An alias
-// decodes to the same map or list as its anchor, so each is visited once
-// (done), which keeps alias-heavy files linear, and a map is merged in
-// place, which is what every alias to it then sees.
-type merger struct {
-	mark string            // what the merge keys were renamed to
-	keys []*token.Position // positions of the merge keys, by number
-	done map[uintptr]bool  // maps and lists visited
+func (d *decoder) alias(n *ast.AliasNode) (*anchor, error) {
+	tk := n.Value.GetToken()
+	a := d.anchors[tk.Value]
+	if a == nil {
+		return nil, errorAt(tk.Position, fmt.Sprintf("could not find alias %q", tk.Value))
+	}
+	return a, nil
 }
 
-func (m *merger) apply(v any) error {
-	switch x := v.(type) {
-	case map[string]any:
-		if m.seen(x) {
-			return nil
-		}
-		var merges []string
-		for k, e := range x {
-			if strings.HasPrefix(k, m.mark) {
-				merges = append(merges, k)
-				continue
-			}
-			if err := m.apply(e); err != nil {
-				return err
-			}
-		}
-		// A mapping has one merge key at most (the parser refuses
-		// duplicate keys).
-		for _, k := range merges {
-			src := x[k]
-			delete(x, k)
-			if err := m.merge(x, k, src); err != nil {
-				return err
-			}
-		}
-	case []any:
-		if len(x) == 0 || m.seen(x) {
-			return nil
-		}
-		for _, e := range x {
-			if err := m.apply(e); err != nil {
-				return err
-			}
+// tagged decodes a tagged node. !!map and tags the library does not
+// convert by stand for their value. The scalar tags (!!str, !!int,
+// !!binary, …) and %TAG handles are the library's to apply; an alias
+// they tag is replaced by its anchor's node first, which the library
+// could not resolve on its own.
+func (d *decoder) tagged(n *ast.TagNode) (any, error) {
+	if n.Directive == nil {
+		switch token.ReservedTagKeyword(n.Start.Value) {
+		case token.TimestampTag, token.IntegerTag, token.FloatTag, token.NullTag,
+			token.BinaryTag, token.BooleanTag, token.StringTag:
+		default:
+			return d.value(n.Value)
 		}
 	}
-	return nil
+	if an, ok := n.Value.(*ast.AnchorNode); ok { // !!str &v 5: v names the tagged value
+		t := *n
+		t.Value = an.Value
+		a := &anchor{node: &t}
+		d.anchors[an.Name.GetToken().Value] = a
+		v, err := d.tagged(&t)
+		if err != nil {
+			return nil, err
+		}
+		a.value, a.done = v, true
+		return v, nil
+	}
+	if al, ok := n.Value.(*ast.AliasNode); ok {
+		a, err := d.alias(al)
+		if err != nil {
+			return nil, err
+		}
+		t := *n
+		t.Value = a.node
+		if !a.done || a.node == nil {
+			t.Value = ast.Null(token.New("null", "null", al.GetToken().Position))
+		}
+		n = &t
+	}
+	var v any
+	if err := yaml.NodeToValue(n, &v); err != nil {
+		return nil, err
+	}
+	return v, nil
 }
 
-// merge adds to dst the keys of src (a mapping, or a list of them) that
-// dst does not have: its own keys win, and an earlier mapping of a list
-// wins over a later one.
-func (m *merger) merge(dst map[string]any, key string, src any) error {
-	list, ok := src.([]any)
-	if !ok {
-		list = []any{src}
+// mapping decodes a mapping's entries, then fills in the keys its merge
+// key brings that it does not have: its own keys win, and an earlier
+// mapping of a list wins over a later one.
+func (d *decoder) mapping(entries []*ast.MappingValueNode) (map[string]any, error) {
+	m := make(map[string]any, len(entries))
+	type merge struct {
+		at  *token.Position
+		src any
 	}
-	for _, s := range list {
-		sm, ok := s.(map[string]any)
+	var merges []merge
+	for _, e := range entries {
+		if e.Key.IsMergeKey() {
+			src, err := d.value(e.Value)
+			if err != nil {
+				return nil, err
+			}
+			merges = append(merges, merge{e.Key.GetToken().Position, src})
+			continue
+		}
+		k, err := d.key(e.Key)
+		if err != nil {
+			return nil, err
+		}
+		v, err := d.value(e.Value)
+		if err != nil {
+			return nil, err
+		}
+		m[k] = v
+	}
+	for _, mg := range merges {
+		list, ok := mg.src.([]any)
 		if !ok {
-			return m.errorAt(key, "the value of << must be a mapping or a list of mappings")
+			list = []any{mg.src}
 		}
-		if err := m.apply(sm); err != nil {
-			return err
-		}
-		for k, v := range sm {
-			if strings.HasPrefix(k, m.mark) {
-				continue // a mapping that merges itself, still being applied
+		for _, s := range list {
+			sm, ok := s.(map[string]any)
+			if !ok {
+				return nil, errorAt(mg.at, "the value of << must be a mapping or a list of mappings")
 			}
-			if _, own := dst[k]; !own {
-				dst[k] = v
+			for k, v := range sm {
+				if _, own := m[k]; !own {
+					m[k] = v
+				}
 			}
 		}
 	}
-	return nil
+	return m, nil
 }
 
-// seen reports whether the map or list x was visited, and marks it.
-func (m *merger) seen(x any) bool {
-	p := reflect.ValueOf(x).Pointer()
-	if m.done[p] {
-		return true
+// key decodes a mapping key to the string the library makes of it.
+func (d *decoder) key(n ast.MapKeyNode) (string, error) {
+	v, err := d.value(n)
+	switch k := v.(type) {
+	case nil:
+		return "null", err
+	case string:
+		return k, err
+	default:
+		return fmt.Sprint(k), err
 	}
-	m.done[p] = true
-	return false
 }
 
-// errorAt returns an error at the position of the merge key renamed to
-// key, in the library's "[line:column] message" form.
-func (m *merger) errorAt(key, msg string) error {
-	if n, err := strconv.Atoi(strings.TrimPrefix(key, m.mark)); err == nil && n < len(m.keys) && m.keys[n] != nil {
-		return fmt.Errorf("[%d:%d] %s", m.keys[n].Line, m.keys[n].Column, msg)
+// errorAt returns an error at pos in the library's "[line:column]
+// message" form, which the loader turns into "at line:column:".
+func errorAt(pos *token.Position, msg string) error {
+	if pos == nil {
+		return fmt.Errorf("%s", msg)
 	}
-	return fmt.Errorf("%s", msg)
+	return fmt.Errorf("[%d:%d] %s", pos.Line, pos.Column, msg)
 }
