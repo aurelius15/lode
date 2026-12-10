@@ -248,6 +248,8 @@ func TestDecodeMatchesLibrary(t *testing.T) {
 		"1: one\ntrue: t\n1.5: f\n\"<<\": quoted\nn:\n  1: one\n  ~: null\n  ? k\n  : explicit\n",
 		"a: &a 5\nb: *a\nc: !!str *a\nk: &k key\n*k : v\nl: &l [1, 2]\nm: *l\n",
 		"n: &n 5\na: !!str &v text\nb: *v\nc: !!int *n\nd: &w !!str 6\ne: *w\n",
+		"p: &p env:PG_PASSWORD\npw: &pw !!str *p\nq: !!str *pw\nx: &x 1\nl: &l [*x, 2]\nc: !!str *l\n",
+		"a: !!bool no\nb: !!bool TRUE\nc: !!float \"2.5\"\nd: !!float -3\ne: !!float x\nf: !!int 3.7\ng: !!int -4\nh: !!str ~\nj: !!timestamp \"2001-12-14 21:59:43.10\"\nk: !!timestamp nope\nl: !!binary \"aGk=\"\nm: !!null x\n",
 		"base: &base {env: dev, k: 1}\nc:\n  <<: *base\n  env: prod\nd: {<<: {x: 1}, y: 2}\n",
 		"seq:\n  - a\n  - {b: 1}\n  - [c, [d]]\n  - []\n  - {}\n",
 		"%YAML 1.2\n---\nk: v\n",
@@ -259,6 +261,14 @@ func TestDecodeMatchesLibrary(t *testing.T) {
 		}
 		if got := decode(t, yml); !reflect.DeepEqual(got, want) {
 			t.Errorf("%q:\n got %#v\nwant %#v", yml, got, want)
+		}
+	}
+	for _, yml := range []string{"a: !!bool maybe\n", "a: !!binary 5\n", "a: !!binary [x]\n", "a: !!str *nope\n"} {
+		var m map[string]any
+		lerr := yaml.Unmarshal([]byte(yml), &m)
+		_, _, err := decodeYAML([]byte(yml))
+		if lerr == nil || err == nil {
+			t.Errorf("%q: library error %v, decodeYAML error %v; want both", yml, lerr, err)
 		}
 	}
 }

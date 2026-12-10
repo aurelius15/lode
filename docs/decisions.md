@@ -2513,11 +2513,13 @@ wins. SPEC §4 says so; this records why and how.
 - **lode decodes the tree itself** (`decodeYAML`,
   `internal/config/merge.go`). The library parses the file; a small
   decoder then walks mappings, lists, anchors, aliases and merges, and
-  decodes scalars as the library's decoder does (plain scalars by the
-  same rules, scalar tags such as `!!str` and `!!binary` by the library
-  itself). It makes the values the library makes (`map[string]any`,
-  `[]any`, its scalar types, its key strings): `TestDecodeMatchesLibrary`
-  compares the two wherever the library follows YAML. An alias gives
+  decodes scalars as the library's decoder does: plain scalars by the
+  same rules, and scalar tags such as `!!str` and `!!binary` by the same
+  conversions (`convertTag`), applied to the value decoded here, so a
+  tag on an alias works. It makes the values the library makes
+  (`map[string]any`, `[]any`, its scalar types, its key strings):
+  `TestDecodeMatchesLibrary` compares the two wherever the library
+  follows YAML. An alias gives
   the value its anchor decoded to, shared, so each node is decoded once
   and the work is linear (goccy decodes a merged mapping again at every
   merge, which is exponential in a chain of merges;
@@ -2544,7 +2546,11 @@ wins. SPEC §4 says so; this records why and how.
   - A tag and an anchor name the same node in either order: with
     `a: !!str &v 5`, `*v` is `"5"`; the library gave the untagged 5.
   - A `!!map` tag on the file's mapping is accepted; the library refused
-    it ("tag was used where mapping is expected").
+    it ("tag was used where mapping is expected"). So are a few tagged
+    anchors it refused (`<<: &m !!map {…}`; `!!null &v x`, then `*v`).
+  - Two top-level keys that are the same string only once decoded (an
+    alias key and the key it names, `~` and `null`) keep the last value;
+    the library reported a duplicate key there (only at the top level).
   - A file starting with a `%YAML` or `%TAG` directive gives its
     connections their lines; they were 0 (the loader looked them up in
     the directive).
@@ -2559,6 +2565,7 @@ wins. SPEC §4 says so; this records why and how.
     (it was empty).
 - **No new dependency**, and no change to goccy/go-yaml: a fix upstream
   would be better, and this decoder can go when the library merges by
-  the spec and resolves aliases inside anchored nodes (`TestMergeKeys`,
+  the spec, resolves aliases inside anchored nodes and gives an anchor
+  written after a tag the tagged value (`TestMergeKeys`,
   `TestMergeKeysAnchors`, `TestAnchoredTemplates` and
   `TestMergeKeyCannotDropProd` then pass on plain `yaml.Unmarshal`).

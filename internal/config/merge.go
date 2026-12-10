@@ -1,7 +1,12 @@
 package config
 
 import (
+	"encoding/base64"
 	"fmt"
+	"reflect"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
@@ -23,8 +28,8 @@ import (
 // order and lets the last write win, so `<<: *dev` written after
 // `env: prod` turned the entry into a dev one and dropped its read-only
 // default; and inside an anchored node it decodes an alias to an anchor
-// defined in that node as null. decoder walks those itself and leaves
-// scalars to the library's rules. Documents after the chosen one are not
+// defined in that node as null. decoder walks those itself and decodes
+// scalars by the library's rules. Documents after the chosen one are not
 // decoded.
 func decodeYAML(data []byte) (map[string]any, ast.Node, error) {
 	f, err := parser.ParseBytes(data, 0)
@@ -66,10 +71,8 @@ type decoder struct {
 	anchors map[string]*anchor // by name, the latest definition so far
 }
 
-// anchor is an anchor's definition: its node, and its value once that is
-// decoded.
+// anchor is an anchor's definition: its value, once that is decoded.
 type anchor struct {
-	node  ast.Node
 	value any
 	done  bool
 }
@@ -95,7 +98,7 @@ func (d *decoder) value(n ast.Node) (any, error) {
 	case *ast.TagNode:
 		return d.tagged(n)
 	case *ast.AnchorNode:
-		a := &anchor{node: n.Value}
+		a := &anchor{}
 		d.anchors[n.Name.GetToken().Value] = a
 		v, err := d.value(n.Value)
 		if err != nil {
@@ -140,22 +143,17 @@ func (d *decoder) alias(n *ast.AliasNode) (*anchor, error) {
 
 // tagged decodes a tagged node. !!map and tags the library does not
 // convert by stand for their value. The scalar tags (!!str, !!int,
-// !!binary, …) and %TAG handles are the library's to apply; an alias
-// they tag is replaced by its anchor's node first, which the library
-// could not resolve on its own.
+// !!binary, …) and %TAG handles convert the value they tag, decoded here
+// first (aliases included), as the library converts it (convertTag).
 func (d *decoder) tagged(n *ast.TagNode) (any, error) {
-	if n.Directive == nil {
-		switch token.ReservedTagKeyword(n.Start.Value) {
-		case token.TimestampTag, token.IntegerTag, token.FloatTag, token.NullTag,
-			token.BinaryTag, token.BooleanTag, token.StringTag:
-		default:
-			return d.value(n.Value)
-		}
+	tag := token.ReservedTagKeyword(n.Start.Value)
+	if n.Directive == nil && !scalarTags[tag] {
+		return d.value(n.Value)
 	}
 	if an, ok := n.Value.(*ast.AnchorNode); ok { // !!str &v 5: v names the tagged value
 		t := *n
 		t.Value = an.Value
-		a := &anchor{node: &t}
+		a := &anchor{}
 		d.anchors[an.Name.GetToken().Value] = a
 		v, err := d.tagged(&t)
 		if err != nil {
@@ -164,23 +162,97 @@ func (d *decoder) tagged(n *ast.TagNode) (any, error) {
 		a.value, a.done = v, true
 		return v, nil
 	}
-	if al, ok := n.Value.(*ast.AliasNode); ok {
-		a, err := d.alias(al)
-		if err != nil {
-			return nil, err
-		}
-		t := *n
-		t.Value = a.node
-		if !a.done || a.node == nil {
-			t.Value = ast.Null(token.New("null", "null", al.GetToken().Position))
-		}
-		n = &t
+	if n.Directive == nil && tag == token.NullTag {
+		return nil, nil // the library does not decode what it tags
 	}
-	var v any
-	if err := yaml.NodeToValue(n, &v); err != nil {
+	v, err := d.value(n.Value)
+	if err != nil {
 		return nil, err
 	}
-	return v, nil
+	if n.Directive != nil {
+		tag = token.StringTag // a %TAG handle: the value as a string
+	}
+	return convertTag(tag, v, n.Value)
+}
+
+// scalarTags are the tags the library converts the tagged value by.
+var scalarTags = map[token.ReservedTagKeyword]bool{
+	token.TimestampTag: true, token.IntegerTag: true, token.FloatTag: true, token.NullTag: true,
+	token.BinaryTag: true, token.BooleanTag: true, token.StringTag: true,
+}
+
+// timestampFormats are the layouts the library reads a !!timestamp in.
+var timestampFormats = []string{
+	"2006-1-2T15:4:5.999999999Z07:00",
+	"2006-1-2t15:4:5.999999999Z07:00",
+	"2006-1-2 15:4:5.999999999",
+	"2006-1-2",
+}
+
+// convertTag converts v, the decoded value of node, by a scalar tag as
+// goccy/go-yaml's decoder (v1.19.2, nodeToValue) does, failures
+// included: an !!int or !!float it cannot read is 0, a !!timestamp the
+// zero time.
+func convertTag(tag token.ReservedTagKeyword, v any, node ast.Node) (any, error) {
+	var at *token.Position
+	if node != nil && node.GetToken() != nil {
+		at = node.GetToken().Position
+	}
+	switch tag {
+	case token.TimestampTag:
+		switch t := v.(type) {
+		case time.Time:
+			return t, nil
+		case string:
+			for _, f := range timestampFormats {
+				if ts, err := time.Parse(f, t); err == nil {
+					return ts, nil
+				}
+			}
+		}
+		return time.Time{}, nil
+	case token.IntegerTag:
+		i, _ := strconv.Atoi(fmt.Sprint(v))
+		return i, nil
+	case token.FloatTag:
+		rv := reflect.ValueOf(v)
+		switch rv.Kind() {
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			return float64(rv.Int()), nil
+		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			return float64(rv.Uint()), nil
+		case reflect.Float32, reflect.Float64:
+			return rv.Float(), nil
+		case reflect.String:
+			f, _ := strconv.ParseFloat(rv.String(), 64)
+			return f, nil
+		}
+		return 0, nil
+	case token.BinaryTag:
+		s, ok := v.(string)
+		if !ok {
+			return nil, errorAt(at, fmt.Sprintf("cannot convert %q to string", fmt.Sprint(v)))
+		}
+		b, _ := base64.StdEncoding.DecodeString(s)
+		return b, nil
+	case token.BooleanTag:
+		s := strings.ToLower(fmt.Sprint(v))
+		if b, err := strconv.ParseBool(s); err == nil {
+			return b, nil
+		}
+		switch s {
+		case "yes":
+			return true, nil
+		case "no":
+			return false, nil
+		}
+		return nil, errorAt(at, fmt.Sprintf("cannot convert %q to boolean", fmt.Sprint(v)))
+	default: // !!str
+		if v == nil {
+			return "", nil
+		}
+		return fmt.Sprint(v), nil
+	}
 }
 
 // mapping decodes a mapping's entries, then fills in the keys its merge
