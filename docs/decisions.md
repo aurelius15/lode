@@ -2285,3 +2285,92 @@ for the v0.5.1 backfill and then for v0.6.0) the same job reads it.
 - **Supersedes**, in *After v0.5.1 — prebuilt Homebrew formula in
   aurelius15/homebrew-tap*, "A reusable workflow's job reads its
   environment's secrets directly, so the callers pass no `secrets:`".
+
+## After v0.6.0 — serving connections to coding agents (MCP, read-only)
+
+Issue #53. `lode mcp [name...]` runs a Model Context Protocol server on
+stdin / stdout so a coding agent (Claude Code, `claude mcp add --scope
+user lode -- lode mcp`) can read schemas, rows, keys and messages
+through lode's connections without seeing a credential. SPEC §5 and §7.4
+say what it does; this records why.
+
+- **MCP rather than JSON subcommands** (`lode query <name> --json`). A
+  long-running server resolves each secret once (a `keychain:` or
+  `cmd: op read …` prompt per connection, not per call), keeps
+  connection pools, takes SQL as a JSON argument instead of a shell-quoted
+  one, and lets the client allow tools one by one
+  (`mcp__lode__sql_query`) instead of `Bash(lode:*)`. A JSON CLI can
+  come later for scripts; nothing here blocks it.
+- **Dependency: `github.com/modelcontextprotocol/go-sdk`** (v1.9.1, the
+  latest when added), the official Go SDK, over the community
+  `mark3labs/mcp-go`. Pure Go, so `CGO_ENABLED=0` holds. It brings
+  `google/jsonschema-go` (tool schemas from the input / output structs),
+  `segmentio/encoding`, `yosida95/uritemplate`, `golang.org/x/oauth2` and
+  `golang.org/x/time`; oauth2 is linked though stdio never uses it,
+  because the `mcp` package imports its auth helpers. The typed
+  `mcp.AddTool` derives each tool's input and output schema from Go
+  structs, validates arguments and output, and turns a handler error into
+  an `isError` result the agent reads.
+- **Always read-only, whatever `readonly:` says.** Phase 1 opens every
+  backend with `readonly: true`, so the existing guards (§7.1) apply with
+  no new safety code, and registers no write tool. A connection the user
+  made writable for the TUI is still read-only for an agent: writes
+  through an agent need their own opt-in (`--allow-writes`, never on
+  prod), left for a later issue. `sql_query` also refuses what `MayWrite`
+  flags before sending it: the read-only session would refuse most of
+  it, but not built-ins with side effects (`nextval`,
+  `pg_advisory_lock`), and the refusal explains itself.
+- **Prod only when named.** With no names the server skips `env: prod`
+  connections: everything an agent reads goes to its model provider, and
+  prod data should go there only on purpose. Naming the connection in
+  the client's command (`lode mcp orders-prod`) is that purpose; no new
+  config key was needed. Invalid connections are listed with their
+  problems so the agent can tell the user why one is missing.
+- **The tool set.** No `sql_preview_rows` (`sql_query` with `LIMIT`
+  covers it) and no SQL activity / info tools (an agent can query
+  `pg_stat_activity` or `SHOW STATUS`). Redis `INFO` is flagged
+  `@dangerous` and `SLOWLOG` / `CLIENT LIST` `admin`, so the console
+  policy refuses them on read-only connections; `redis_info` and
+  `redis_slowlog` are lode's own fixed reads, as the Info and Activity
+  tabs are. Big keys (a long walk of the keyspace), client and latency
+  listings, Kafka's offset-reset dry run (a step towards a write) and
+  produce are left out.
+- **Limits.** Claude Code warns when a tool result passes 10,000 tokens
+  and cuts it at `MAX_MCP_OUTPUT_TOKENS` (25,000 by default). 64 KiB of
+  JSON rows and 4 KiB per value stay well under, with room for the
+  columns and flags; the SDK sends the result twice (`structuredContent`
+  and the same JSON as text), and clients read one. The row, key, item
+  and message counts are a sample an agent can ask to grow up to a cap.
+  `sql_query` has a 30 s timeout because nobody is there to press
+  ctrl+c; the cancellation path is the Query tab's (§6.4).
+- **Redis: one backend per DB.** `SelectDB` swaps a backend's client, so
+  two calls on different DBs at once would race; the server caches a
+  backend per connection and DB (`name/db`) and opens it with
+  `SelectDB` when the DB is not the URL's. A cluster connection whose
+  URL names a DB (a config warning, not an error) uses DB 0, as the TUI
+  does; only an explicit `db` other than 0 is refused.
+- **Kafka reads** stop at the high watermarks of when they started, the
+  Messages tab's bounded read, so a call ends by itself. `newest` alone
+  is refused (it reads only future messages); the default start is
+  `newest-10`. Messages come back by partition, then offset. A read that
+  finds nothing before its 15 s timeout fails rather than returning an
+  empty list that looks like an empty topic.
+- **Values.** SQL JSON columns come back as text, not embedded JSON
+  (the export's conversion lives in the TUI package, and agents read the
+  text fine); RESP3 maps are `[key, value]` pairs, since keys need not be
+  strings; a Redis error reply (`WRONGTYPE …`) is a tool error. SQL
+  integers beyond ±2^53 (snowflake ids) are text: a client that decodes
+  JSON numbers as floats would change their last digits, and an agent
+  would then query a wrong id.
+- **Backend cache.** Backends open on first use, one lock per key, so a
+  keychain prompt for one connection does not hold up calls to another;
+  a failed open is not cached, and a call waiting for another's open
+  gives up when its own context ends. `check_connection` reads the secrets again
+  (`Checker.Check`) and closes the backends of a connection whose secret
+  changed, as the TUI resets its workspaces (§4).
+- **The debug log** records tool, connection, time and failure, not the
+  error text: a server error can quote the statement (`syntax error at or
+  near "…"`) or a key, which §8 keeps out of the log.
+- **Config** is read once at start; after editing it the client
+  reconnects the server (`/mcp` in Claude Code). `cli.Fatal` (was
+  `fatal`) is exported so `main` refuses an unusable file before serving.

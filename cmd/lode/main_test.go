@@ -51,4 +51,12 @@ func TestRunErrors(t *testing.T) {
 	if code, _, _ := runArgs("--config", fixture, "check", "nope"); code != 1 {
 		t.Fatalf("check unknown: code=%d", code)
 	}
+	// lode mcp refuses an unknown name before serving: stdout, the
+	// protocol channel, stays empty.
+	if code, out, errOut := runArgs("--config", fixture, "mcp", "orders-prod", "nope"); code != 1 || out != "" || !strings.Contains(errOut, `unknown connection "nope"`) {
+		t.Fatalf("mcp unknown: code=%d stdout=%q stderr=%q", code, out, errOut)
+	}
+	if code, out, errOut := runArgs("--config", "/nonexistent/lode.yaml", "mcp"); code != 1 || out != "" || errOut == "" {
+		t.Fatalf("mcp without a config: code=%d stdout=%q stderr=%q", code, out, errOut)
+	}
 }

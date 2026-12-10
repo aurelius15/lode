@@ -1,0 +1,802 @@
+package mcpserver
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/aurelius15/lode/internal/backend"
+	"github.com/aurelius15/lode/internal/backend/kafka"
+	"github.com/aurelius15/lode/internal/backend/kafka/kafkatest"
+	"github.com/aurelius15/lode/internal/backend/redis"
+	"github.com/aurelius15/lode/internal/backend/sqldb"
+	"github.com/aurelius15/lode/internal/backend/sqldb/sqldbtest"
+	"github.com/aurelius15/lode/internal/config"
+)
+
+// testConfig has a connection of every kind, a prod one, a writable one
+// and an invalid one. Passwords come from env: sources only.
+const testConfig = `defaults:
+  query_row_limit: 50
+connections:
+  - name: pg-local
+    type: postgres
+    url: postgres://app@localhost:5432/app
+    password: env:LODE_TEST_PASSWORD
+    env: local
+    readonly: false
+  - name: pg-prod
+    type: postgres
+    url: postgres://app@localhost:5432/app
+    env: prod
+  - name: my-dev
+    type: mysql
+    url: mysql://app@localhost:3306/app
+    env: dev
+  - name: cache
+    type: redis
+    url: redis://localhost:6379/0
+    env: local
+    readonly: false
+  - name: cache-cluster
+    type: redis
+    url: redis://localhost:7000/2
+    mode: cluster
+    env: local
+  - name: events
+    type: kafka
+    brokers: [localhost:9092]
+    env: local
+    readonly: false
+  - name: broken
+    type: postgres
+    env: dev
+`
+
+// harness is a server over testConfig with fake backends, and a client
+// connected to it in memory.
+type harness struct {
+	srv   *Server
+	cs    *mcp.ClientSession
+	sql   *sqldbtest.Fake
+	kafka *kafkatest.Fake
+	redis *miniredis.Miniredis
+	log   *bytes.Buffer
+
+	mu        sync.Mutex
+	opened    []config.Connection // what the open functions received
+	sqlOpens  atomic.Int32
+	sqlCloses atomic.Int32
+	changed   []string // SecretsChanged the next check reports
+	checkDone atomic.Int32
+}
+
+func newHarness(t *testing.T, names ...string) *harness {
+	t.Helper()
+	cfg := config.Parse("c.yaml", []byte(testConfig))
+	h := &harness{
+		sql:   sqldbtest.New(sqldb.Postgres),
+		kafka: kafkatest.New(),
+		redis: miniredis.RunT(t),
+		log:   &bytes.Buffer{},
+	}
+	record := func(c config.Connection) {
+		h.mu.Lock()
+		h.opened = append(h.opened, c)
+		h.mu.Unlock()
+	}
+	srv, err := New(Options{
+		Config: cfg,
+		Names:  names,
+		Check: func(_ context.Context, c *config.Connection) backend.Result {
+			h.checkDone.Add(1)
+			h.mu.Lock()
+			changed := h.changed
+			h.changed = nil
+			h.mu.Unlock()
+			if c.Name == "my-dev" {
+				return backend.Result{Err: errors.New("dial tcp: connection refused")}
+			}
+			return backend.Result{OK: true, Version: "17.2", Latency: 1500 * time.Microsecond, SecretsChanged: changed}
+		},
+		OpenSQL: func(_ context.Context, c config.Connection, _ time.Duration) (sqldb.SQL, error) {
+			record(c)
+			h.sqlOpens.Add(1)
+			return sharedSQL{h.sql, &h.sqlCloses}, nil
+		},
+		OpenKafka: func(_ context.Context, c config.Connection, _ time.Duration) (kafka.Kafka, error) {
+			record(c)
+			return h.kafka, nil
+		},
+		OpenRedis: func(_ context.Context, c config.Connection, timeout time.Duration) (redis.Redis, error) {
+			record(c)
+			// miniredis is standalone: a cluster connection gets DB 0,
+			// as a cluster does.
+			db := c.RedisDB()
+			if c.IsCluster() {
+				c.Mode, db = "", 0
+			}
+			c.URL = "redis://" + h.redis.Addr() + "/" + strconv.Itoa(db)
+			return redis.Open(&c, redis.Options{Timeout: timeout, ReadOnly: c.IsReadOnly()})
+		},
+		Log: slog.New(slog.NewTextHandler(h.log, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Now: func() time.Time { return kafkatest.Base },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv, h.cs = srv, connect(t, srv)
+	return h
+}
+
+// connect connects a client to srv in memory; the cleanup closes both.
+func connect(t *testing.T, srv *Server) *mcp.ClientSession {
+	t.Helper()
+	ctx := context.Background()
+	ct, st := mcp.NewInMemoryTransports()
+	ss, err := srv.MCP().Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cs.Close()
+		_ = ss.Wait()
+		srv.Close()
+	})
+	return cs
+}
+
+// call runs a tool and decodes its structured output into out (when the
+// call succeeds). It returns the error text of a failed call, "" otherwise.
+func (h *harness) call(t *testing.T, name string, args map[string]any, out any) string {
+	t.Helper()
+	res, err := h.cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	if res.IsError {
+		var b strings.Builder
+		for _, c := range res.Content {
+			if tc, ok := c.(*mcp.TextContent); ok {
+				b.WriteString(tc.Text)
+			}
+		}
+		if b.Len() == 0 {
+			t.Fatalf("%s: error result without text", name)
+		}
+		return b.String()
+	}
+	if out != nil {
+		data, err := json.Marshal(res.StructuredContent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(data, out); err != nil {
+			t.Fatalf("%s: decode %s: %v", name, data, err)
+		}
+	}
+	return ""
+}
+
+// mustCall is call for a call that must succeed.
+func (h *harness) mustCall(t *testing.T, name string, args map[string]any, out any) {
+	t.Helper()
+	if msg := h.call(t, name, args, out); msg != "" {
+		t.Fatalf("%s(%v): %s", name, args, msg)
+	}
+}
+
+// mustFail is call for a call that must fail with an error containing want.
+func (h *harness) mustFail(t *testing.T, name string, args map[string]any, want string) {
+	t.Helper()
+	msg := h.call(t, name, args, nil)
+	if msg == "" {
+		t.Fatalf("%s(%v) succeeded, want an error containing %q", name, args, want)
+	}
+	if !strings.Contains(msg, want) {
+		t.Fatalf("%s(%v) error = %q, want it to contain %q", name, args, msg, want)
+	}
+}
+
+func TestSelect(t *testing.T) {
+	cfg := config.Parse("c.yaml", []byte(testConfig))
+	names := func(cs []*config.Connection) []string {
+		var out []string
+		for _, c := range cs {
+			out = append(out, c.Name)
+		}
+		return out
+	}
+	conns, unknown := Select(cfg, nil)
+	if got, want := names(conns), []string{"pg-local", "my-dev", "cache", "cache-cluster", "events", "broken"}; !slices.Equal(got, want) || unknown != nil {
+		t.Errorf("Select(all) = %v, %v; want %v (no prod)", got, unknown, want)
+	}
+	conns, unknown = Select(cfg, []string{"events", "pg-prod", "events", "nope"})
+	if got, want := names(conns), []string{"events", "pg-prod"}; !slices.Equal(got, want) || !slices.Equal(unknown, []string{"nope"}) {
+		t.Errorf("Select(named) = %v, %v", got, unknown)
+	}
+	if _, err := New(Options{Config: cfg, Names: []string{"nope"}}); err == nil || !strings.Contains(err.Error(), `"nope"`) {
+		t.Errorf("New with an unknown name: %v", err)
+	}
+}
+
+func TestToolsAreReadOnly(t *testing.T) {
+	h := newHarness(t)
+	res, err := h.cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, tool := range res.Tools {
+		got = append(got, tool.Name)
+		if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
+			t.Errorf("%s is not annotated read-only", tool.Name)
+		}
+		if tool.Description == "" {
+			t.Errorf("%s has no description", tool.Name)
+		}
+	}
+	want := []string{
+		"check_connection", "kafka_brokers", "kafka_describe_group", "kafka_describe_topic",
+		"kafka_list_groups", "kafka_list_topics", "kafka_read_messages", "list_connections",
+		"redis_command", "redis_get", "redis_info", "redis_scan", "redis_slowlog",
+		"sql_describe_table", "sql_list_schemas", "sql_list_tables", "sql_query",
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("tools = %v\nwant    %v", got, want)
+	}
+}
+
+func TestListConnections(t *testing.T) {
+	h := newHarness(t)
+	var out listConnectionsOut
+	h.mustCall(t, "list_connections", nil, &out)
+	var names []string
+	for _, c := range out.Connections {
+		names = append(names, c.Name)
+		if c.Name == "broken" && (c.Valid || len(c.Problems) == 0) {
+			t.Errorf("broken = %+v, want invalid with problems", c)
+		}
+	}
+	if !slices.Equal(names, []string{"pg-local", "my-dev", "cache", "cache-cluster", "events", "broken"}) {
+		t.Errorf("connections = %v", names)
+	}
+	h.mustFail(t, "sql_list_schemas", map[string]any{"connection": "pg-prod"}, "unknown connection")
+	h.mustFail(t, "sql_list_schemas", map[string]any{"connection": "broken"}, "config errors")
+	h.mustFail(t, "sql_list_schemas", map[string]any{"connection": "cache"}, "redis connection; use the redis_ tools")
+	h.mustFail(t, "sql_list_schemas", map[string]any{}, "connection")
+
+	// A prod connection is served when named.
+	hp := newHarness(t, "pg-prod")
+	hp.mustCall(t, "sql_list_schemas", map[string]any{"connection": "pg-prod"}, nil)
+}
+
+// TestOpensReadOnly: every backend is opened read-only, also for
+// connections with readonly: false (SPEC §7.4).
+func TestOpensReadOnly(t *testing.T) {
+	h := newHarness(t)
+	h.mustCall(t, "sql_list_schemas", map[string]any{"connection": "pg-local"}, nil)
+	h.mustCall(t, "redis_scan", map[string]any{"connection": "cache"}, nil)
+	h.mustCall(t, "kafka_list_topics", map[string]any{"connection": "events"}, nil)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.opened) != 3 {
+		t.Fatalf("opened %d backends, want 3", len(h.opened))
+	}
+	for _, c := range h.opened {
+		if !c.IsReadOnly() {
+			t.Errorf("%s was opened writable", c.Name)
+		}
+	}
+}
+
+func TestCheckConnection(t *testing.T) {
+	h := newHarness(t)
+	var out checkOut
+	h.mustCall(t, "check_connection", map[string]any{"connection": "pg-local"}, &out)
+	if !out.OK || out.Version != "17.2" || out.LatencyMs == nil || *out.LatencyMs != 1.5 {
+		t.Errorf("check = %+v", out)
+	}
+	out = checkOut{}
+	h.mustCall(t, "check_connection", map[string]any{"connection": "my-dev"}, &out)
+	if out.OK || !strings.Contains(out.Error, "connection refused") {
+		t.Errorf("failed check = %+v", out)
+	}
+	h.mustFail(t, "check_connection", map[string]any{"connection": "pg-prod"}, "unknown connection")
+
+	// A check that read a changed secret drops the backends opened with
+	// the old one.
+	h.mustCall(t, "sql_list_schemas", map[string]any{"connection": "pg-local"}, nil)
+	h.mustCall(t, "sql_list_schemas", map[string]any{"connection": "pg-local"}, nil)
+	if n := h.sqlOpens.Load(); n != 1 {
+		t.Fatalf("opened %d times, want 1 (cached)", n)
+	}
+	h.mu.Lock()
+	h.changed = []string{"env:LODE_TEST_PASSWORD"}
+	h.mu.Unlock()
+	h.mustCall(t, "check_connection", map[string]any{"connection": "pg-local"}, nil)
+	h.mustCall(t, "sql_list_schemas", map[string]any{"connection": "pg-local"}, nil)
+	if n, c := h.sqlOpens.Load(), h.sqlCloses.Load(); n != 2 || c != 1 {
+		t.Errorf("after a changed secret: opened %d times, closed %d; want 2 and 1", n, c)
+	}
+}
+
+func TestOpenOnce(t *testing.T) {
+	h := newHarness(t)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			h.mustCall(t, "sql_list_schemas", map[string]any{"connection": "pg-local"}, nil)
+		})
+	}
+	wg.Wait()
+	if n := h.sqlOpens.Load(); n != 1 {
+		t.Errorf("opened %d times, want 1", n)
+	}
+}
+
+func TestSQLBrowse(t *testing.T) {
+	h := newHarness(t)
+	var schemas listSchemasOut
+	h.mustCall(t, "sql_list_schemas", map[string]any{"connection": "pg-local"}, &schemas)
+	if schemas.Engine != "postgres" || schemas.Default != "public" || !slices.Equal(schemas.Schemas, []string{"analytics", "public"}) {
+		t.Errorf("schemas = %+v", schemas)
+	}
+
+	var tables listTablesOut
+	h.mustCall(t, "sql_list_tables", map[string]any{"connection": "pg-local", "filter": "ORDER"}, &tables)
+	var names []string
+	for _, tb := range tables.Tables {
+		names = append(names, tb.Name)
+	}
+	if tables.Schema != "public" || !slices.Equal(names, []string{"orders", "order_items", "v_order_totals"}) {
+		t.Errorf("tables = %s %v", tables.Schema, names)
+	}
+	for _, tb := range tables.Tables {
+		if tb.Name == "v_order_totals" && (tb.RowsEstimate != nil || tb.SizeBytes != nil) {
+			t.Errorf("view has a row estimate or size: %+v", tb)
+		}
+		if tb.Name == "orders" && (tb.RowsEstimate == nil || *tb.RowsEstimate != 1_200_000) {
+			t.Errorf("orders = %+v", tb)
+		}
+	}
+
+	var d describeTableOut
+	h.mustCall(t, "sql_describe_table", map[string]any{"connection": "pg-local", "table": "orders"}, &d)
+	if d.Name != "orders" || len(d.Columns) == 0 || d.DDL == "" || d.DDLError != "" {
+		t.Errorf("describe = %+v", d)
+	}
+	if d.Columns[0].Name != "id" || !slices.Contains(d.Columns[0].Key, sqldb.KeyPrimary) {
+		t.Errorf("first column = %+v", d.Columns[0])
+	}
+	h.mustFail(t, "sql_describe_table", map[string]any{"connection": "pg-local"}, "table")
+}
+
+func TestSQLQuery(t *testing.T) {
+	h := newHarness(t)
+	var out queryOut
+	h.mustCall(t, "sql_query", map[string]any{"connection": "pg-local", "statement": "select * from orders", "limit": 2}, &out)
+	if len(out.Columns) == 0 || out.Columns[0].Name != "id" || len(out.Rows) != 2 || !out.Truncated {
+		t.Errorf("query = %+v", out)
+	}
+	if id, ok := out.Rows[0][0].(float64); !ok || id != 1 {
+		t.Errorf("first id = %#v, want the number 1", out.Rows[0][0])
+	}
+
+	// The limit defaults to 100 and is at most query_row_limit (50).
+	var limits []int
+	h.sql.SetQuery(func(_ string, limit int) (*sqldb.QueryResult, error) {
+		limits = append(limits, limit)
+		return &sqldb.QueryResult{RowsAffected: -1}, nil
+	})
+	h.mustCall(t, "sql_query", map[string]any{"connection": "pg-local", "statement": "select 1"}, nil)
+	h.mustCall(t, "sql_query", map[string]any{"connection": "pg-local", "statement": "select 1", "limit": 10}, nil)
+	h.mustCall(t, "sql_query", map[string]any{"connection": "pg-local", "statement": "select 1", "limit": 10_000}, nil)
+	if !slices.Equal(limits, []int{50, 10, 50}) {
+		t.Errorf("limits = %v, want [50 10 50]", limits)
+	}
+}
+
+// TestSQLQueryRefusesWrites: statements that may write never reach the
+// backend, also on a connection configured readonly: false.
+func TestSQLQueryRefusesWrites(t *testing.T) {
+	h := newHarness(t)
+	for _, stmt := range []string{
+		"delete from orders",
+		"UPDATE orders SET status = 'x'",
+		"insert into users values (1)",
+		"drop table orders",
+		"with d as (delete from orders returning *) select * from d",
+		"select nextval('orders_id_seq')",
+		"select pg_advisory_lock(1)",
+		"set default_transaction_read_only = off",
+	} {
+		h.mustFail(t, "sql_query", map[string]any{"connection": "pg-local", "statement": stmt}, "read-only")
+	}
+	h.mustFail(t, "sql_query", map[string]any{"connection": "pg-local", "statement": "  ;  "}, "empty")
+	if q := h.sql.Queries(); len(q) != 0 {
+		t.Errorf("statements reached the backend: %q", q)
+	}
+}
+
+func TestSQLQueryTimeout(t *testing.T) {
+	h := newHarness(t)
+	h.srv.queryTimeout = 50 * time.Millisecond
+	h.sql.SetDelay(5 * time.Second)
+	h.mustFail(t, "sql_query", map[string]any{"connection": "pg-local", "statement": "select 1"}, "longer than 50ms")
+}
+
+func TestQueryResultLimits(t *testing.T) {
+	long := strings.Repeat("é", maxValueBytes) // 2 bytes a rune
+	rows := make([][]any, 5000)
+	for i := range rows {
+		rows[i] = []any{int64(i), strings.Repeat("x", 100), nil, []byte{0xff, 0x00}, 2.5, time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)}
+	}
+	rows[0][1] = long
+	res := &sqldb.QueryResult{
+		ResultSet: sqldb.ResultSet{
+			Fields: []sqldb.Field{{Name: "id", Type: "INT8"}, {Name: "s", Type: "TEXT"}, {Name: "n", Type: "TEXT"},
+				{Name: "b", Type: "BYTEA"}, {Name: "f", Type: "FLOAT8"}, {Name: "d", Type: "DATE"}},
+			Rows: rows,
+		},
+		RowsAffected: -1,
+	}
+	out := queryResult(res)
+	if !out.Truncated || len(out.Rows) == 0 || len(out.Rows) >= len(rows) {
+		t.Fatalf("rows = %d, truncated = %v: the result limit did not apply", len(out.Rows), out.Truncated)
+	}
+	if n := jsonSize(out.Rows); n > maxResultBytes+maxValueBytes*2 {
+		t.Errorf("rows are %d bytes, want about %d at most", n, maxResultBytes)
+	}
+	s := out.Rows[0][1].(string)
+	if len(s) > maxValueBytes+len("…") || !strings.HasSuffix(s, "…") || !strings.HasPrefix(s, "é") {
+		t.Errorf("long value not cut on a rune boundary: %d bytes", len(s))
+	}
+	if got := cellValue(int64(1) << 60); got != "1152921504606846976" {
+		t.Errorf("2^60 = %#v, want text", got)
+	}
+	if got := cellValue(uint64(1) << 53); got != uint64(1)<<53 {
+		t.Errorf("2^53 = %#v, want the number", got)
+	}
+	if got := out.Rows[1][2:]; got[0] != nil || got[1] != "0xff00" || got[2] != 2.5 || got[3] != "2026-01-02" {
+		t.Errorf("values = %#v", got)
+	}
+}
+
+func TestRedisTools(t *testing.T) {
+	h := newHarness(t)
+	ok(t, h.redis.Set("user:1", "alice"))
+	h.redis.HSet("user:1:profile", "name", "alice", "city", "Kyiv")
+	if _, err := h.redis.RPush("queue", "a", "b", "c"); err != nil {
+		t.Fatal(err)
+	}
+	ok(t, h.redis.Set("other", "x"))
+	h.redis.SetTTL("user:1", time.Minute)
+	h.redis.Select(1)
+	ok(t, h.redis.Set("only-in-db1", "y"))
+	h.redis.Select(0)
+
+	var scan scanOut
+	h.mustCall(t, "redis_scan", map[string]any{"connection": "cache", "match": "user:*"}, &scan)
+	var keys []string
+	for _, k := range scan.Keys {
+		keys = append(keys, k.Key)
+		if k.Key == "user:1" && (k.Type != "string" || k.TTLMs == nil || *k.TTLMs <= 0) {
+			t.Errorf("user:1 = %+v", k)
+		}
+	}
+	slices.Sort(keys)
+	if !scan.Complete || !slices.Equal(keys, []string{"user:1", "user:1:profile"}) {
+		t.Errorf("scan = %v complete=%v", keys, scan.Complete)
+	}
+	scan = scanOut{}
+	h.mustCall(t, "redis_scan", map[string]any{"connection": "cache", "limit": 2}, &scan)
+	if len(scan.Keys) != 2 || scan.Complete {
+		t.Errorf("limited scan = %+v", scan)
+	}
+	scan = scanOut{}
+	h.mustCall(t, "redis_scan", map[string]any{"connection": "cache", "db": 1}, &scan)
+	if len(scan.Keys) != 1 || scan.Keys[0].Key != "only-in-db1" {
+		t.Errorf("db 1 scan = %+v", scan)
+	}
+
+	var v getOut
+	h.mustCall(t, "redis_get", map[string]any{"connection": "cache", "key": "user:1:profile"}, &v)
+	if v.Type != "hash" || len(v.Items) != 2 || v.Total == nil || *v.Total != 2 {
+		t.Errorf("hash = %+v", v)
+	}
+	v = getOut{}
+	h.mustCall(t, "redis_get", map[string]any{"connection": "cache", "key": "queue", "count": 2}, &v)
+	if v.Type != "list" || len(v.Items) != 2 || !v.Truncated || v.Items[1].Index == nil || *v.Items[1].Index != 1 || v.Items[1].Value != "b" {
+		t.Errorf("list = %+v", v)
+	}
+	v = getOut{}
+	h.mustCall(t, "redis_get", map[string]any{"connection": "cache", "key": "user:1"}, &v)
+	if v.Type != "string" || v.Value != "alice" {
+		t.Errorf("string = %+v", v)
+	}
+	h.mustFail(t, "redis_get", map[string]any{"connection": "cache", "key": "missing"}, "no such key")
+
+	var c commandOut
+	h.mustCall(t, "redis_command", map[string]any{"connection": "cache", "args": []string{"HGETALL", "user:1:profile"}}, &c)
+	// RESP3 maps are [key, value] pairs.
+	if arr, ok := c.Reply.([]any); !ok || len(arr) != 2 || !slices.Equal(arr[0].([]any), []any{"city", "Kyiv"}) {
+		t.Errorf("HGETALL = %#v", c.Reply)
+	}
+	c = commandOut{}
+	h.mustCall(t, "redis_command", map[string]any{"connection": "cache", "args": []string{"GET", "only-in-db1"}, "db": 1}, &c)
+	if c.Reply != "y" {
+		t.Errorf("GET in db 1 = %#v", c.Reply)
+	}
+	h.mustFail(t, "redis_command", map[string]any{"connection": "cache", "args": []string{"HGET", "queue", "x"}}, "WRONGTYPE")
+	h.mustFail(t, "redis_command", map[string]any{"connection": "cache", "args": []string{}}, "empty")
+}
+
+// TestRedisCommandRefusesWrites: a connection configured readonly: false
+// is read-only over MCP; nothing that may write reaches the server.
+func TestRedisCommandRefusesWrites(t *testing.T) {
+	h := newHarness(t)
+	ok(t, h.redis.Set("k", "v"))
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"SET", "k", "w"}, "read-only"},
+		{[]string{"DEL", "k"}, "read-only"},
+		{[]string{"EXPIRE", "k", "1"}, "read-only"},
+		{[]string{"FLUSHDB"}, "read-only"},
+		{[]string{"CONFIG", "SET", "maxmemory", "1"}, "read-only"},
+		{[]string{"EVAL", "return redis.call('del', 'k')", "0"}, "read-only"},
+		{[]string{"KEYS", "*"}, "KEYS is blocked"},
+		{[]string{"SELECT", "1"}, "db argument"},
+		{[]string{"SUBSCRIBE", "ch"}, "streams messages"},
+		{[]string{"MULTI"}, "not supported"},
+	} {
+		h.mustFail(t, "redis_command", map[string]any{"connection": "cache", "args": tc.args}, tc.want)
+	}
+	if got, err := h.redis.Get("k"); err != nil || got != "v" {
+		t.Errorf("k = %q, %v after refused writes", got, err)
+	}
+	h.mustFail(t, "redis_scan", map[string]any{"connection": "cache", "db": -1}, "negative")
+
+	// A cluster ignores the DB in its URL (config warns); only an
+	// explicit other DB is refused.
+	h.mustCall(t, "redis_scan", map[string]any{"connection": "cache-cluster"}, nil)
+	h.mustCall(t, "redis_scan", map[string]any{"connection": "cache-cluster", "db": 0}, nil)
+	h.mustFail(t, "redis_scan", map[string]any{"connection": "cache-cluster", "db": 1}, "only DB 0")
+}
+
+func TestKafkaTools(t *testing.T) {
+	h := newHarness(t)
+	var topics topicsOut
+	h.mustCall(t, "kafka_list_topics", map[string]any{"connection": "events"}, &topics)
+	var names []string
+	for _, tp := range topics.Topics {
+		names = append(names, tp.Name)
+	}
+	if slices.Contains(names, "__consumer_offsets") || !slices.Contains(names, "orders.events") {
+		t.Errorf("topics = %v", names)
+	}
+	topics = topicsOut{}
+	h.mustCall(t, "kafka_list_topics", map[string]any{"connection": "events", "include_internal": true, "filter": "consumer"}, &topics)
+	if len(topics.Topics) != 1 || topics.Topics[0].Name != "__consumer_offsets" || !topics.Topics[0].Internal {
+		t.Errorf("internal topics = %+v", topics)
+	}
+
+	var d describeTopicOut
+	h.mustCall(t, "kafka_describe_topic", map[string]any{"connection": "events", "topic": "orders.events"}, &d)
+	if len(d.Partitions) != 3 || d.Topic.Partitions != 3 || len(d.Partitions[1].ISR) != 1 {
+		t.Errorf("describe = %+v", d)
+	}
+
+	var msgs readOut
+	h.mustCall(t, "kafka_read_messages", map[string]any{"connection": "events", "topic": "orders.events", "start": "newest-2"}, &msgs)
+	if len(msgs.Messages) != 6 || msgs.Truncated || msgs.Start != "newest-2" {
+		t.Fatalf("newest-2 = %+v", msgs)
+	}
+	m := msgs.Messages[0]
+	if m.Partition != 0 || m.Key == nil || !strings.HasPrefix(*m.Key, "order-") || m.Value == nil || len(m.Headers) != 1 {
+		t.Errorf("first message = %+v", m)
+	}
+	for i := 1; i < len(msgs.Messages); i++ {
+		a, b := msgs.Messages[i-1], msgs.Messages[i]
+		if a.Partition > b.Partition || a.Partition == b.Partition && a.Offset >= b.Offset {
+			t.Errorf("messages not by partition, offset: %+v then %+v", a, b)
+		}
+	}
+
+	msgs = readOut{}
+	h.mustCall(t, "kafka_read_messages", map[string]any{"connection": "events", "topic": "orders.events", "start": "oldest", "limit": 5}, &msgs)
+	if len(msgs.Messages) != 5 || !msgs.Truncated {
+		t.Errorf("limited read = %d messages, truncated %v", len(msgs.Messages), msgs.Truncated)
+	}
+	msgs = readOut{}
+	h.mustCall(t, "kafka_read_messages", map[string]any{"connection": "events", "topic": "orders.events", "partition": 2, "start": "offset:1"}, &msgs)
+	if len(msgs.Messages) != 3 || msgs.Messages[0].Offset != 1 || msgs.Messages[0].Partition != 2 {
+		t.Errorf("offset read = %+v", msgs)
+	}
+	msgs = readOut{}
+	h.mustCall(t, "kafka_read_messages", map[string]any{"connection": "events", "topic": "users.audit", "start": "oldest"}, &msgs)
+	if len(msgs.Messages) != 1 || msgs.Messages[0].ValueEncoding != "base64" || msgs.Messages[0].Key != nil {
+		t.Errorf("binary read = %+v", msgs)
+	}
+	msgs = readOut{}
+	h.mustCall(t, "kafka_read_messages", map[string]any{"connection": "events", "topic": "payments.events", "start": "time:-15m"}, &msgs)
+	if len(msgs.Messages) != 0 || msgs.Start != "2026-11-30T18:09:51Z" {
+		t.Errorf("time read = %+v", msgs)
+	}
+	h.mustFail(t, "kafka_read_messages", map[string]any{"connection": "events", "topic": "orders.events", "start": "newest"}, "newest-N")
+	h.mustFail(t, "kafka_read_messages", map[string]any{"connection": "events", "topic": "orders.events", "start": "offset:3"}, "needs a partition")
+	h.mustFail(t, "kafka_read_messages", map[string]any{"connection": "events", "topic": "orders.events", "start": "sideways"}, "use oldest")
+
+	var groups groupsOut
+	h.mustCall(t, "kafka_list_groups", map[string]any{"connection": "events"}, &groups)
+	if len(groups.Groups) != 4 {
+		t.Errorf("groups = %+v", groups)
+	}
+	var g describeGroupOut
+	h.mustCall(t, "kafka_describe_group", map[string]any{"connection": "events", "group": "orders-indexer"}, &g)
+	if g.Group.ID != "orders-indexer" || len(g.Members) != 2 || len(g.Partitions) == 0 || g.Members[0].Assigned[0].Topic != "orders.events" {
+		t.Errorf("group = %+v", g)
+	}
+	var b brokersOut
+	h.mustCall(t, "kafka_brokers", map[string]any{"connection": "events"}, &b)
+	if len(b.Brokers) == 0 || b.Topics == 0 {
+		t.Errorf("brokers = %+v", b)
+	}
+
+	// Reading never produces or commits.
+	if len(h.kafka.Produced()) != 0 {
+		t.Errorf("produced %d records", len(h.kafka.Produced()))
+	}
+	if h.kafka.Consumers() != 0 {
+		t.Errorf("%d consumers still running", h.kafka.Consumers())
+	}
+}
+
+func TestKafkaReadTimeout(t *testing.T) {
+	h := newHarness(t)
+	h.srv.readTimeout = 50 * time.Millisecond
+	h.kafka.SetDelay(5 * time.Second)
+	h.mustFail(t, "kafka_read_messages", map[string]any{"connection": "events", "topic": "orders.events"}, "timed out after 50ms")
+}
+
+// TestDebugLogHoldsNoData: the debug log names tools and connections, but
+// never statements, keys or arguments, also when a call fails (SPEC §8).
+func TestDebugLogHoldsNoData(t *testing.T) {
+	h := newHarness(t)
+	h.sql.SetQuery(func(stmt string, _ int) (*sqldb.QueryResult, error) {
+		return nil, errors.New(`syntax error at or near "secret_table_xyz"`)
+	})
+	h.mustFail(t, "sql_query", map[string]any{"connection": "pg-local", "statement": "select * from secret_table_xyz"}, "syntax error")
+	ok(t, h.redis.Set("secret-key-abc", "v"))
+	h.mustCall(t, "redis_command", map[string]any{"connection": "cache", "args": []string{"GET", "secret-key-abc"}}, nil)
+	log := h.log.String()
+	for _, s := range []string{"secret_table_xyz", "secret-key-abc"} {
+		if strings.Contains(log, s) {
+			t.Errorf("debug log contains %q:\n%s", s, log)
+		}
+	}
+	if !strings.Contains(log, "tool=sql_query") || !strings.Contains(log, "conn=pg-local") {
+		t.Errorf("debug log does not name the tool and connection:\n%s", log)
+	}
+}
+
+func TestParseStart(t *testing.T) {
+	now := time.Date(2026, 11, 30, 18, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		in   string
+		one  bool
+		want kafka.Start
+	}{
+		{"", false, kafka.Start{Kind: kafka.StartNewestMinus, N: 10}},
+		{"oldest", false, kafka.Start{Kind: kafka.StartOldest}},
+		{"Newest-1,000", false, kafka.Start{Kind: kafka.StartNewestMinus, N: 1000}},
+		{"offset:42", true, kafka.Start{Kind: kafka.StartOffset, N: 42}},
+	} {
+		got, err := parseStart(tc.in, tc.one, now)
+		if err != nil || got != tc.want {
+			t.Errorf("parseStart(%q) = %+v, %v; want %+v", tc.in, got, err, tc.want)
+		}
+	}
+	got, err := parseStart("time:-1h", false, now)
+	if err != nil || !got.Time.Equal(now.Add(-time.Hour)) {
+		t.Errorf("time:-1h = %+v, %v", got, err)
+	}
+	for _, bad := range []string{"newest", "newest-0", "offset:1", "time:", "later"} {
+		if _, err := parseStart(bad, false, now); err == nil {
+			t.Errorf("parseStart(%q) succeeded", bad)
+		}
+	}
+}
+
+func TestCacheClose(t *testing.T) {
+	c := newCache[*closer]()
+	ctx := context.Background()
+	a, err := c.get(ctx, "a", func(context.Context) (*closer, error) { return &closer{}, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.get(ctx, "b", func(context.Context) (*closer, error) { return nil, errors.New("no") }); err == nil {
+		t.Fatal("a failed open succeeded")
+	}
+	b, err := c.get(ctx, "b", func(context.Context) (*closer, error) { return &closer{}, nil })
+	if err != nil {
+		t.Fatal("a failed open was cached:", err)
+	}
+	c.drop(func(k string) bool { return k == "a" })
+	if !a.closed.Load() || b.closed.Load() {
+		t.Errorf("drop(a): a closed %v, b closed %v", a.closed.Load(), b.closed.Load())
+	}
+	// A call waiting for another's open gives up with its context.
+	slow := make(chan struct{})
+	go func() {
+		_, _ = c.get(ctx, "slow", func(context.Context) (*closer, error) {
+			<-slow
+			return &closer{}, nil
+		})
+	}()
+	time.Sleep(10 * time.Millisecond)
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	if _, err := c.get(cctx, "slow", func(context.Context) (*closer, error) { return &closer{}, nil }); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("waiting get = %v, want the context's deadline", err)
+	}
+	close(slow)
+
+	c.close()
+	if !b.closed.Load() {
+		t.Error("close left b open")
+	}
+	if _, err := c.get(ctx, "a", func(context.Context) (*closer, error) { return &closer{}, nil }); !errors.Is(err, errClosed) {
+		t.Errorf("get after close = %v", err)
+	}
+}
+
+// sharedSQL hands out the one fake, counting Close instead of closing it.
+type sharedSQL struct {
+	sqldb.SQL
+	closes *atomic.Int32
+}
+
+func (s sharedSQL) Close() error {
+	s.closes.Add(1)
+	return nil
+}
+
+// ok fails the test when preparing miniredis fails.
+func ok(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func cellValue(v any) any {
+	out, _ := cell(v, "INT8")
+	return out
+}
+
+type closer struct{ closed atomic.Bool }
+
+func (c *closer) Close() error {
+	c.closed.Store(true)
+	return nil
+}

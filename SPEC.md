@@ -36,6 +36,7 @@ The key idea: **pick a connection first, then get a workspace built for that con
 - Kafka: browse topics and partitions, read messages (from newest / oldest / offset / timestamp, live tail) without a consumer group, produce, watch consumer-group lag, reset offsets safely, brokers.
 - Safe by default with production: read-only mode, environment colouring, confirmations, secrets never stored, shown or passed in argv.
 - Fast: the picker is usable at once; every network call is async with a spinner and a timeout.
+- Coding agents: `lode mcp` serves the connections to an MCP client such as Claude Code, read-only (§7.4).
 
 **Not supported yet** — the design must not block adding them later
 - Inline editing of table rows, migrations, ER diagrams.
@@ -46,6 +47,7 @@ The key idea: **pick a connection first, then get a workspace built for that con
 - Other backends (MongoDB, ClickHouse…) — backends are pluggable by `type`.
 - Running multi-statement scripts with per-statement result tabs; transactions or locks that span several Query runs (§6.4).
 - Ordering the Data view by several columns; sorting a Query result.
+- Writes over MCP (`lode mcp` is read-only whatever the config says), MCP resources and prompts, MCP over HTTP.
 
 ## 3. Tech stack
 
@@ -60,6 +62,7 @@ The key idea: **pick a connection first, then get a workspace built for that con
 | MSK IAM credentials | the AWS CLI v2 at run time (`aws configure export-credentials`), not the AWS SDK |
 | Config | `github.com/goccy/go-yaml` |
 | Clipboard | OSC 52 escape sequence, plus `pbcopy` on macOS |
+| Coding agents (MCP) | `github.com/modelcontextprotocol/go-sdk` (the official Go SDK), stdio transport |
 | TUI tests | `github.com/charmbracelet/x/exp/teatest` and `x/exp/golden`; `muesli/termenv` to pin the colour profile |
 | Release | goreleaser v2 → darwin / linux × arm64 / amd64 archives + checksums on GitHub releases, published when a pull request that bumps the tag in `RELEASE` merges; after each stable release, a Homebrew formula installing those archives in `aurelius15/homebrew-tap` (rendered by `tools/brewformula`); `lode(1)` generated from the CLI's definitions |
 
@@ -149,6 +152,7 @@ lode <name>                  # open a connection directly
 lode <name> --tab groups     # open on a tab: its name or number (1–4)
 lode ls                      # list connections (name, type, env, readonly)
 lode check [name...]         # connect + ping each (all by default), in parallel; exit 1 on any failure
+lode mcp [name...]           # serve connections to coding agents over MCP on stdin / stdout, read-only (§7.4)
 lode config path | edit      # print path / create if missing and open in $VISUAL, $EDITOR or vi
 lode version                 # version, commit, build date, Go version, platform (also --version)
 lode help                    # usage (also -h, --help)
@@ -156,6 +160,7 @@ lode help                    # usage (also -h, --help)
 
 - Flags: `--config <path>`, `--tab <tab>`, `--debug` (log to `~/.local/state/lode/debug.log`, mode 0600, secrets never logged), `--version`, `-h` / `--help`. Flags may appear anywhere. Subcommand names win over connection names.
 - Exit status: `0` success; `1` a check failed, a name is unknown or invalid, or the config cannot be used; `2` invalid arguments.
+- `lode mcp` serves the named connections, or every connection except `env: prod` ones when none is named; an unknown name or an unusable config file exits 1 before serving (§7.4). Stdout carries only the protocol.
 - `lode check` prints a row per connection (status, server version, latency; errors on one line), in config order, or in the order named; an unknown name aborts before anything is checked. `lode ls` exits 1 only when the file itself is unusable.
 - The man page `lode(1)` is generated from the same command and flag definitions (`make man`), so it cannot drift from `lode help`.
 
@@ -511,6 +516,24 @@ The backend never joins a consumer group or commits offsets while browsing (§7.
 - Never logged, never rendered, never written to history, never in argv. Resolved secrets are wrapped in a type whose every formatting path redacts. History files are mode 0600; the debug log holds no secrets, and for console commands only the command word and argument count.
 - Hand-off tools get passwords through a temporary 0600 file or an environment variable (`USQL_DSN`, `REDISCLI_AUTH`, plus `VALKEYCLI_AUTH` for valkey-cli; §6.7). Those variables are in the child's environment, which only the same user and root can read.
 
+### 7.4 Coding agents (MCP)
+
+`lode mcp [name...]` runs a [Model Context Protocol](https://modelcontextprotocol.io) server on stdin / stdout for coding agents (`claude mcp add --scope user lode -- lode mcp`). Its tools work through the same backends, secret resolver and rules as the TUI.
+
+| Kind | Tools |
+|---|---|
+| All | `list_connections` (name, type, env, config problems; never URLs or credentials), `check_connection` (connect + ping, credentials read again) |
+| SQL | `sql_list_schemas`, `sql_list_tables` (filter), `sql_describe_table` (columns, indexes, foreign keys both ways, DDL), `sql_query` |
+| Redis | `redis_scan` (SCAN, never KEYS; type, TTL, size), `redis_get` (type-aware first page), `redis_command` (the console policy, §6.5), `redis_info`, `redis_slowlog` |
+| Kafka | `kafka_list_topics`, `kafka_describe_topic`, `kafka_read_messages`, `kafka_list_groups`, `kafka_describe_group` (lag), `kafka_brokers` |
+
+- **Which connections.** The named ones; with no names, every connection except `env: prod` ones, so prod data reaches an agent (and its model provider) only when the user names the connection. Invalid connections are listed with their problems and refused by the tools.
+- **Always read-only.** Every backend is opened read-only whatever `readonly:` says, so §7.1 applies in full: the SQL read-only session, re-applied before every statement; Redis commands flagged write, admin or dangerous refused before they are sent; Kafka produce and offset reset refused by the backend. No tool writes, and every tool is annotated `readOnlyHint`. On top of that, `sql_query` refuses statements that may write (§7.2's "may write", built-ins with side effects included) before sending them; `redis_command` also refuses what the console would confirm, subscribe to or `SELECT` (tools take a `db` argument; each DB gets its own backend).
+- **Limits.** Results are bounded so they fit an agent's context and say `truncated` when cut: `sql_query` returns 100 rows unless asked (at most `defaults.query_row_limit`) and stops after 30 s; `redis_scan` 100 keys (at most 1,000) within `defaults.timeout`; `redis_get` 100 items (at most 1,000); `kafka_read_messages` 20 messages (at most 500), from `oldest`, `newest-N`, `offset:N` (one partition) or `time:T` to the high watermarks of when it started, within 15 s, never with a consumer group; listings 1,000 entries. A value (cell, item, key, message) is cut at 4 KiB, a result's rows, keys, items or messages at 64 KiB of JSON. Other requests use `defaults.timeout`.
+- **Values.** SQL numbers and booleans stay JSON numbers and booleans (integers beyond ±2^53 as text, so no client rounds them), binary values that are not text are `0x…` hex, times RFC 3339; Redis binary values `0x…` hex; Kafka keys, values and headers text, or base64 with `*_encoding: base64` when not UTF-8.
+- **Secrets** are resolved once per connection through one caching resolver, as in the TUI, so a keychain or password-manager prompt comes on first use, not per call; `check_connection` reads them again and drops backends holding a changed one (§4). Secrets never appear in results. The debug log names the tool, connection, time and whether it failed — never statements, keys, arguments or error texts, which may quote them.
+- Tool errors (refusals, server errors, timeouts) are tool results with `isError`, so the agent reads them.
+
 ## 8. Architecture
 
 ```
@@ -524,6 +547,7 @@ internal/backend/redis/         go-redis wrapper (standalone + cluster): browse,
 internal/backend/kafka/         franz-go wrapper: topics, consume, start, produce, groups, reset, cluster, awsiam;
                                 kafkatest/ (fake)
 internal/cli/             ls, check, config, version, help; command / flag definitions; man page
+internal/mcpserver/       `lode mcp`: MCP tools over the backends, read-only; result limits; backend cache
 internal/tui/app.go       root model: home | workspaces, overlays (help, switcher), hand-off
 internal/tui/home/        picker, add-connection form
 internal/tui/workspace/   the workspace shell: tabs, header, message routing
@@ -567,6 +591,7 @@ The UI depends only on these interfaces; each kind's interface embeds smaller on
 ## 9. Testing
 
 - **Unit tests** (`make test`): config, secrets, CLI output; Kafka backend on `franz-go/pkg/kfake` (topics, produce / consume, groups with lag, KIP-848, offset reset rules); Redis backend on `miniredis` (SCAN paging, values, TTL, delete, console policy; a hook records every command sent). miniredis lacks `MEMORY USAGE`, `CLIENT LIST` details and cluster mode — those are covered by integration tests.
+- **MCP tests:** `internal/mcpserver` drives the tools through an in-memory MCP client on `sqldbtest.Fake`, `kafkatest.Fake` and the real Redis backend on miniredis; its integration tests run them on the compose services.
 - **TUI tests:** `teatest` golden files for every screen (`internal/tui/testdata/*.golden`: ASCII profile, forced dark background, mostly 120×30), plus `TestViewFitsTerminal`, which renders every screen at 80×24, 99×30, 120×30 and 200×50 and asserts every line is exactly the terminal width. UI tests use `sqldbtest.Fake`, `kafkatest.Fake` and the real Redis backend on miniredis.
 - **Integration tests** (build tag `integration`, names `TestIntegration*`, `make it`): `testdata/docker-compose.yml` with `postgres:17`, `mysql:8.4`, `mariadb:11.4`, `redis:7.4`, `valkey/valkey:8`, a 3-master Redis cluster and `apache/kafka` (KRaft, single node), on offset localhost ports. `make seed` loads sample data: SQL schemas (`testdata/seed`), Kafka topics and lagging Empty groups (`tools/kafkaseed`), Redis keys of every type including large ones and a stream with a consumer group (`tools/redisseed`). Packages run in parallel against the same services, so test-made objects are named `lode_it_…` / `lode-it…` and checks leave those out.
 - **Supported versions:** Postgres 13+, MySQL 8.0+, MariaDB 10.6+, Redis 6.2+ / Valkey 7.2+, Kafka 2.8+. CI runs the versions in the compose file; engine-specific queries say in a comment which versions they were checked against.
@@ -603,6 +628,7 @@ What must stay true. Each check names the tests that keep it; a change that brea
 - Message browsing creates no consumer group — `TestIntegrationBrowseAndProduce`, the kfake tests.
 - Timestamp start position `-15m` lands on the right offsets per partition — `TestResolveStartPositions` and the integration read.
 - Offset reset refuses a non-Empty group and shows a correct dry run for an Empty one — `TestIntegrationResetRefusesNonEmptyGroup`, `TestIntegrationResetEmptyGroup`, the reset goldens.
+- Over MCP every connection is read-only, also with `readonly: false`: writes are refused before reaching the server or by the server's read-only session, and reading Kafka creates no group — `TestOpensReadOnly`, `TestSQLQueryRefusesWrites`, `TestRedisCommandRefusesWrites`, `TestIntegrationMCPSQLReadOnly`, `TestIntegrationMCPRedisReadOnly`, `TestIntegrationMCPKafka`.
 - On an `env: prod` connection: red header, `READ-ONLY` badge, write SQL rejected by the server, produce / reset / kill / delete unavailable and refused by the backend, usql hand-off also read-only — `TestIntegrationReadOnlySQL`, `TestIntegrationReadOnlyRedis`, `TestIntegrationReadOnlyKafka`, the read-only goldens, the hand-off tests.
 - No secret appears in `ps`, logs, history files or the UI — hand-off tests assert argv, environment and temporary files; history and debug-log tests; `secret.Value` redaction tests.
 - Every screen fits the terminal from 80×24 up — `TestViewFitsTerminal`.

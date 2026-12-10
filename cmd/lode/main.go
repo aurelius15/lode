@@ -16,6 +16,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/aurelius15/lode/internal/backend"
 	"github.com/aurelius15/lode/internal/backend/kafka"
@@ -24,6 +25,7 @@ import (
 	"github.com/aurelius15/lode/internal/cli"
 	"github.com/aurelius15/lode/internal/clipboard"
 	"github.com/aurelius15/lode/internal/config"
+	"github.com/aurelius15/lode/internal/mcpserver"
 	"github.com/aurelius15/lode/internal/secret"
 	"github.com/aurelius15/lode/internal/tui"
 	"github.com/aurelius15/lode/internal/tui/kafkaws"
@@ -85,6 +87,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		defer stop()
 		checker := backend.NewChecker(secret.NewResolver(false), cfg.Defaults.Timeout)
 		return cli.Check(ctx, stdout, stderr, cfg, loggedCheck(log, checker), inv.Names)
+	case cli.CmdMCP:
+		return runMCP(inv, cfg, log, stderr)
 	}
 	return runTUI(inv, cfg, log, stderr)
 }
@@ -153,6 +157,49 @@ func runTUI(inv cli.Invocation, cfg *config.Config, log *slog.Logger, stderr io.
 	})
 	p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	if _, err := p.Run(); err != nil && !errors.Is(err, tea.ErrProgramKilled) {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return cli.ExitFailure
+	}
+	return cli.ExitOK
+}
+
+// runMCP serves the connections inv names to a coding agent over MCP on
+// stdin / stdout (SPEC §5, §7.4). Nothing else may write to stdout: it
+// carries the protocol. Problems go to stderr, which MCP clients log.
+func runMCP(inv cli.Invocation, cfg *config.Config, log *slog.Logger, stderr io.Writer) int {
+	if cli.Fatal(cfg) {
+		for _, p := range cfg.FileProblems() {
+			fmt.Fprintf(stderr, "error: %s\n", p)
+		}
+		return cli.ExitFailure
+	}
+	// One caching resolver, as in the TUI: a keychain or password-manager
+	// prompt comes once per connection, not once per tool call; a
+	// check_connection reads the sources again.
+	secrets := secret.NewResolver(true)
+	checker := backend.NewChecker(secrets, cfg.Defaults.Timeout)
+	srv, err := mcpserver.New(mcpserver.Options{
+		Config:    cfg,
+		Names:     inv.Names,
+		Version:   buildInfo().Version,
+		Check:     loggedCheck(log, checker),
+		OpenSQL:   mcpserver.OpenSQLFunc(loggedOpenSQL(log, secrets)),
+		OpenRedis: mcpserver.OpenRedisFunc(loggedOpenRedis(log, secrets)),
+		OpenKafka: mcpserver.OpenKafkaFunc(loggedOpenKafka(log, secrets)),
+		Log:       log,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return cli.ExitFailure
+	}
+	names := make([]string, 0, len(srv.Connections()))
+	for _, c := range srv.Connections() {
+		names = append(names, c.Name)
+	}
+	log.Debug("mcp serving", "conns", names)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if err := srv.Run(ctx, &mcp.StdioTransport{}); err != nil && ctx.Err() == nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return cli.ExitFailure
 	}

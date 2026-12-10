@@ -10,6 +10,7 @@ One terminal UI for PostgreSQL, MySQL, MariaDB, Redis/Valkey and Apache Kafka: p
 - **Redis / Valkey** (standalone and cluster): browse keys with `SCAN` (never `KEYS`) as a list or a tree, inspect every type, a console with `redis-cli` quoting and pub/sub, clients, slowlog, memory and big keys.
 - **Kafka**: topics and partitions, read messages from newest / oldest / an offset / a time and follow them — without a consumer group — produce, consumer-group lag and safe offset resets, brokers.
 - **Safe with production**: on read-only connections the database itself refuses SQL writes and lode refuses Redis write commands before sending them; passwords come from the keychain, the environment or a command ([details](#production-safety)).
+- **Coding agents**: `lode mcp` serves your connections to Claude Code or any MCP client, read-only, without handing it a password ([details](#coding-agents-mcp)).
 - One binary, macOS and Linux; `usql`, `redis-cli` and `kcat` one key away when installed.
 
 ## Compared to other tools
@@ -132,6 +133,21 @@ ACL SETUSER lode-ro on >choose-a-password ~* &* +@read +@connection -@write -@da
 ## Hand-off to usql, redis-cli and kcat
 
 `u` hands the terminal to [usql](https://github.com/xo/usql) on SQL connections and to `redis-cli` (or `valkey-cli`) on Redis connections; `k` opens [kcat](https://github.com/edenhill/kcat) on the Kafka Topics and Messages tabs at the current topic, partition and start position. lode resumes when the tool exits. They are optional (`brew install xo/xo/usql redis kcat`); lode says how to install a missing one. Passwords reach them through a temporary file (0600, removed when the tool exits) or one environment variable (`USQL_DSN`, `REDISCLI_AUTH`), never their arguments. Read-only connections stay read-only in usql; redis-cli cannot be made read-only, so lode warns first.
+
+## Coding agents (MCP)
+
+`lode mcp` runs a [Model Context Protocol](https://modelcontextprotocol.io) server on stdin / stdout, so a coding agent can look at your schemas, rows, keys and messages through lode's connections. Add it to Claude Code once:
+
+```sh
+claude mcp add --scope user lode -- lode mcp
+```
+
+Then ask, for example, "which orders in pg-local have no items?" or "what is the lag of the orders-indexer group?". The agent gets 17 tools: `list_connections` and `check_connection`; `sql_list_schemas`, `sql_list_tables`, `sql_describe_table` and `sql_query`; `redis_scan`, `redis_get`, `redis_command`, `redis_info` and `redis_slowlog`; `kafka_list_topics`, `kafka_describe_topic`, `kafka_read_messages`, `kafka_list_groups`, `kafka_describe_group` and `kafka_brokers`.
+
+- **Read-only, always**: every connection is opened read-only whatever its `readonly:` says. SQL statements that may write are refused before they are sent (and the session is read-only too), Redis write, admin and dangerous commands are refused, Kafka is read without a consumer group, and no tool writes.
+- **Prod only when named**: `lode mcp` serves every connection except `env: prod` ones; `lode mcp orders-prod billing-dev` serves exactly those. What the agent reads goes to its model provider, so serve only data that may go there.
+- **Bounded results**: 100 rows, 100 keys or 20 messages unless the agent asks for more (up to a cap), values cut at 4 KiB, a result at 64 KiB, with a `truncated` flag; `sql_query` stops after 30 s.
+- **Passwords** are resolved by lode as in the TUI (a keychain or 1Password prompt comes once per connection) and never reach the agent. Use `--config` in the command for another config file; after editing the config, reconnect the server (`/mcp` in Claude Code).
 
 ## Files
 

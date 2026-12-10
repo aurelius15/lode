@@ -20,6 +20,7 @@ const (
 	CmdConfigEdit
 	CmdVersion
 	CmdHelp
+	CmdMCP
 )
 
 // Invocation is the parsed command line.
@@ -31,7 +32,7 @@ type Invocation struct {
 	Open string
 	// Tab is the tab to open with --tab.
 	Tab string
-	// Names are the connections given to `lode check`.
+	// Names are the connections given to `lode check` or `lode mcp`.
 	Names []string
 }
 
@@ -100,6 +101,11 @@ func Parse(args []string) (Invocation, error) {
 		}
 	case "check":
 		inv.Command = CmdCheck
+		if len(pos) > 1 {
+			inv.Names = pos[1:]
+		}
+	case "mcp":
+		inv.Command = CmdMCP
 		if len(pos) > 1 {
 			inv.Names = pos[1:]
 		}
