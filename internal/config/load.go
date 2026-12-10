@@ -78,7 +78,7 @@ func defaultDefaults() Defaults {
 }
 
 func (c *Config) addFile(sev Severity, format string, args ...any) {
-	c.Problems = append(c.Problems, Problem{Severity: sev, Msg: fmt.Sprintf(format, args...)})
+	c.Problems = append(c.Problems, Problem{Severity: sev, Msg: fmt.Sprintf(format, args...), Index: -1})
 }
 
 var knownTopLevel = []string{"defaults", "connections"}
@@ -87,7 +87,7 @@ var knownTopLevel = []string{"defaults", "connections"}
 // order the template and the man page use.
 var DefaultsKeys = []string{"query_row_limit", "timeout", "refresh", "kafka_buffer", "redis_scan_limit", "redis_separator"}
 
-var knownConnection = []string{"name", "type", "url", "username", "password", "env", "readonly", "mode", "brokers", "tls", "sasl"}
+var knownConnection = []string{"name", "type", "url", "username", "password", "env", "readonly", "mode", "brokers", "tls", "sasl", "mcp"}
 
 var knownSASL = []string{"mechanism", "username", "password", "region", "profile"}
 
@@ -130,7 +130,7 @@ func (c *Config) parse(data []byte) {
 		conn := c.parseConnection(i, line, item)
 		if conn.Valid && seen[conn.Name] {
 			c.Problems = append(c.Problems, Problem{Severity: SeverityError, Conn: conn.Name, Line: line,
-				Msg: "duplicate connection name"})
+				Msg: "duplicate connection name", Index: i})
 			conn.Valid = false
 			// Keep both entries listed but distinguishable.
 			conn.Name = fmt.Sprintf("%s#%d", conn.Name, i+1)
@@ -209,7 +209,7 @@ func (c *Config) parseConnection(idx, line int, raw any) Connection {
 		if name == "" {
 			name = label
 		}
-		c.Problems = append(c.Problems, Problem{Severity: sev, Conn: name, Line: line, Msg: fmt.Sprintf(format, args...)})
+		c.Problems = append(c.Problems, Problem{Severity: sev, Conn: name, Line: line, Msg: fmt.Sprintf(format, args...), Index: idx})
 		if sev == SeverityError {
 			conn.Valid = false
 		}
@@ -224,6 +224,11 @@ func (c *Config) parseConnection(idx, line int, raw any) Connection {
 	// Pick up the name first so later messages can use it.
 	if n, ok := m["name"].(string); ok {
 		conn.Name = strings.TrimSpace(n)
+	}
+	// mcp: first, so it holds also when another key fails to decode.
+	var mcpOK bool
+	if conn.MCP, mcpOK = mcpValue(m); !mcpOK {
+		add(SeverityWarning, "mcp must be true or false; the connection is not served to coding agents")
 	}
 	if err := remarshal(m, &conn); err != nil {
 		if conn.Name == "" {
@@ -270,6 +275,18 @@ func (c *Config) parseConnection(idx, line int, raw any) Connection {
 }
 
 type addFunc func(Severity, string, ...any)
+
+// mcpValue reads `mcp:` from a raw entry: false when absent. A value
+// that is not a boolean (empty, or `mcp: yes`, which YAML 1.2 reads as a
+// string) is false too, reported by ok = false.
+func mcpValue(m map[string]any) (v, ok bool) {
+	raw, set := m["mcp"]
+	if !set {
+		return false, true
+	}
+	v, ok = raw.(bool)
+	return v, ok
+}
 
 // sqlSchemes maps accepted URL schemes to the types they may be used with.
 var sqlSchemes = map[string][]Type{

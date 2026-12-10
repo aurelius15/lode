@@ -25,18 +25,19 @@ const (
 // CheckFunc checks one connection.
 type CheckFunc = backend.CheckFunc
 
-// Ls prints the connections (name, type, env, readonly). Config problems go
-// to errw. It returns ExitFailure when the file itself cannot be used.
+// Ls prints the connections (name, type, env, readonly, mcp). Config
+// problems go to errw. It returns ExitFailure when the file itself cannot
+// be used.
 func Ls(w, errw io.Writer, cfg *config.Config) int {
 	printProblems(errw, cfg.Problems)
 	if Fatal(cfg) {
 		return ExitFailure
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tTYPE\tENV\tREADONLY")
+	fmt.Fprintln(tw, "NAME\tTYPE\tENV\tREADONLY\tMCP")
 	for i := range cfg.Connections {
 		c := &cfg.Connections[i]
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", c.Name, typeLabel(c), envLabel(c.Env), yesNo(c.IsReadOnly()))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", c.Name, typeLabel(c), envLabel(c.Env), yesNo(c.IsReadOnly()), yesNo(cfg.ServedOverMCP(c)))
 	}
 	_ = tw.Flush()
 	return ExitOK

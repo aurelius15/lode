@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -55,10 +57,36 @@ func TestRunErrors(t *testing.T) {
 	}
 	// lode mcp refuses an unknown name before serving: stdout, the
 	// protocol channel, stays empty.
-	if code, out, errOut := runArgs("--config", fixture, "mcp", "orders-prod", "nope"); code != 1 || out != "" || !strings.Contains(errOut, `unknown connection "nope"`) {
+	if code, out, errOut := runArgs("--config", fixture, "mcp", "nope"); code != 1 || out != "" || !strings.Contains(errOut, `unknown connection "nope"`) {
 		t.Fatalf("mcp unknown: code=%d stdout=%q stderr=%q", code, out, errOut)
 	}
 	if code, out, errOut := runArgs("--config", "/nonexistent/lode.yaml", "mcp"); code != 1 || out != "" || errOut == "" {
 		t.Fatalf("mcp without a config: code=%d stdout=%q stderr=%q", code, out, errOut)
+	}
+}
+
+func TestWarnNoneServed(t *testing.T) {
+	var b bytes.Buffer
+	warnNoneServed(&b, []string{"db"})
+	if b.Len() != 0 {
+		t.Errorf("warned with a connection served: %q", b.String())
+	}
+	warnNoneServed(&b, nil)
+	if !strings.Contains(b.String(), "warning: no connection has mcp: true") {
+		t.Errorf("stderr = %q", b.String())
+	}
+}
+
+// TestRunMCPNotOptedIn: lode mcp refuses to serve a named connection
+// without mcp: true, before serving.
+func TestRunMCPNotOptedIn(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "config.yaml")
+	data := "connections:\n  - name: db\n    type: redis\n    url: redis://localhost:6379\n"
+	if err := os.WriteFile(cfg, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runArgs("--config", cfg, "mcp", "db")
+	if code != 1 || out != "" || !strings.Contains(errOut, `connection "db" is not served to coding agents: add mcp: true to it in the config`) {
+		t.Fatalf("mcp db: code=%d stdout=%q stderr=%q", code, out, errOut)
 	}
 }

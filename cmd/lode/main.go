@@ -197,6 +197,7 @@ func runMCP(inv cli.Invocation, cfg *config.Config, log *slog.Logger, stderr io.
 		names = append(names, c.Name)
 	}
 	log.Debug("mcp serving", "conns", names)
+	warnNoneServed(stderr, names)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if err := srv.Run(ctx, &mcp.StdioTransport{}); err != nil && ctx.Err() == nil {
@@ -204,6 +205,15 @@ func runMCP(inv cli.Invocation, cfg *config.Config, log *slog.Logger, stderr io.
 		return cli.ExitFailure
 	}
 	return cli.ExitOK
+}
+
+// warnNoneServed tells the user, on stderr (which MCP clients log), when
+// lode mcp serves no connection.
+func warnNoneServed(stderr io.Writer, served []string) {
+	if len(served) == 0 {
+		fmt.Fprintln(stderr, "warning: no connection has mcp: true, so none is served; add it to the "+
+			"connections coding agents may use (lode ls shows them)")
+	}
 }
 
 func loggedCheck(log *slog.Logger, ch *backend.Checker) cli.CheckFunc {

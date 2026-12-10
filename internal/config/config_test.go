@@ -171,6 +171,134 @@ func TestReadOnlyResolution(t *testing.T) {
 	}
 }
 
+// TestMCPKey: mcp: is false unless the entry says true, also through a
+// merge key and when another key fails to decode; anything but a boolean
+// is a warning and serves nothing.
+func TestMCPKey(t *testing.T) {
+	c := parse(t, `
+x-agents: &agents
+  mcp: true
+connections:
+  - name: plain
+    type: redis
+    url: redis://localhost
+  - name: prod-plain
+    type: redis
+    url: redis://localhost
+    env: prod
+  - name: on
+    type: redis
+    url: redis://localhost
+    env: prod
+    mcp: true
+  - name: off
+    type: redis
+    url: redis://localhost
+    mcp: false
+  - name: merged
+    <<: *agents
+    type: redis
+    url: redis://localhost
+  - name: typo
+    type: redis
+    url: redis://localhost
+    mcp: yes
+  - name: empty
+    type: redis
+    url: redis://localhost
+    mcp:
+  - name: undecodable
+    type: redis
+    url: redis://localhost
+    readonly: maybe
+    mcp: true
+`)
+	for name, want := range map[string]bool{
+		"plain": false, "prod-plain": false, "on": true, "off": false, "merged": true,
+		"typo": false, "empty": false, "undecodable": true,
+	} {
+		conn, ok := c.Lookup(name)
+		if !ok {
+			t.Fatalf("%s not loaded", name)
+		}
+		if conn.MCP != want {
+			t.Errorf("%s: MCP = %v, want %v", name, conn.MCP, want)
+		}
+	}
+	for _, name := range []string{"plain", "prod-plain", "on", "off", "merged"} {
+		if conn, _ := c.Lookup(name); !conn.Valid || len(c.ProblemsFor(name)) > 0 {
+			t.Errorf("%s: valid = %v, problems %v", name, conn.Valid, c.ProblemsFor(name))
+		}
+	}
+	// A bad value only keeps the connection from agents: the TUI still
+	// opens it.
+	for _, name := range []string{"typo", "empty"} {
+		requireProblem(t, c, "warning: "+name+": mcp must be true or false; the connection is not served to coding agents")
+		if conn, _ := c.Lookup(name); !conn.Valid {
+			t.Errorf("%s: a bad mcp value should not make the connection invalid", name)
+		}
+	}
+	if conn, _ := c.Lookup("undecodable"); conn.Valid {
+		t.Error("undecodable: readonly: maybe should make the connection invalid")
+	}
+}
+
+// TestProblemsOfAndServedOverMCP: problems belong to an entry by its
+// position, also when entries share a name and every line is 0
+// (connections: is an alias); only the entry a name resolves to may be
+// served over MCP.
+func TestProblemsOfAndServedOverMCP(t *testing.T) {
+	c := parse(t, `
+x-list: &list
+  - name: db
+    type: redis
+    url: redis://localhost:6379
+    mcp: true
+  - name: db
+    type: redis
+    env: production
+    mcp: true
+  - name: other
+    type: redis
+    url: redis://localhost:6379
+    mcp: true
+  - name: other
+    type: redis
+    url: redis://localhost:6380
+    mcp: true
+connections: *list
+`)
+	if len(c.Connections) != 4 {
+		t.Fatalf("connections = %d, want 4", len(c.Connections))
+	}
+	first, invalidDup, other, renamed := &c.Connections[0], &c.Connections[1], &c.Connections[2], &c.Connections[3]
+	if invalidDup.Name != "db" || renamed.Name != "other#4" {
+		t.Fatalf("names = %q, %q", invalidDup.Name, renamed.Name)
+	}
+	if p := c.ProblemsOf(first); len(p) != 0 {
+		t.Errorf("db: problems %v, want none (the duplicate's are its own)", p)
+	}
+	if p := c.ProblemsOf(invalidDup); len(p) != 2 {
+		t.Errorf("invalid db: problems %v, want env and url", p)
+	}
+	if p := c.ProblemsOf(renamed); len(p) != 1 || p[0].Msg != "duplicate connection name" {
+		t.Errorf("other#4: problems %v, want the duplicate error", p)
+	}
+	for _, tc := range []struct {
+		conn *Connection
+		want bool
+	}{{first, true}, {invalidDup, false}, {other, true}, {renamed, true}} {
+		if got := c.ServedOverMCP(tc.conn); got != tc.want {
+			t.Errorf("ServedOverMCP(%s at %d) = %v, want %v", tc.conn.Name, tc.conn.Index, got, tc.want)
+		}
+	}
+	for _, p := range c.FileProblems() {
+		if p.Index != -1 {
+			t.Errorf("file problem %q has index %d", p.Msg, p.Index)
+		}
+	}
+}
+
 func TestDefaultsApplied(t *testing.T) {
 	c := parse(t, "connections:\n  - name: r\n    type: redis\n    url: redis://localhost:6379\n")
 	requireNoProblems(t, c)

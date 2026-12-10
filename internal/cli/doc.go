@@ -40,8 +40,8 @@ var Commands = []Doc{
 	{
 		Synopsis: "lode ls",
 		Summary:  "list connections",
-		Detail: "Prints every connection: name, type, env and whether it is read-only. Config " +
-			"problems go to standard error.",
+		Detail: "Prints every connection: name, type, env, whether it is read-only and whether " +
+			"lode mcp serves it (mcp: true). Config problems go to standard error.",
 	},
 	{
 		Synopsis: "lode check [<name>...]",
@@ -52,12 +52,12 @@ var Commands = []Doc{
 	},
 	{
 		Synopsis: "lode mcp [<name>...]",
-		Summary:  "serve connections to coding agents over MCP, read-only",
+		Summary:  "serve the mcp: true connections to coding agents over MCP, read-only",
 		Detail: "Runs a Model Context Protocol server on standard input and output for coding " +
 			"agents such as Claude Code (claude mcp add lode -- lode mcp). Its tools list schemas " +
 			"and tables, run read-only SQL, scan and read Redis keys, run Redis commands that " +
 			"cannot write, and read Kafka topics, messages, groups and brokers. It serves the " +
-			"named connections, or every connection except env: prod ones when none is named. " +
+			"connections with mcp: true: the named ones, or all of them when none is named. " +
 			"Every connection is read-only here whatever its readonly: says; see AGENTS.",
 	},
 	{

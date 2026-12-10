@@ -16,7 +16,12 @@ type connectionOut struct {
 
 type listConnectionsOut struct {
 	Connections []connectionOut `json:"connections"`
+	Note        string          `json:"note,omitempty" jsonschema:"why the list is empty, when it is"`
 }
+
+// noConnections tells the agent how the user serves a connection.
+const noConnections = "No connection is served: the user lets coding agents use a connection by adding " +
+	"mcp: true to it in lode's config, then reconnects this server."
 
 type checkOut struct {
 	OK        bool     `json:"ok"`
@@ -34,10 +39,13 @@ func (s *Server) addConnectionTools() {
 			out := listConnectionsOut{Connections: []connectionOut{}}
 			for _, c := range s.conns {
 				co := connectionOut{Name: c.Name, Type: string(c.Type), Env: string(c.Env), Valid: c.Valid}
-				for _, p := range s.opts.Config.ProblemsFor(c.Name) {
+				for _, p := range s.opts.Config.ProblemsOf(c) {
 					co.Problems = append(co.Problems, p.Severity.String()+": "+p.Msg)
 				}
 				out.Connections = append(out.Connections, co)
+			}
+			if len(out.Connections) == 0 {
+				out.Note = noConnections
 			}
 			return out, nil
 		})

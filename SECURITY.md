@@ -33,8 +33,9 @@ Fixes go into the latest release only.
   or offset reset.
 - A destructive action running without the confirmation lode promises.
 - `lode mcp` letting any write through (it is read-only whatever the
-  config says), serving an `env: prod` connection that was not named, or
-  putting a credential in a tool result.
+  config says), serving a connection without `mcp: true` or exposing
+  anything of one (its name, its config problems), or putting a
+  credential in a tool result.
 - Server data (a key name, a message, a value) or a config field that
   makes lode run a command or write a file it should not. A `cmd:`
   password source runs its command by design.

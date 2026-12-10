@@ -36,7 +36,7 @@ The key idea: **pick a connection first, then get a workspace built for that con
 - Kafka: browse topics and partitions, read messages (from newest / oldest / offset / timestamp, live tail) without a consumer group, produce, watch consumer-group lag, reset offsets safely, brokers.
 - Safe by default with production: read-only mode, environment colouring, confirmations, secrets never stored, shown or passed in argv.
 - Fast: the picker is usable at once; every network call is async with a spinner and a timeout.
-- Coding agents: `lode mcp` serves the connections to an MCP client such as Claude Code, read-only (§7.4).
+- Coding agents: `lode mcp` serves the connections marked `mcp: true` to an MCP client such as Claude Code, read-only (§7.4).
 
 **Not supported yet** — the design must not block adding them later
 - Inline editing of table rows, migrations, ER diagrams.
@@ -101,6 +101,7 @@ connections:
     url: mysql://root@127.0.0.1:3306/app
     password: cmd:op read op://dev/local-mysql/password
     env: local
+    mcp: true                         # lode mcp may serve it to coding agents (§7.4); default false
 
   - name: cache-prod
     type: redis
@@ -133,9 +134,10 @@ connections:
 `lode config edit` (and `e` on the picker) creates the file from a commented template when it is missing (directory 0700, file 0600). `a` on the picker appends a connection through a form (§6.3).
 
 **Rules**
-- **Loading never exits.** Problems are collected with a severity, the connection and the line. An *error* makes the connection invalid: it is listed (marked `!`) but cannot be opened or checked; the others still open. *Warnings* (unknown keys such as `pasword:`, keys the type does not use, plain-text passwords, non-zero DB in cluster mode, SASL `plain` or `aws-msk-iam` without TLS) do not. The home screen shows both; `lode ls` and `lode check` print them to stderr.
+- **Loading never exits.** Problems are collected with a severity, the connection and the line. An *error* makes the connection invalid: it is listed (marked `!`) but cannot be opened or checked; the others still open. *Warnings* (unknown keys such as `pasword:`, keys the type does not use, plain-text passwords, non-zero DB in cluster mode, SASL `plain` or `aws-msk-iam` without TLS, an `mcp:` that is not `true` or `false`) do not. The home screen shows both; `lode ls` and `lode check` print them to stderr.
 - **Names** match `[A-Za-z0-9][A-Za-z0-9._-]*` (they become file names) and are unique: a later duplicate is invalid and listed as `name#<n>`.
 - **`env`** is `local`, `dev`, `stage` or `prod`, or absent (neutral header, not read-only). Anything else is an error, so a typo such as `env: production` cannot silently drop the prod read-only default.
+- **`mcp`** (default `false`): `true` lets `lode mcp` serve the connection to coding agents (§7.4). Without it a connection never reaches an agent, also when named, `env: prod` ones included. Any other value (`mcp: yes` is a string in YAML 1.2) is a warning and serves nothing.
 - SQL connections use URLs with `dburl`-style schemes, the form `usql` accepts: `postgres` / `postgresql` / `pg`, and `mysql` / `mariadb` / `maria` for both MySQL and MariaDB (the flavour comes from `type`).
 - **Password sources:** `keychain:<service>/<account>` (`/usr/bin/security find-generic-password -s <service> -a <account> -w`; macOS only), `env:<VAR>`, `cmd:<shell command>` (`/bin/sh -c`, stdout trimmed; a failure reports the exit code and the first line of stderr, never stdout). A plain-text password — in `password:` or in the URL — is allowed but triggers a warning in `lode check` and on the home screen, and is never displayed; a password in both the URL and `password:` is an error.
 - Secrets are resolved lazily (on connect) with their own 30 s timeout, since keychain and password-manager CLIs may wait for the user. The TUI caches resolved secrets in memory for the process: workspaces and hand-offs use the cached value, so opening one does not prompt again. A connection check (on start, `c`, `r`, the add form's test) reads the sources again and caches what it reads, so a secret created, fixed or rotated while lode runs takes effect on the next check, and workspaces holding the old value are reset (§6.3). A source that fails on a re-read keeps its cached value for workspaces while the check reports the error. `env:` reads lode's own environment, which does not change while it runs. `lode check` does not cache. Secrets are never logged, never shown in the UI, never placed in process argv (§7.3).
@@ -150,18 +152,18 @@ connections:
 lode                         # home: connection picker
 lode <name>                  # open a connection directly
 lode <name> --tab groups     # open on a tab: its name or number (1–4)
-lode ls                      # list connections (name, type, env, readonly)
+lode ls                      # list connections (name, type, env, readonly, mcp)
 lode check [name...]         # connect + ping each (all by default), in parallel; exit 1 on any failure
-lode mcp [name...]           # serve connections to coding agents over MCP on stdin / stdout, read-only (§7.4)
+lode mcp [name...]           # serve the mcp: true connections to coding agents over MCP on stdin / stdout, read-only (§7.4)
 lode config path | edit      # print path / create if missing and open in $VISUAL, $EDITOR or vi
 lode version                 # version, commit, build date, Go version, platform (also --version)
 lode help                    # usage (also -h, --help)
 ```
 
 - Flags: `--config <path>`, `--tab <tab>`, `--debug` (log to `~/.local/state/lode/debug.log`, mode 0600, secrets never logged), `--version`, `-h` / `--help`. Flags may appear anywhere. Subcommand names win over connection names.
-- Exit status: `0` success; `1` a check failed, a name is unknown or invalid, or the config cannot be used; `2` invalid arguments.
-- `lode mcp` serves the named connections, or every connection except `env: prod` ones when none is named; an unknown name or an unusable config file exits 1 before serving (§7.4). Stdout carries only the protocol.
-- `lode check` prints a row per connection (status, server version, latency; errors on one line), in config order, or in the order named; an unknown name aborts before anything is checked. `lode ls` exits 1 only when the file itself is unusable.
+- Exit status: `0` success; `1` a check failed, a name is unknown or invalid (for `lode mcp`, also one without `mcp: true`), or the config cannot be used; `2` invalid arguments.
+- `lode mcp` serves the connections with `mcp: true`: the named ones, or all of them when none is named. An unknown name, the name of a connection without `mcp: true` or an unusable config file exits 1 before serving; with no connection marked it serves none and says so on stderr (§7.4). Stdout carries only the protocol.
+- `lode check` prints a row per connection (status, server version, latency; errors on one line), in config order, or in the order named; an unknown name aborts before anything is checked. `lode ls` exits 1 only when the file itself is unusable; its `MCP` column says whether `lode mcp` serves the connection (`mcp: true`).
 - The man page `lode(1)` is generated from the same command and flag definitions (`make man`), so it cannot drift from `lode help`.
 
 ## 6. UX
@@ -518,7 +520,7 @@ The backend never joins a consumer group or commits offsets while browsing (§7.
 
 ### 7.4 Coding agents (MCP)
 
-`lode mcp [name...]` runs a [Model Context Protocol](https://modelcontextprotocol.io) server on stdin / stdout for coding agents (`claude mcp add --scope user lode -- lode mcp`). Its tools work through the same backends, secret resolver and rules as the TUI.
+`lode mcp [name...]` runs a [Model Context Protocol](https://modelcontextprotocol.io) server on stdin / stdout for coding agents (`claude mcp add --scope user lode -- lode mcp`) over the connections marked `mcp: true` (§4). Its tools work through the same backends, secret resolver and rules as the TUI.
 
 | Kind | Tools |
 |---|---|
@@ -527,7 +529,7 @@ The backend never joins a consumer group or commits offsets while browsing (§7.
 | Redis | `redis_scan` (SCAN, never KEYS; type, TTL, size), `redis_get` (type-aware first page), `redis_command` (the console policy, §6.5), `redis_info`, `redis_slowlog` |
 | Kafka | `kafka_list_topics`, `kafka_describe_topic`, `kafka_read_messages`, `kafka_list_groups`, `kafka_describe_group` (lag), `kafka_brokers` |
 
-- **Which connections.** The named ones; with no names, every connection except `env: prod` ones, so prod data reaches an agent (and its model provider) only when the user names the connection. Invalid connections are listed with their problems and refused by the tools.
+- **Which connections.** Only those with `mcp: true`: all of them, or the named ones. Everything an agent reads goes to its model provider, so a connection's data goes there only when the user opted it in, prod included. To an agent the others do not exist: `list_connections` leaves them out and the tools refuse them as unknown; naming one in the command exits 1 before serving. With none marked the server serves none, says so on stderr, and `list_connections` tells the agent how the user opts a connection in. Invalid connections with `mcp: true` are listed with their own problems and refused by the tools.
 - **Always read-only.** Every backend is opened read-only whatever `readonly:` says, so §7.1 applies in full: the SQL read-only session, re-applied before every statement; Redis commands flagged write, admin or dangerous refused before they are sent; Kafka produce and offset reset refused by the backend. No tool writes, and every tool is annotated `readOnlyHint`. On top of that, `sql_query` refuses statements that may write (§7.2's "may write", built-ins with side effects included) before sending them; `redis_command` also refuses what the console would confirm, subscribe to or `SELECT` (tools take a `db` argument; each DB gets its own backend), and commands the flags let through that still act on others: `PUBLISH`, `SPUBLISH`, `EVAL_RO`, `EVALSHA_RO`, `FCALL_RO` and `SCRIPT`.
 - **Limits.** Results are bounded so they fit an agent's context and say `truncated` when cut: `sql_query` returns 100 rows unless asked (at most `defaults.query_row_limit`) and stops after 30 s; `redis_scan` 100 keys (at most 1,000) within `defaults.timeout`; `redis_get` 100 items (at most 1,000); `kafka_read_messages` 20 messages (at most 500) shared evenly between the partitions (the newest of each for `newest-N`, the first after the position otherwise), from `oldest`, `newest-N`, `offset:N` (one partition) or `time:T` to the high watermarks of when it started, within 15 s, never with a consumer group; listings 1,000 entries. A value (cell, item, key, message) is cut at 4 KiB, a result's rows, keys, items, messages or list entries at 32 KiB of JSON, so a result stays under the 50,000 characters past which Claude Code moves it to a file. Other requests use `defaults.timeout`.
 - **Values.** SQL numbers and booleans stay JSON numbers and booleans (integers beyond ±2^53 as text, so no client rounds them), binary values that are not text are `0x…` hex, times RFC 3339; Redis binary values `0x…` hex; Kafka keys, values and headers text, or base64 with `*_encoding: base64` when not UTF-8.
@@ -629,6 +631,7 @@ What must stay true. Each check names the tests that keep it; a change that brea
 - Timestamp start position `-15m` lands on the right offsets per partition — `TestResolveStartPositions` and the integration read.
 - Offset reset refuses a non-Empty group and shows a correct dry run for an Empty one — `TestIntegrationResetRefusesNonEmptyGroup`, `TestIntegrationResetEmptyGroup`, the reset goldens.
 - Over MCP every connection is read-only, also with `readonly: false`: writes are refused before reaching the server or by the server's read-only session, and reading Kafka creates no group — `TestOpensReadOnly`, `TestSQLQueryRefusesWrites`, `TestRedisCommandRefusesWrites`, `TestIntegrationMCPSQLReadOnly`, `TestIntegrationMCPRedisReadOnly`, `TestIntegrationMCPKafka`.
+- Over MCP only connections with `mcp: true` are served, also when others are named, `env: prod` ones included — `TestSelect`, `TestListConnections`, `TestMCPKey`, `TestRunMCPNotOptedIn`.
 - On an `env: prod` connection: red header, `READ-ONLY` badge, write SQL rejected by the server, produce / reset / kill / delete unavailable and refused by the backend, usql hand-off also read-only — `TestIntegrationReadOnlySQL`, `TestIntegrationReadOnlyRedis`, `TestIntegrationReadOnlyKafka`, the read-only goldens, the hand-off tests.
 - No secret appears in `ps`, logs, history files or the UI — hand-off tests assert argv, environment and temporary files; history and debug-log tests; `secret.Value` redaction tests.
 - Every screen fits the terminal from 80×24 up — `TestViewFitsTerminal`.
