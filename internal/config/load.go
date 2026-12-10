@@ -17,7 +17,6 @@ import (
 
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
-	"github.com/goccy/go-yaml/parser"
 
 	"github.com/aurelius15/lode/internal/secret"
 )
@@ -96,8 +95,8 @@ func (c *Config) parse(data []byte) {
 		c.addFile(SeverityWarning, "config file is empty")
 		return
 	}
-	var top map[string]any
-	if err := yaml.Unmarshal(data, &top); err != nil {
+	top, body, err := decodeYAML(data)
+	if err != nil {
 		c.addFile(SeverityError, "invalid YAML %s", yamlError(err, true))
 		return
 	}
@@ -120,7 +119,7 @@ func (c *Config) parse(data []byte) {
 		c.addFile(SeverityError, "connections must be a list")
 		return
 	}
-	lines := connectionLines(data)
+	lines := connectionLines(body)
 	seen := map[string]bool{}
 	for i, item := range items {
 		line := 0
@@ -571,14 +570,10 @@ func yamlError(err error, withPos bool) string {
 }
 
 // connectionLines returns the line of each item of the top-level
-// `connections` sequence, best effort.
-func connectionLines(data []byte) []int {
-	f, err := parser.ParseBytes(data, 0)
-	if err != nil || len(f.Docs) == 0 || f.Docs[0] == nil {
-		return nil
-	}
+// `connections` sequence of a document's body, best effort.
+func connectionLines(body ast.Node) []int {
 	var seq *ast.SequenceNode
-	visitMapping(f.Docs[0].Body, func(mv *ast.MappingValueNode) {
+	visitMapping(body, func(mv *ast.MappingValueNode) {
 		if mv.Key != nil && mv.Key.String() == "connections" {
 			if s, ok := unwrap(mv.Value).(*ast.SequenceNode); ok {
 				seq = s

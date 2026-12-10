@@ -2473,7 +2473,7 @@ above).
   key is read from the raw entry before the rest is decoded, so it holds
   when another key fails to decode (`readonly: maybe`: the connection is
   then listed invalid, as invalid connections are) and when it comes
-  from a merge key written before the entry's own keys.
+  from a merge key.
 - **Duplicate names.** The loader renames only valid duplicates
   (`name#n`); an invalid one keeps the name. `Config.ServedOverMCP`
   serves only the entry a name resolves to (and `lode ls` asks it too),
@@ -2486,12 +2486,11 @@ above).
   can be checked without starting a server. The picker does not show it
   and the TUI ignores it: a change of `mcp:` alone does not reset an
   open workspace on reload (`sameConn`).
-- **Not fixed here:** goccy/go-yaml lets a merge key (`<<: *x`) written
-  after an entry's own keys override them, so `mcp: false` then
-  `<<: *with-mcp-true` serves the connection. The same order turns an
-  explicit `env: prod` into the anchor's env and drops its read-only
-  default, which is the bigger problem and predates this change; it
-  needs its own fix in the loader. Put `<<:` first.
+- **Merge-key order** (found by the review): goccy/go-yaml let a merge
+  key written after an entry's own keys override them, so `mcp: false`
+  then `<<: *with-mcp-true` served the connection, and an explicit
+  `env: prod` lost its read-only default the same way. Fixed in the
+  loader: see *YAML merge keys as YAML defines them* below.
 
 ## After v0.7.0 — suggestions for unknown config keys
 
@@ -2517,3 +2516,81 @@ above).
   how long the unknown key is.
 - **Only key names are printed, never values**, so a hint cannot leak a
   secret; `TestProblemsNeverContainSecrets` keeps guarding that.
+
+## After v0.7.0 — YAML merge keys as YAML defines them
+
+The config loader decodes merge keys (`<<`) by the YAML merge key type
+(https://yaml.org/type/merge.html): an entry's own keys win over merged
+ones wherever `<<:` stands, and in `<<: [*a, *b]` the earlier mapping
+wins. SPEC §4 says so; this records why and how.
+
+- **The bug.** goccy/go-yaml (v1.19.2, the latest) applies a mapping's
+  entries in order and lets the last write win. With `<<: *dev` written
+  after `env: prod`, the entry became a dev one, and with it lost the
+  prod read-only default (§7.1); `readonly: true` and `mcp: false`
+  could be overridden the same way. In a merge list the later mapping
+  won. Putting `<<:` first avoided it, but nothing told the user, and
+  YAML allows any order.
+- **Fix the decoding, not reject the order.** An error for `<<:` after
+  an entry's own keys would have been simpler, but it refuses valid YAML
+  (and makes the connection unusable) for a style other tools read
+  correctly.
+- **lode decodes the tree itself** (`decodeYAML`,
+  `internal/config/merge.go`). The library parses the file; a small
+  decoder then walks mappings, lists, anchors, aliases and merges, and
+  decodes scalars as the library's decoder does: plain scalars by the
+  same rules, and scalar tags such as `!!str` and `!!binary` by the same
+  conversions (`convertTag`), applied to the value decoded here, so a
+  tag on an alias works. It makes the values the library makes
+  (`map[string]any`, `[]any`, its scalar types, its key strings):
+  `TestDecodeMatchesLibrary` compares the two wherever the library
+  follows YAML. An alias gives
+  the value its anchor decoded to, shared, so each node is decoded once
+  and the work is linear (goccy decodes a merged mapping again at every
+  merge, which is exponential in a chain of merges;
+  `TestMergeKeysLinear`). A merged value is shared with its anchor too,
+  so the loader must only read the decoded maps (it does).
+- **Why not keep the library's decoder.** Two versions did, and both ran
+  into its alias handling. Reordering the merges in the syntax tree
+  before decoding broke aliases to anchors the merge's siblings define
+  (`x: &v 1` then `<<: {k: *v}`). Renaming merge keys so the library
+  decoded them as ordinary keys sent merges through its alias path,
+  which, inside an anchored node, decodes an alias to an anchor defined
+  in that node as null: an anchored template holder
+  (`x-templates: &t {pg: &pg {…}, pg-prod: {<<: *pg, env: prod}}`) or
+  an anchored `connections: &all` list then failed to load. The
+  library's merges resolve through another path that does not have that
+  bug, which is why these files loaded before.
+- **What else changes**, all at the edges:
+  - Inside an anchored node, an alias to an anchor that node defines
+    gives the anchor's value; the library gave null (`TestAnchoredTemplates`).
+  - An alias names the anchor defined last *before* it, as YAML defines
+    it; the library used the anchor's last definition in the file for
+    merges, so `d: &d {env: dev}`, `c: {<<: *d}`, `e: &d {env: prod}`
+    gave `c` env prod.
+  - A tag and an anchor name the same node in either order: with
+    `a: !!str &v 5`, `*v` is `"5"`; the library gave the untagged 5.
+  - A `!!map` tag on the file's mapping is accepted; the library refused
+    it ("tag was used where mapping is expected"). So are a few tagged
+    anchors it refused (`<<: &m !!map {…}`; `!!null &v x`, then `*v`).
+  - Two top-level keys that are the same string only once decoded (an
+    alias key and the key it names, `~` and `null`) keep the last value;
+    the library reported a duplicate key there (only at the top level).
+  - A file starting with a `%YAML` or `%TAG` directive gives its
+    connections their lines; they were 0 (the loader looked them up in
+    the directive).
+  - Only the document the loader uses (the first with content, as
+    `yaml.Unmarshal` picks it) is decoded. A later document is still
+    parsed, so a syntax error in it fails the load, but an alias it
+    cannot resolve no longer does: lode never reads that document.
+  - A `<<:` whose value is not a mapping or a list of them reports
+    "the value of << must be a mapping or a list of mappings" at the
+    merge key, instead of the library's type error at the value. A
+    null key at the top level reads as `null` in an unknown-key warning
+    (it was empty).
+- **No new dependency**, and no change to goccy/go-yaml: a fix upstream
+  would be better, and this decoder can go when the library merges by
+  the spec, resolves aliases inside anchored nodes and gives an anchor
+  written after a tag the tagged value (`TestMergeKeys`,
+  `TestMergeKeysAnchors`, `TestAnchoredTemplates` and
+  `TestMergeKeyCannotDropProd` then pass on plain `yaml.Unmarshal`).
