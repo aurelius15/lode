@@ -97,7 +97,7 @@ func (c *Config) parse(data []byte) {
 		return
 	}
 	var top map[string]any
-	if err := yaml.Unmarshal(data, &top); err != nil {
+	if err := decodeYAML(data, &top); err != nil {
 		c.addFile(SeverityError, "invalid YAML %s", yamlError(err, true))
 		return
 	}

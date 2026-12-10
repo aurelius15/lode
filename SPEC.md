@@ -144,7 +144,7 @@ connections:
 - **User names** take the same sources, or a plain name: `sasl.username` for Kafka; for SQL and Redis an optional `username:` key replaces the user in the URL (setting both is an error). They are resolved on connect with the password but are not secrets: the UI shows the source, and the resolved name may appear in server errors and hand-off arguments. A source that resolves to an empty value is an error.
 - Kafka SASL `plain` / `scram-*` use `username` + `password`. `aws-msk-iam` gets credentials from the AWS CLI v2 (`aws configure export-credentials --format process [--profile …]`, cached until two minutes before they expire), so every credential source the CLI supports works; `sasl.region` is passed to it as `AWS_REGION`. Kafka TLS uses the system roots and TLS 1.2+.
 - Redis: `redis://` or `rediss://` (TLS) URL; the user in the URL is the ACL user (`default` if omitted); the path is the DB number. `mode: cluster` takes the URL host as the seed node and discovers the rest; DB is always 0 in cluster mode.
-- YAML anchors and merge keys work; unknown top-level keys (an `x-common:` anchor holder) are warnings.
+- YAML anchors and merge keys work, merge keys as YAML defines them: an entry's own keys win over merged ones wherever `<<:` stands, so a merge cannot turn an explicit `env: prod` into another env, and in `<<: [*a, *b]` the earlier mapping wins. Unknown top-level keys (an `x-common:` anchor holder) are warnings.
 
 ## 5. CLI
 
@@ -633,6 +633,7 @@ What must stay true. Each check names the tests that keep it; a change that brea
 - Over MCP every connection is read-only, also with `readonly: false`: writes are refused before reaching the server or by the server's read-only session, and reading Kafka creates no group — `TestOpensReadOnly`, `TestSQLQueryRefusesWrites`, `TestRedisCommandRefusesWrites`, `TestIntegrationMCPSQLReadOnly`, `TestIntegrationMCPRedisReadOnly`, `TestIntegrationMCPKafka`.
 - Over MCP only connections with `mcp: true` are served, also when others are named, `env: prod` ones included — `TestSelect`, `TestListConnections`, `TestMCPKey`, `TestRunMCPNotOptedIn`.
 - On an `env: prod` connection: red header, `READ-ONLY` badge, write SQL rejected by the server, produce / reset / kill / delete unavailable and refused by the backend, usql hand-off also read-only — `TestIntegrationReadOnlySQL`, `TestIntegrationReadOnlyRedis`, `TestIntegrationReadOnlyKafka`, the read-only goldens, the hand-off tests.
+- A merge key cannot override an entry's own keys, so an explicit `env: prod`, `readonly: true` or `mcp: false` holds wherever `<<:` stands — `TestMergeKeyCannotDropProd`, `TestMergeKeys`.
 - No secret appears in `ps`, logs, history files or the UI — hand-off tests assert argv, environment and temporary files; history and debug-log tests; `secret.Value` redaction tests.
 - Every screen fits the terminal from 80×24 up — `TestViewFitsTerminal`.
 - Works in macOS Terminal, iTerm2, Ghostty and WezTerm, light and dark themes, ≥ 80×24 — **manual**: the checklist in [docs/development.md](docs/development.md#manual-check-terminals-and-themes).

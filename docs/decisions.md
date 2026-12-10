@@ -2473,7 +2473,7 @@ above).
   key is read from the raw entry before the rest is decoded, so it holds
   when another key fails to decode (`readonly: maybe`: the connection is
   then listed invalid, as invalid connections are) and when it comes
-  from a merge key written before the entry's own keys.
+  from a merge key.
 - **Duplicate names.** The loader renames only valid duplicates
   (`name#n`); an invalid one keeps the name. `Config.ServedOverMCP`
   serves only the entry a name resolves to (and `lode ls` asks it too),
@@ -2486,9 +2486,45 @@ above).
   can be checked without starting a server. The picker does not show it
   and the TUI ignores it: a change of `mcp:` alone does not reset an
   open workspace on reload (`sameConn`).
-- **Not fixed here:** goccy/go-yaml lets a merge key (`<<: *x`) written
-  after an entry's own keys override them, so `mcp: false` then
-  `<<: *with-mcp-true` serves the connection. The same order turns an
-  explicit `env: prod` into the anchor's env and drops its read-only
-  default, which is the bigger problem and predates this change; it
-  needs its own fix in the loader. Put `<<:` first.
+- **Merge-key order** (found by the review): goccy/go-yaml let a merge
+  key written after an entry's own keys override them, so `mcp: false`
+  then `<<: *with-mcp-true` served the connection, and an explicit
+  `env: prod` lost its read-only default the same way. Fixed in the
+  loader by the next section.
+
+## After v0.7.0 — YAML merge keys as YAML defines them
+
+The config loader decodes merge keys (`<<`) by the YAML merge key type
+(https://yaml.org/type/merge.html): an entry's own keys win over merged
+ones wherever `<<:` stands, and in `<<: [*a, *b]` the earlier mapping
+wins. SPEC §4 says so; this records why and how.
+
+- **The bug.** goccy/go-yaml (v1.19.2, the latest) applies a mapping's
+  entries in order and lets the last write win. With `<<: *dev` written
+  after `env: prod`, the entry became a dev one, and with it lost the
+  prod read-only default (§7.1); `readonly: true` and `mcp: false`
+  could be overridden the same way. In a merge list the later mapping
+  won. Putting `<<:` first avoided it, but nothing told the user, and
+  YAML allows any order.
+- **Fix the decoding, not reject the order.** An error for `<<:` after
+  an entry's own keys would have been simpler, but it refuses valid YAML
+  (and makes the connection unusable) for a style other tools read
+  correctly. Instead `decodeYAML` parses the file, rewrites the merges
+  in the AST so that the library's last-write-wins order gives YAML's
+  answer, and decodes the result with the same decoder
+  (`yaml.NodeToValue`), so nothing but merges changes: each mapping's
+  merge entries move before its own keys, and a merge list is merged
+  from a reversed copy.
+- **Aliases in merges are resolved first**, in document order, to the
+  node their anchor names. Moving a merge before a sibling that defines
+  its anchor (`x: &s {…}` then `<<: *s` in the same mapping) would
+  otherwise put the alias before the anchor and fail. A list is reversed
+  as a copy because it may be an anchor used elsewhere; an anchor set on
+  a merge list itself (`<<: &both [*a, *b]`) leaves the tree with it, so
+  later aliases to it are resolved to the list too. Other aliases are
+  left to the decoder, which shares one decoded value per anchor rather
+  than decoding the node again at every use.
+- **No new dependency**, and no change to goccy/go-yaml: a fix upstream
+  would be better, and this rewrite can go when the library merges by
+  the spec (`TestMergeKeys` then passes without `mergeKeys`).
+
