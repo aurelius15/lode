@@ -1,10 +1,21 @@
 package config
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
+
+func decode(t *testing.T, yml string) map[string]any {
+	t.Helper()
+	top, _, err := decodeYAML([]byte(yml))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return top
+}
 
 // TestMergeKeys: merge keys decode as YAML defines them, wherever `<<`
 // stands: a mapping's own keys win, and in a merge list the earlier
@@ -26,38 +37,43 @@ func TestMergeKeys(t *testing.T) {
 		{"inline merge", "c:\n  env: prod\n  <<: {env: dev, k: 1}\n", map[string]any{"env": "prod", "k": uint64(1)}},
 		// An anchor that itself merges, after its own keys.
 		{"nested", "n: &n\n  env: stage\n  <<: *a\nc:\n  name: c\n  <<: *n\n", map[string]any{"env": "stage", "k": uint64(1), "name": "c"}},
-		// The anchor is defined by a sibling the merge would move before.
+		// Anchors defined by siblings before the merge, used by it and
+		// inside what it merges.
 		{"sibling anchor", "c:\n  x: &s {env: dev}\n  env: prod\n  <<: *s\n", map[string]any{"env": "prod", "x": map[string]any{"env": "dev"}}},
+		{"alias inside merged content", "c:\n  x: &v 1\n  <<: {k: *v}\n", map[string]any{"x": uint64(1), "k": uint64(1)}},
+		// A merge names the anchor defined last before it.
+		{"anchor redefined after", "d: &d {env: dev}\nc:\n  <<: *d\ne: &d {env: prod}\n", map[string]any{"env": "dev"}},
+		// A double-quoted "\0" is a NUL: keys that look like the marks
+		// merge keys are renamed to stay ordinary keys.
+		{"NUL key", "c:\n  \"\\0<<0\": {x: 1}\n  env: prod\n", map[string]any{"\x00<<0": map[string]any{"x": uint64(1)}, "env": "prod"}},
+		{"NUL keys and a merge", "c:\n  \"\\0<<0\": 1\n  \"\\0\\0<<0\": 2\n  <<: *a\n", map[string]any{"\x00<<0": uint64(1), "\x00\x00<<0": uint64(2), "env": "dev", "k": uint64(1)}},
+		// A quoted "<<" is an ordinary key.
+		{"quoted key", "c:\n  \"<<\": *a\n  env: prod\n", map[string]any{"<<": map[string]any{"env": "dev", "k": uint64(1)}, "env": "prod"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var top map[string]any
-			if err := decodeYAML([]byte(anchors+tc.yml), &top); err != nil {
-				t.Fatal(err)
-			}
-			if got := top["c"]; !reflect.DeepEqual(got, tc.want) {
+			if got := decode(t, anchors+tc.yml)["c"]; !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("c = %#v\nwant %#v", got, tc.want)
 			}
 		})
 	}
 }
 
-// TestMergeKeysSharedList: a merge list that is an anchor is reversed as
-// a copy: used twice it gives the same result, and used as a plain value
-// it keeps its order.
-func TestMergeKeysSharedList(t *testing.T) {
-	var top map[string]any
-	err := decodeYAML([]byte(`a: &a {env: dev}
+// TestMergeKeysAnchors: anchors and aliases outside merges decode as the
+// library decodes them: a list used as a merge keeps its order where it
+// is used as a value, and an anchor defined inside a merged mapping is
+// the one later aliases name.
+func TestMergeKeysAnchors(t *testing.T) {
+	top := decode(t, `a: &a {env: dev}
 b: &b {env: stage}
 c:
   <<: &both [*a, *b]
 d:
   <<: *both
 e: *both
-`), &top)
-	if err != nil {
-		t.Fatal(err)
-	}
+f: {a: &v 1, b: *v, <<: {k: &v 2}}
+g: *v
+`)
 	for _, k := range []string{"c", "d"} {
 		if env := top[k].(map[string]any)["env"]; env != "dev" {
 			t.Errorf("%s.env = %v, want dev (the earlier mapping)", k, env)
@@ -67,37 +83,94 @@ e: *both
 	if e[0].(map[string]any)["env"] != "dev" || e[1].(map[string]any)["env"] != "stage" {
 		t.Errorf("e = %v, want the list in its own order", e)
 	}
-
-	// An anchor of the same name defined later is the one later aliases
-	// name.
-	top = nil
-	err = decodeYAML([]byte(`a: &a {env: dev}
-c:
-  <<: &x [*a]
-d: &x [1, 2]
-e: *x
-`), &top)
-	if err != nil {
-		t.Fatal(err)
+	if f := top["f"].(map[string]any); f["b"] != uint64(1) || f["k"] != uint64(2) || top["g"] != uint64(2) {
+		t.Errorf("f = %v, g = %v; want b 1, k 2, g 2", f, top["g"])
 	}
-	if e := top["e"].([]any); len(e) != 2 || e[0] != uint64(1) {
-		t.Errorf("e = %v, want [1 2]", e)
+	// The anchors keep their own content: a merge adds to the mapping
+	// that has the merge key only.
+	if a := top["a"].(map[string]any); len(a) != 1 {
+		t.Errorf("a = %v, want only env", a)
 	}
 }
 
-// TestMergeKeysErrors: what failed to decode still fails, and an empty
-// document decodes to nothing.
+// TestMergeKeysDocuments: the document decoded is the one yaml.Unmarshal
+// picks: a directive or an empty document before it is skipped.
+func TestMergeKeysDocuments(t *testing.T) {
+	for _, yml := range []string{
+		"%YAML 1.2\n---\nc: 1\n",
+		"c: 1\n---\nc: 2\n",
+	} {
+		if top := decode(t, yml); top["c"] != uint64(1) {
+			t.Errorf("%q: c = %v, want 1", yml, top["c"])
+		}
+	}
+	for _, yml := range []string{"", "# only a comment\n", "---\n", "---\n---\n"} {
+		top, _, err := decodeYAML([]byte(yml))
+		if err != nil || top != nil {
+			t.Errorf("%q: %v, %v; want nothing", yml, top, err)
+		}
+	}
+}
+
+// TestMergeKeysErrors: what failed to decode still fails, with the
+// position of the line at fault.
 func TestMergeKeysErrors(t *testing.T) {
-	var top map[string]any
-	if err := decodeYAML([]byte("c:\n  env: prod\n  <<: *nope\n"), &top); err == nil {
-		t.Error("an unknown alias decoded")
+	for _, tc := range []struct{ yml, want string }{
+		{"c:\n  env: prod\n  <<: *nope\n", "could not find alias"},
+		{"c: [\n", ""},
+		{"c:\n  env: prod\n  <<: 5\n", "[3:3] the value of << must be a mapping or a list of mappings"},
+		{"a: &a {k: 1}\nc:\n  <<: [*a, 5]\n", "[3:3] the value of << must be"},
+		{"c:\n  <<:\n", "[2:3] the value of << must be"},
+		{"- 1\n- 2\n", "sequence was used where mapping is expected"},
+		{"~\n", "null was used where mapping is expected"},
+		{"---\n~\n---\nc: 1\n", "null was used where mapping is expected"},
+	} {
+		_, _, err := decodeYAML([]byte(tc.yml))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%q: error %v, want one with %q", tc.yml, err, tc.want)
+		}
 	}
-	if err := decodeYAML([]byte("c: [\n"), &top); err == nil {
-		t.Error("invalid YAML decoded")
-	}
-	top = nil
-	if err := decodeYAML([]byte("# only a comment\n"), &top); err != nil || top != nil {
-		t.Errorf("comment-only document: %v, %v", top, err)
+	// The loader reports it with the position.
+	requireProblem(t, parse(t, "connections:\n  - name: a\n    <<: 5\n"), "invalid YAML at 3:5: the value of << must be")
+}
+
+// TestMergeKeysLinear: every map and list is visited once however many
+// aliases name it, so neither a deep chain of merges (which goccy/go-yaml
+// alone decodes again at every merge) nor a deep chain of plain aliases
+// (which the library decodes once and shares) takes exponential time.
+func TestMergeKeysLinear(t *testing.T) {
+	const levels = 40
+	for name, line := range map[string]string{
+		"merges":  "l%d: &l%d {k%d: %d, <<: [*l%[5]d, *l%[5]d, *l%[5]d, *l%[5]d]}\n",
+		"aliases": "l%d: &l%d {k%d: %d, a: [*l%[5]d, *l%[5]d, *l%[5]d, *l%[5]d]}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var b strings.Builder
+			b.WriteString("l0: &l0 {k0: 0}\n")
+			for i := 1; i <= levels; i++ {
+				fmt.Fprintf(&b, line, i, i, i, i, i-1)
+			}
+			done := make(chan map[string]any, 1)
+			go func() {
+				top, _, err := decodeYAML([]byte(b.String()))
+				if err != nil {
+					t.Error(err)
+				}
+				done <- top
+			}()
+			select {
+			case top := <-done:
+				last, _ := top[fmt.Sprintf("l%d", levels)].(map[string]any)
+				if name == "merges" && len(last) != levels+1 {
+					t.Errorf("l%d has %d keys, want %d", levels, len(last), levels+1)
+				}
+				if name == "aliases" && len(last) != 2 {
+					t.Errorf("l%d = %v, want k%d and a", levels, last, levels)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("decoding did not finish in 10s")
+			}
+		})
 	}
 }
 
@@ -141,5 +214,15 @@ connections:
 	}
 	if strings.Contains(strings.Join(problems(c), "\n"), "error") {
 		t.Errorf("problems: %v", problems(c))
+	}
+}
+
+// TestDirectiveKeepsLines: with a %YAML directive, the connections are
+// read from the document after it and keep their lines.
+func TestDirectiveKeepsLines(t *testing.T) {
+	c := parse(t, "%YAML 1.2\n---\nconnections:\n  - name: a\n    type: redis\n    url: redis://localhost:6379\n")
+	a, ok := c.Lookup("a")
+	if !ok || !a.Valid || a.Line != 4 {
+		t.Fatalf("a = %+v, ok %v; want valid at line 4 (problems %v)", a, ok, problems(c))
 	}
 }

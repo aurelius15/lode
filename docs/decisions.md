@@ -2509,22 +2509,45 @@ wins. SPEC §4 says so; this records why and how.
 - **Fix the decoding, not reject the order.** An error for `<<:` after
   an entry's own keys would have been simpler, but it refuses valid YAML
   (and makes the connection unusable) for a style other tools read
-  correctly. Instead `decodeYAML` parses the file, rewrites the merges
-  in the AST so that the library's last-write-wins order gives YAML's
-  answer, and decodes the result with the same decoder
-  (`yaml.NodeToValue`), so nothing but merges changes: each mapping's
-  merge entries move before its own keys, and a merge list is merged
-  from a reversed copy.
-- **Aliases in merges are resolved first**, in document order, to the
-  node their anchor names. Moving a merge before a sibling that defines
-  its anchor (`x: &s {…}` then `<<: *s` in the same mapping) would
-  otherwise put the alias before the anchor and fail. A list is reversed
-  as a copy because it may be an anchor used elsewhere; an anchor set on
-  a merge list itself (`<<: &both [*a, *b]`) leaves the tree with it, so
-  later aliases to it are resolved to the list too. Other aliases are
-  left to the decoder, which shares one decoded value per anchor rather
-  than decoding the node again at every use.
+  correctly.
+- **Merges are applied to the decoded values** (`decodeYAML`,
+  `internal/config/merge.go`). The file is parsed, each merge key in the
+  tree is renamed to a mark and a number (`"\x00<<0"`, with more NULs in
+  front if a string of the file starts with that: a double-quoted `"\0"`
+  is a NUL, so a key could otherwise pass for a merge), and the library
+  decodes the document with those as ordinary keys, so anchors and
+  aliases keep its semantics: one decoded value per anchor, shared by
+  every alias. Then each mapping's merges are applied to the
+  decoded maps, inner mappings first: a merged key is added only where
+  the mapping has no key of that name, from the first mapping of a list
+  that has it. A merged value is shared with the anchor it came from, as
+  an aliased one already was, so the loader must only read the decoded
+  maps (it does). A first version instead reordered the merges in the
+  syntax tree before decoding; moving a `<<:` ahead of its siblings
+  broke aliases to anchors those siblings define (`x: &v 1` then
+  `<<: {k: *v}`), and every case of that needed its own repair.
+- **Each map and list is visited once** (by pointer), so the work is
+  linear in the decoded data however many aliases name it. goccy alone
+  decodes a merged mapping again at every merge, which is exponential
+  in a chain of merges; a chain of plain aliases is fine in the library
+  but would not be in a walk that follows every alias
+  (`TestMergeKeysLinear` has both).
+- **What else changes**, all at the edges:
+  - A merge names the anchor defined last *before* it, as YAML defines
+    aliases; the library used the anchor's last definition in the file,
+    so `d: &d {env: dev}`, `c: {<<: *d}`, `e: &d {env: prod}` gave `c`
+    env prod.
+  - A file starting with a `%YAML` or `%TAG` directive gives its
+    connections their lines; they were 0 (the loader looked them up in
+    the directive).
+  - Only the document the loader uses (the first with content, as
+    `yaml.Unmarshal` picks it) is decoded. A later document is still
+    parsed, so a syntax error in it fails the load, but an alias it
+    cannot resolve no longer does: lode never reads that document.
+  - A `<<:` whose value is not a mapping or a list of them reports
+    "the value of << must be a mapping or a list of mappings" at the
+    merge key, instead of the library's type error at the value.
 - **No new dependency**, and no change to goccy/go-yaml: a fix upstream
-  would be better, and this rewrite can go when the library merges by
-  the spec (`TestMergeKeys` then passes without `mergeKeys`).
-
+  would be better, and this code can go when the library merges by the
+  spec (`TestMergeKeys`, `TestMergeKeysAnchors` and
+  `TestMergeKeyCannotDropProd` then pass on plain `yaml.Unmarshal`).
