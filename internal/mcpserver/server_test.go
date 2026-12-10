@@ -28,8 +28,10 @@ import (
 	"github.com/aurelius15/lode/internal/config"
 )
 
-// testConfig has a connection of every kind, a prod one, a writable one
-// and an invalid one. Passwords come from env: sources only.
+// testConfig has a connection of every kind, a prod one, a prod one
+// served without naming (mcp: true), one hidden from agents (mcp: false),
+// a writable one and an invalid one. Passwords come from env: sources
+// only.
 const testConfig = `defaults:
   query_row_limit: 50
 connections:
@@ -43,6 +45,16 @@ connections:
     type: postgres
     url: postgres://app@localhost:5432/app
     env: prod
+  - name: pg-prod-shared
+    type: postgres
+    url: postgres://app@localhost:5432/app
+    env: prod
+    mcp: true
+  - name: pg-hidden
+    type: postgres
+    url: postgres://app@localhost:5432/app
+    env: dev
+    mcp: false
   - name: my-dev
     type: mysql
     url: mysql://app@localhost:3306/app
@@ -225,16 +237,28 @@ func TestSelect(t *testing.T) {
 		}
 		return out
 	}
-	conns, unknown := Select(cfg, nil)
-	if got, want := names(conns), []string{"pg-local", "my-dev", "cache", "cache-cluster", "events", "broken"}; !slices.Equal(got, want) || unknown != nil {
-		t.Errorf("Select(all) = %v, %v; want %v (no prod)", got, unknown, want)
+	conns, err := Select(cfg, nil)
+	if got, want := names(conns), []string{"pg-local", "pg-prod-shared", "my-dev", "cache", "cache-cluster", "events", "broken"}; !slices.Equal(got, want) || err != nil {
+		t.Errorf("Select(all) = %v, %v; want %v (no prod without mcp: true, no mcp: false)", got, err, want)
 	}
-	conns, unknown = Select(cfg, []string{"events", "pg-prod", "events", "nope"})
-	if got, want := names(conns), []string{"events", "pg-prod"}; !slices.Equal(got, want) || !slices.Equal(unknown, []string{"nope"}) {
-		t.Errorf("Select(named) = %v, %v", got, unknown)
+	conns, err = Select(cfg, []string{"events", "pg-prod", "events", "pg-prod-shared"})
+	if got, want := names(conns), []string{"events", "pg-prod", "pg-prod-shared"}; !slices.Equal(got, want) || err != nil {
+		t.Errorf("Select(named) = %v, %v; want %v", got, err, want)
 	}
-	if _, err := New(Options{Config: cfg, Names: []string{"nope"}}); err == nil || !strings.Contains(err.Error(), `"nope"`) {
-		t.Errorf("New with an unknown name: %v", err)
+	for _, tc := range []struct {
+		names []string
+		want  string
+	}{
+		{[]string{"events", "nope"}, `unknown connection "nope"`},
+		// mcp: false wins over naming the connection.
+		{[]string{"events", "pg-hidden"}, `connection "pg-hidden" is not served to coding agents: its config says mcp: false`},
+	} {
+		if conns, err := Select(cfg, tc.names); err == nil || !strings.Contains(err.Error(), tc.want) || conns != nil {
+			t.Errorf("Select(%v) = %v, %v; want an error with %q", tc.names, names(conns), err, tc.want)
+		}
+		if _, err := New(Options{Config: cfg, Names: tc.names}); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("New(%v): %v; want an error with %q", tc.names, err, tc.want)
+		}
 	}
 }
 
@@ -277,10 +301,15 @@ func TestListConnections(t *testing.T) {
 			t.Errorf("broken = %+v, want invalid with problems", c)
 		}
 	}
-	if !slices.Equal(names, []string{"pg-local", "my-dev", "cache", "cache-cluster", "events", "broken"}) {
+	if !slices.Equal(names, []string{"pg-local", "pg-prod-shared", "my-dev", "cache", "cache-cluster", "events", "broken"}) {
 		t.Errorf("connections = %v", names)
 	}
 	h.mustFail(t, "sql_list_schemas", map[string]any{"connection": "pg-prod"}, "unknown connection")
+	// A connection with mcp: false is invisible: refused as unknown.
+	h.mustFail(t, "sql_list_schemas", map[string]any{"connection": "pg-hidden"}, "unknown connection")
+	h.mustFail(t, "check_connection", map[string]any{"connection": "pg-hidden"}, "unknown connection")
+	// A prod connection with mcp: true is served without naming, read-only.
+	h.mustCall(t, "sql_list_schemas", map[string]any{"connection": "pg-prod-shared"}, nil)
 	h.mustFail(t, "sql_list_schemas", map[string]any{"connection": "broken"}, "config errors")
 	h.mustFail(t, "sql_list_schemas", map[string]any{"connection": "cache"}, "redis connection; use the redis_ tools")
 	h.mustFail(t, "sql_list_schemas", map[string]any{}, "connection")

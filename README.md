@@ -146,6 +146,7 @@ Then ask, for example, "which orders in pg-local have no items?" or "what is the
 
 - **Read-only, always**: every connection is opened read-only whatever its `readonly:` says. SQL statements that may write are refused before they are sent (and the session is read-only too), Redis write, admin and dangerous commands are refused, Kafka is read without a consumer group, and no tool writes.
 - **Prod only when named**: `lode mcp` serves every connection except `env: prod` ones; `lode mcp orders-prod billing-dev` serves exactly those. What the agent reads goes to its model provider, so serve only data that may go there.
+- **Per connection**: `mcp: false` in a connection's config keeps it away from agents, also when named; `mcp: true` serves an `env: prod` connection without naming it. The default is `true`. `lode ls` shows what `lode mcp` serves in its `MCP` column.
 - **Bounded results**: 100 rows, 100 keys or 20 messages unless the agent asks for more (up to a cap), values cut at 4 KiB, a result at 32 KiB, with a `truncated` flag; `sql_query` stops after 30 s.
 - **Passwords** are resolved by lode as in the TUI (a keychain or 1Password prompt comes once per connection) and never reach the agent. Use `--config` in the command for another config file; after editing the config, reconnect the server (`/mcp` in Claude Code).
 

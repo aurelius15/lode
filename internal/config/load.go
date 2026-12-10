@@ -85,7 +85,7 @@ var knownTopLevel = []string{"defaults", "connections"}
 
 var knownDefaults = []string{"query_row_limit", "timeout", "refresh", "kafka_buffer", "redis_scan_limit", "redis_separator"}
 
-var knownConnection = []string{"name", "type", "url", "username", "password", "env", "readonly", "mode", "brokers", "tls", "sasl"}
+var knownConnection = []string{"name", "type", "url", "username", "password", "env", "readonly", "mode", "brokers", "tls", "sasl", "mcp"}
 
 var knownSASL = []string{"mechanism", "username", "password", "region", "profile"}
 
@@ -223,6 +223,11 @@ func (c *Config) parseConnection(idx, line int, raw any) Connection {
 	if n, ok := m["name"].(string); ok {
 		conn.Name = strings.TrimSpace(n)
 	}
+	// mcp: first, so it holds also when another key fails to decode.
+	var mcpOK bool
+	if conn.MCP, mcpOK = mcpValue(m); !mcpOK {
+		add(SeverityError, "mcp must be true or false")
+	}
 	if err := remarshal(m, &conn); err != nil {
 		if conn.Name == "" {
 			conn.Name = label
@@ -268,6 +273,22 @@ func (c *Config) parseConnection(idx, line int, raw any) Connection {
 }
 
 type addFunc func(Severity, string, ...any)
+
+// mcpValue reads `mcp:` from a raw entry: nil when absent. A value that
+// is not a boolean (empty, a typo, or `mcp: no`, which YAML 1.2 reads as
+// a string) is reported by ok = false and hides the connection, so a
+// mistake cannot serve it to coding agents.
+func mcpValue(m map[string]any) (v *bool, ok bool) {
+	raw, set := m["mcp"]
+	if !set {
+		return nil, true
+	}
+	b, isBool := raw.(bool)
+	if !isBool {
+		b = false
+	}
+	return &b, isBool
+}
 
 // sqlSchemes maps accepted URL schemes to the types they may be used with.
 var sqlSchemes = map[string][]Type{

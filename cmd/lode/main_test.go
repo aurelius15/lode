@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -58,5 +60,19 @@ func TestRunErrors(t *testing.T) {
 	}
 	if code, out, errOut := runArgs("--config", "/nonexistent/lode.yaml", "mcp"); code != 1 || out != "" || errOut == "" {
 		t.Fatalf("mcp without a config: code=%d stdout=%q stderr=%q", code, out, errOut)
+	}
+}
+
+// TestRunMCPHidden: lode mcp refuses to serve a connection with mcp: false,
+// also when named, before serving.
+func TestRunMCPHidden(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "config.yaml")
+	data := "connections:\n  - name: hidden\n    type: redis\n    url: redis://localhost:6379\n    mcp: false\n"
+	if err := os.WriteFile(cfg, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runArgs("--config", cfg, "mcp", "hidden")
+	if code != 1 || out != "" || !strings.Contains(errOut, `connection "hidden" is not served to coding agents: its config says mcp: false`) {
+		t.Fatalf("mcp hidden: code=%d stdout=%q stderr=%q", code, out, errOut)
 	}
 }

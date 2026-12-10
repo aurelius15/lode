@@ -171,6 +171,92 @@ func TestReadOnlyResolution(t *testing.T) {
 	}
 }
 
+func TestMCPAccessResolution(t *testing.T) {
+	tru, fal := true, false
+	cases := []struct {
+		env  Env
+		mcp  *bool
+		want MCPAccess
+	}{
+		{EnvNone, nil, MCPServed},
+		{EnvDev, nil, MCPServed},
+		{EnvProd, nil, MCPNamed},
+		{EnvProd, &tru, MCPServed},
+		{EnvProd, &fal, MCPHidden},
+		{EnvLocal, &fal, MCPHidden},
+		{EnvStage, &tru, MCPServed},
+	}
+	for _, tc := range cases {
+		c := Connection{Env: tc.env, MCP: tc.mcp}
+		if got := c.MCPAccess(); got != tc.want {
+			t.Errorf("env=%q mcp=%v: got %v, want %v", tc.env, tc.mcp, got, tc.want)
+		}
+	}
+}
+
+// TestMCPKey: mcp: defaults to true; anything but a boolean is an error
+// that hides the connection, also when another key fails to decode or the
+// value comes from a merge key.
+func TestMCPKey(t *testing.T) {
+	c := parse(t, `
+x-hidden: &hidden
+  mcp: false
+connections:
+  - name: plain
+    type: redis
+    url: redis://localhost
+  - name: shown
+    type: redis
+    url: redis://localhost
+    env: prod
+    mcp: true
+  - name: hidden
+    type: redis
+    url: redis://localhost
+    mcp: false
+  - name: merged
+    <<: *hidden
+    type: redis
+    url: redis://localhost
+  - name: typo
+    type: redis
+    url: redis://localhost
+    mcp: no
+  - name: undecodable
+    type: redis
+    url: redis://localhost
+    readonly: maybe
+    mcp: false
+  - name: empty
+    type: redis
+    url: redis://localhost
+    mcp:
+`)
+	for name, want := range map[string]MCPAccess{
+		"plain": MCPServed, "shown": MCPServed, "hidden": MCPHidden, "merged": MCPHidden,
+		"typo": MCPHidden, "undecodable": MCPHidden, "empty": MCPHidden,
+	} {
+		conn, ok := c.Lookup(name)
+		if !ok {
+			t.Fatalf("%s not loaded", name)
+		}
+		if got := conn.MCPAccess(); got != want {
+			t.Errorf("%s: MCPAccess = %v, want %v", name, got, want)
+		}
+	}
+	for _, name := range []string{"plain", "shown", "hidden", "merged"} {
+		if conn, _ := c.Lookup(name); !conn.Valid || len(c.ProblemsFor(name)) > 0 {
+			t.Errorf("%s: valid = %v, problems %v", name, conn.Valid, c.ProblemsFor(name))
+		}
+	}
+	for _, name := range []string{"typo", "empty"} {
+		requireProblem(t, c, "error: "+name+": mcp must be true or false")
+		if conn, _ := c.Lookup(name); conn.Valid {
+			t.Errorf("%s: a non-boolean mcp should make the connection invalid", name)
+		}
+	}
+}
+
 func TestDefaultsApplied(t *testing.T) {
 	c := parse(t, "connections:\n  - name: r\n    type: redis\n    url: redis://localhost:6379\n")
 	requireNoProblems(t, c)
