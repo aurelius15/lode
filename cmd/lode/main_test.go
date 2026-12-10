@@ -55,7 +55,7 @@ func TestRunErrors(t *testing.T) {
 	}
 	// lode mcp refuses an unknown name before serving: stdout, the
 	// protocol channel, stays empty.
-	if code, out, errOut := runArgs("--config", fixture, "mcp", "orders-prod", "nope"); code != 1 || out != "" || !strings.Contains(errOut, `unknown connection "nope"`) {
+	if code, out, errOut := runArgs("--config", fixture, "mcp", "nope"); code != 1 || out != "" || !strings.Contains(errOut, `unknown connection "nope"`) {
 		t.Fatalf("mcp unknown: code=%d stdout=%q stderr=%q", code, out, errOut)
 	}
 	if code, out, errOut := runArgs("--config", "/nonexistent/lode.yaml", "mcp"); code != 1 || out != "" || errOut == "" {
@@ -63,16 +63,16 @@ func TestRunErrors(t *testing.T) {
 	}
 }
 
-// TestRunMCPHidden: lode mcp refuses to serve a connection with mcp: false,
-// also when named, before serving.
-func TestRunMCPHidden(t *testing.T) {
+// TestRunMCPNotOptedIn: lode mcp refuses to serve a named connection
+// without mcp: true, before serving.
+func TestRunMCPNotOptedIn(t *testing.T) {
 	cfg := filepath.Join(t.TempDir(), "config.yaml")
-	data := "connections:\n  - name: hidden\n    type: redis\n    url: redis://localhost:6379\n    mcp: false\n"
+	data := "connections:\n  - name: db\n    type: redis\n    url: redis://localhost:6379\n"
 	if err := os.WriteFile(cfg, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut := runArgs("--config", cfg, "mcp", "hidden")
-	if code != 1 || out != "" || !strings.Contains(errOut, `connection "hidden" is not served to coding agents: its config says mcp: false`) {
-		t.Fatalf("mcp hidden: code=%d stdout=%q stderr=%q", code, out, errOut)
+	code, out, errOut := runArgs("--config", cfg, "mcp", "db")
+	if code != 1 || out != "" || !strings.Contains(errOut, `connection "db" is not served to coding agents: add mcp: true to it in the config`) {
+		t.Fatalf("mcp db: code=%d stdout=%q stderr=%q", code, out, errOut)
 	}
 }

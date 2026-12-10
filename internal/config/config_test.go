@@ -171,89 +171,75 @@ func TestReadOnlyResolution(t *testing.T) {
 	}
 }
 
-func TestMCPAccessResolution(t *testing.T) {
-	tru, fal := true, false
-	cases := []struct {
-		env  Env
-		mcp  *bool
-		want MCPAccess
-	}{
-		{EnvNone, nil, MCPServed},
-		{EnvDev, nil, MCPServed},
-		{EnvProd, nil, MCPNamed},
-		{EnvProd, &tru, MCPServed},
-		{EnvProd, &fal, MCPHidden},
-		{EnvLocal, &fal, MCPHidden},
-		{EnvStage, &tru, MCPServed},
-	}
-	for _, tc := range cases {
-		c := Connection{Env: tc.env, MCP: tc.mcp}
-		if got := c.MCPAccess(); got != tc.want {
-			t.Errorf("env=%q mcp=%v: got %v, want %v", tc.env, tc.mcp, got, tc.want)
-		}
-	}
-}
-
-// TestMCPKey: mcp: defaults to true; anything but a boolean is an error
-// that hides the connection, also when another key fails to decode or the
-// value comes from a merge key.
+// TestMCPKey: mcp: is false unless the entry says true, also through a
+// merge key and when another key fails to decode; anything but a boolean
+// is a warning and serves nothing.
 func TestMCPKey(t *testing.T) {
 	c := parse(t, `
-x-hidden: &hidden
-  mcp: false
+x-agents: &agents
+  mcp: true
 connections:
   - name: plain
     type: redis
     url: redis://localhost
-  - name: shown
+  - name: prod-plain
+    type: redis
+    url: redis://localhost
+    env: prod
+  - name: on
     type: redis
     url: redis://localhost
     env: prod
     mcp: true
-  - name: hidden
+  - name: off
     type: redis
     url: redis://localhost
     mcp: false
   - name: merged
-    <<: *hidden
+    <<: *agents
     type: redis
     url: redis://localhost
   - name: typo
     type: redis
     url: redis://localhost
-    mcp: no
-  - name: undecodable
-    type: redis
-    url: redis://localhost
-    readonly: maybe
-    mcp: false
+    mcp: yes
   - name: empty
     type: redis
     url: redis://localhost
     mcp:
+  - name: undecodable
+    type: redis
+    url: redis://localhost
+    readonly: maybe
+    mcp: true
 `)
-	for name, want := range map[string]MCPAccess{
-		"plain": MCPServed, "shown": MCPServed, "hidden": MCPHidden, "merged": MCPHidden,
-		"typo": MCPHidden, "undecodable": MCPHidden, "empty": MCPHidden,
+	for name, want := range map[string]bool{
+		"plain": false, "prod-plain": false, "on": true, "off": false, "merged": true,
+		"typo": false, "empty": false, "undecodable": true,
 	} {
 		conn, ok := c.Lookup(name)
 		if !ok {
 			t.Fatalf("%s not loaded", name)
 		}
-		if got := conn.MCPAccess(); got != want {
-			t.Errorf("%s: MCPAccess = %v, want %v", name, got, want)
+		if conn.MCP != want {
+			t.Errorf("%s: MCP = %v, want %v", name, conn.MCP, want)
 		}
 	}
-	for _, name := range []string{"plain", "shown", "hidden", "merged"} {
+	for _, name := range []string{"plain", "prod-plain", "on", "off", "merged"} {
 		if conn, _ := c.Lookup(name); !conn.Valid || len(c.ProblemsFor(name)) > 0 {
 			t.Errorf("%s: valid = %v, problems %v", name, conn.Valid, c.ProblemsFor(name))
 		}
 	}
+	// A bad value only keeps the connection from agents: the TUI still
+	// opens it.
 	for _, name := range []string{"typo", "empty"} {
-		requireProblem(t, c, "error: "+name+": mcp must be true or false")
-		if conn, _ := c.Lookup(name); conn.Valid {
-			t.Errorf("%s: a non-boolean mcp should make the connection invalid", name)
+		requireProblem(t, c, "warning: "+name+": mcp must be true or false; the connection is not served to coding agents")
+		if conn, _ := c.Lookup(name); !conn.Valid {
+			t.Errorf("%s: a bad mcp value should not make the connection invalid", name)
 		}
+	}
+	if conn, _ := c.Lookup("undecodable"); conn.Valid {
+		t.Error("undecodable: readonly: maybe should make the connection invalid")
 	}
 }
 

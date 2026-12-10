@@ -121,10 +121,11 @@ type Connection struct {
 	Brokers  []string `yaml:"brokers"`
 	TLS      bool     `yaml:"tls"`
 	SASL     *SASL    `yaml:"sasl"`
-	// MCP is the `mcp:` key, nil when absent. It is read from the raw
-	// entry (load.go), not decoded with the other keys, so that it holds
-	// when another key fails to decode.
-	MCP *bool `yaml:"-"`
+	// MCP is true when the entry says `mcp: true`: `lode mcp` may serve
+	// the connection to coding agents (SPEC §7.4). It is read from the
+	// raw entry (load.go), not decoded with the other keys, so that it
+	// holds when another key fails to decode.
+	MCP bool `yaml:"-"`
 
 	// Index is the position in the config file (0-based).
 	Index int `yaml:"-"`
@@ -142,33 +143,6 @@ func (c *Connection) IsReadOnly() bool {
 		return *c.ReadOnly
 	}
 	return c.Env == EnvProd
-}
-
-// MCPAccess says when `lode mcp` serves a connection (SPEC §7.4).
-type MCPAccess int
-
-// MCP access levels.
-const (
-	// MCPServed: served when no connection is named, and when named.
-	MCPServed MCPAccess = iota
-	// MCPNamed: served only when named (env: prod without mcp: true).
-	MCPNamed
-	// MCPHidden: never served (mcp: false).
-	MCPHidden
-)
-
-// MCPAccess reports when `lode mcp` serves the connection: an explicit
-// mcp value wins (false hides it, true serves it also on prod), otherwise
-// every connection is served and prod ones only when named.
-func (c *Connection) MCPAccess() MCPAccess {
-	switch {
-	case c.MCP != nil && !*c.MCP:
-		return MCPHidden
-	case c.MCP == nil && c.Env == EnvProd:
-		return MCPNamed
-	default:
-		return MCPServed
-	}
 }
 
 // IsCluster reports whether a Redis connection uses cluster mode.

@@ -226,7 +226,7 @@ func (c *Config) parseConnection(idx, line int, raw any) Connection {
 	// mcp: first, so it holds also when another key fails to decode.
 	var mcpOK bool
 	if conn.MCP, mcpOK = mcpValue(m); !mcpOK {
-		add(SeverityError, "mcp must be true or false")
+		add(SeverityWarning, "mcp must be true or false; the connection is not served to coding agents")
 	}
 	if err := remarshal(m, &conn); err != nil {
 		if conn.Name == "" {
@@ -274,20 +274,16 @@ func (c *Config) parseConnection(idx, line int, raw any) Connection {
 
 type addFunc func(Severity, string, ...any)
 
-// mcpValue reads `mcp:` from a raw entry: nil when absent. A value that
-// is not a boolean (empty, a typo, or `mcp: no`, which YAML 1.2 reads as
-// a string) is reported by ok = false and hides the connection, so a
-// mistake cannot serve it to coding agents.
-func mcpValue(m map[string]any) (v *bool, ok bool) {
+// mcpValue reads `mcp:` from a raw entry: false when absent. A value
+// that is not a boolean (empty, or `mcp: yes`, which YAML 1.2 reads as a
+// string) is false too, reported by ok = false.
+func mcpValue(m map[string]any) (v, ok bool) {
 	raw, set := m["mcp"]
 	if !set {
-		return nil, true
+		return false, true
 	}
-	b, isBool := raw.(bool)
-	if !isBool {
-		b = false
-	}
-	return &b, isBool
+	v, ok = raw.(bool)
+	return v, ok
 }
 
 // sqlSchemes maps accepted URL schemes to the types they may be used with.

@@ -228,6 +228,16 @@ func TestReloadResetsOrClosesSQLWorkspaces(t *testing.T) {
 	if len(f.all("orders-prod")) != 1 || f.all("orders-prod")[0].Closed() {
 		t.Fatal("an unchanged connection was reconnected")
 	}
+	// Only mcp: changes: the TUI does not use it, nothing is reconnected.
+	mcpOnly := loadFixture(t)
+	for i := range mcpOnly.Connections {
+		mcpOnly.Connections[i].MCP = !mcpOnly.Connections[i].MCP
+	}
+	m.opts.Reload = func(string) *config.Config { return mcpOnly }
+	m = drive(t, m, keyMsg("r"))
+	if len(f.all("orders-prod")) != 1 || f.all("orders-prod")[0].Closed() {
+		t.Fatal("a change of mcp: alone reconnected a connection")
+	}
 
 	// orders-prod changes its URL, legacy-db disappears.
 	changed := loadFixture(t)

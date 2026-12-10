@@ -110,12 +110,12 @@ func ManPage(version, date string) string {
 	m.para("lode mcp serves connections to coding agents over the Model Context Protocol, on " +
 		"standard input and output. To add it to Claude Code:")
 	m.example("claude mcp add --scope user lode -- lode mcp")
+	m.para("Only connections with mcp: true in the config are served, env: prod ones included; " +
+		"lode mcp name... serves just the named ones, each of which must have it.")
 	m.para("Every connection is opened read-only, whatever its readonly: says: SQL statements " +
 		"that may write are refused before they are sent and the session is read-only, Redis " +
 		"commands flagged write, admin or dangerous are refused, and no tool produces, resets " +
-		"offsets, deletes or kills. env: prod connections are served only when named " +
-		"(lode mcp orders-prod) or set mcp: true; a connection with mcp: false is never " +
-		"served, also when named. Results are capped (rows, keys, messages and value sizes) and " +
+		"offsets, deletes or kills. Results are capped (rows, keys, messages and value sizes) and " +
 		"say when they were cut; sql_query stops after 30 seconds. Passwords are resolved as " +
 		"for the TUI and never appear in results. The rows, values and messages an agent reads " +
 		"are sent to its model provider: serve only connections whose data may go there.")
@@ -161,6 +161,7 @@ var configFields = [][2]string{
 	{"env", "local, dev, stage or prod: colours the header; prod is read-only by default."},
 	{"readonly", "true or false; overrides the env default."},
 	{"mode", "Redis: standalone (default) or cluster (the URL host is the seed node)."},
+	{"mcp", "true lets lode mcp serve the connection to coding agents; default false. See AGENTS."},
 }
 
 // passwordSources documents the password sources (SPEC §4).

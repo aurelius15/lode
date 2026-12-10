@@ -12,7 +12,9 @@
 # offset reset wizard on. redis-local, valkey-local and redis-cluster have
 # the keys from tools/redisseed (every type, large ones, a stream with a
 # consumer group, TTLs, user:<n>:… prefixes for the tree view). Every host is
-# localhost; passwords come from env: or cmd: sources.
+# localhost; passwords come from env: or cmd: sources. Every connection but
+# pg-prod-sim has mcp: true, so lode mcp --config example.config.yaml serves
+# them to a coding agent.
 
 defaults:
   query_row_limit: 1000
@@ -28,6 +30,7 @@ connections:
     url: postgres://lode@localhost:15432/lode?sslmode=disable
     password: env:LODE_TEST_PASSWORD
     env: local
+    mcp: true
 
   # Same database as pg-local, labelled prod: red header and read-only.
   - name: pg-prod-sim
@@ -41,31 +44,37 @@ connections:
     url: mysql://root@localhost:13306/lode
     password: env:LODE_TEST_PASSWORD
     env: dev
+    mcp: true
 
   - name: mariadb-local
     type: mariadb
     url: mariadb://root@localhost:13307/lode
     password: env:LODE_TEST_PASSWORD
     env: stage
+    mcp: true
 
   - name: redis-local
     type: redis
     url: redis://localhost:16379/0
     env: local
+    mcp: true
 
   - name: valkey-local
     type: redis
     url: redis://default@localhost:16380/0
     password: env:LODE_TEST_PASSWORD
     env: dev
+    mcp: true
 
   - name: redis-cluster
     type: redis
     url: redis://localhost:17000
     mode: cluster
     env: local
+    mcp: true
 
   - name: kafka-local
     type: kafka
     brokers: [localhost:19092]
     env: local
+    mcp: true

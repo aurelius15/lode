@@ -73,12 +73,12 @@ connections:
     url: postgres://app@localhost:5432/orders
     password: env:ORDERS_PW
     env: prod
+    mcp: true
   - name: cache
     type: redis
     url: redis://localhost:6379
     mode: cluster
     env: dev
-    mcp: false
   - name: legacy
     type: mysql
     url: mysql://root@localhost/app
@@ -88,6 +88,7 @@ connections:
     brokers: [localhost:9092]
     env: local
     readonly: true
+    mcp: yes
 `
 
 func TestLs(t *testing.T) {
@@ -97,15 +98,16 @@ func TestLs(t *testing.T) {
 		t.Fatalf("exit = %d", code)
 	}
 	want := `NAME         TYPE             ENV    READONLY  MCP
-orders-prod  postgres         prod   yes       named
+orders-prod  postgres         prod   yes       yes
 cache        redis (cluster)  dev    no        no
-legacy       mysql            -      no        yes
-events       kafka            local  yes       yes
+legacy       mysql            -      no        no
+events       kafka            local  yes       no
 `
 	if out.String() != want {
 		t.Fatalf("output:\n%s\nwant:\n%s", out.String(), want)
 	}
-	if !strings.Contains(errOut.String(), "warning: line 14: legacy: plain-text password") {
+	if !strings.Contains(errOut.String(), "warning: line 14: legacy: plain-text password") ||
+		!strings.Contains(errOut.String(), "warning: line 18: events: mcp must be true or false") {
 		t.Fatalf("stderr = %q", errOut.String())
 	}
 	if strings.Contains(out.String()+errOut.String(), "hunter2") {

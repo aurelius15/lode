@@ -37,7 +37,7 @@ func Ls(w, errw io.Writer, cfg *config.Config) int {
 	fmt.Fprintln(tw, "NAME\tTYPE\tENV\tREADONLY\tMCP")
 	for i := range cfg.Connections {
 		c := &cfg.Connections[i]
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", c.Name, typeLabel(c), envLabel(c.Env), yesNo(c.IsReadOnly()), mcpLabel(c))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", c.Name, typeLabel(c), envLabel(c.Env), yesNo(c.IsReadOnly()), yesNo(c.MCP))
 	}
 	_ = tw.Flush()
 	return ExitOK
@@ -233,19 +233,6 @@ func yesNo(b bool) string {
 		return "yes"
 	}
 	return "no"
-}
-
-// mcpLabel says when lode mcp serves c: yes (also with no names given),
-// named (only when named) or no (mcp: false).
-func mcpLabel(c *config.Connection) string {
-	switch c.MCPAccess() {
-	case config.MCPNamed:
-		return "named"
-	case config.MCPHidden:
-		return "no"
-	default:
-		return "yes"
-	}
 }
 
 // oneLine collapses all whitespace runs (drivers return multi-line errors).

@@ -28,10 +28,10 @@ import (
 	"github.com/aurelius15/lode/internal/config"
 )
 
-// testConfig has a connection of every kind, a prod one, a prod one
-// served without naming (mcp: true), one hidden from agents (mcp: false),
-// a writable one and an invalid one. Passwords come from env: sources
-// only.
+// testConfig has a connection of every kind, a writable one and an
+// invalid one, all with mcp: true; a prod one with mcp: true; and three
+// that are not served: a prod one and a dev one without the key, and one
+// with mcp: false. Passwords come from env: sources only.
 const testConfig = `defaults:
   query_row_limit: 50
 connections:
@@ -41,6 +41,7 @@ connections:
     password: env:LODE_TEST_PASSWORD
     env: local
     readonly: false
+    mcp: true
   - name: pg-prod
     type: postgres
     url: postgres://app@localhost:5432/app
@@ -50,6 +51,10 @@ connections:
     url: postgres://app@localhost:5432/app
     env: prod
     mcp: true
+  - name: pg-unmarked
+    type: postgres
+    url: postgres://app@localhost:5432/app
+    env: dev
   - name: pg-hidden
     type: postgres
     url: postgres://app@localhost:5432/app
@@ -59,24 +64,29 @@ connections:
     type: mysql
     url: mysql://app@localhost:3306/app
     env: dev
+    mcp: true
   - name: cache
     type: redis
     url: redis://localhost:6379/0
     env: local
     readonly: false
+    mcp: true
   - name: cache-cluster
     type: redis
     url: redis://localhost:7000/2
     mode: cluster
     env: local
+    mcp: true
   - name: events
     type: kafka
     brokers: [localhost:9092]
     env: local
     readonly: false
+    mcp: true
   - name: broken
     type: postgres
     env: dev
+    mcp: true
 `
 
 // harness is a server over testConfig with fake backends, and a client
@@ -239,10 +249,10 @@ func TestSelect(t *testing.T) {
 	}
 	conns, err := Select(cfg, nil)
 	if got, want := names(conns), []string{"pg-local", "pg-prod-shared", "my-dev", "cache", "cache-cluster", "events", "broken"}; !slices.Equal(got, want) || err != nil {
-		t.Errorf("Select(all) = %v, %v; want %v (no prod without mcp: true, no mcp: false)", got, err, want)
+		t.Errorf("Select(all) = %v, %v; want %v (mcp: true only)", got, err, want)
 	}
-	conns, err = Select(cfg, []string{"events", "pg-prod", "events", "pg-prod-shared"})
-	if got, want := names(conns), []string{"events", "pg-prod", "pg-prod-shared"}; !slices.Equal(got, want) || err != nil {
+	conns, err = Select(cfg, []string{"events", "pg-prod-shared", "events"})
+	if got, want := names(conns), []string{"events", "pg-prod-shared"}; !slices.Equal(got, want) || err != nil {
 		t.Errorf("Select(named) = %v, %v; want %v", got, err, want)
 	}
 	for _, tc := range []struct {
@@ -250,8 +260,10 @@ func TestSelect(t *testing.T) {
 		want  string
 	}{
 		{[]string{"events", "nope"}, `unknown connection "nope"`},
-		// mcp: false wins over naming the connection.
-		{[]string{"events", "pg-hidden"}, `connection "pg-hidden" is not served to coding agents: its config says mcp: false`},
+		// Naming a connection does not serve it without mcp: true.
+		{[]string{"events", "pg-prod"}, `connection "pg-prod" is not served to coding agents: add mcp: true to it in the config`},
+		{[]string{"pg-unmarked"}, `connection "pg-unmarked" is not served`},
+		{[]string{"pg-hidden"}, `connection "pg-hidden" is not served`},
 	} {
 		if conns, err := Select(cfg, tc.names); err == nil || !strings.Contains(err.Error(), tc.want) || conns != nil {
 			t.Errorf("Select(%v) = %v, %v; want an error with %q", tc.names, names(conns), err, tc.want)
@@ -259,6 +271,20 @@ func TestSelect(t *testing.T) {
 		if _, err := New(Options{Config: cfg, Names: tc.names}); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("New(%v): %v; want an error with %q", tc.names, err, tc.want)
 		}
+	}
+
+	// An invalid duplicate keeps its name (only valid duplicates are
+	// renamed): it must not stand in for the entry without mcp: true.
+	dup := config.Parse("c.yaml", []byte(`connections:
+  - name: db
+    type: redis
+    url: redis://localhost:6379
+  - name: db
+    type: redis
+    mcp: true
+`))
+	if conns, err := Select(dup, nil); len(conns) != 0 || err != nil {
+		t.Errorf("Select(duplicates) = %v, %v; want none", names(conns), err)
 	}
 }
 
@@ -304,19 +330,42 @@ func TestListConnections(t *testing.T) {
 	if !slices.Equal(names, []string{"pg-local", "pg-prod-shared", "my-dev", "cache", "cache-cluster", "events", "broken"}) {
 		t.Errorf("connections = %v", names)
 	}
-	h.mustFail(t, "sql_list_schemas", map[string]any{"connection": "pg-prod"}, "unknown connection")
-	// A connection with mcp: false is invisible: refused as unknown.
-	h.mustFail(t, "sql_list_schemas", map[string]any{"connection": "pg-hidden"}, "unknown connection")
-	h.mustFail(t, "check_connection", map[string]any{"connection": "pg-hidden"}, "unknown connection")
-	// A prod connection with mcp: true is served without naming, read-only.
+	if out.Note != "" {
+		t.Errorf("note = %q with connections served", out.Note)
+	}
+	// A connection without mcp: true is invisible: refused as unknown.
+	for _, name := range []string{"pg-prod", "pg-unmarked", "pg-hidden"} {
+		h.mustFail(t, "sql_list_schemas", map[string]any{"connection": name}, "unknown connection")
+		h.mustFail(t, "check_connection", map[string]any{"connection": name}, "unknown connection")
+	}
+	// A prod connection with mcp: true is served, read-only.
 	h.mustCall(t, "sql_list_schemas", map[string]any{"connection": "pg-prod-shared"}, nil)
 	h.mustFail(t, "sql_list_schemas", map[string]any{"connection": "broken"}, "config errors")
 	h.mustFail(t, "sql_list_schemas", map[string]any{"connection": "cache"}, "redis connection; use the redis_ tools")
 	h.mustFail(t, "sql_list_schemas", map[string]any{}, "connection")
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, c := range h.opened {
+		if c.Name == "pg-prod-shared" && !c.IsReadOnly() {
+			t.Error("pg-prod-shared was opened writable")
+		}
+	}
+}
 
-	// A prod connection is served when named.
-	hp := newHarness(t, "pg-prod")
-	hp.mustCall(t, "sql_list_schemas", map[string]any{"connection": "pg-prod"}, nil)
+// TestListConnectionsNone: with no connection marked mcp: true, the list
+// is empty and tells the agent how the user serves one.
+func TestListConnectionsNone(t *testing.T) {
+	cfg := config.Parse("c.yaml", []byte("connections:\n  - name: db\n    type: redis\n    url: redis://localhost:6379\n"))
+	srv, err := New(Options{Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{srv: srv, cs: connect(t, srv)}
+	var out listConnectionsOut
+	h.mustCall(t, "list_connections", nil, &out)
+	if len(out.Connections) != 0 || !strings.Contains(out.Note, "mcp: true") {
+		t.Errorf("list = %+v, want none and a note naming mcp: true", out)
+	}
 }
 
 // TestOpensReadOnly: every backend is opened read-only, also for
@@ -1028,4 +1077,27 @@ func TestCacheRetriesDroppedSlot(t *testing.T) {
 		t.Errorf("second get opened %d times, want at most 1", opened.Load())
 	}
 	c.close()
+}
+
+// TestListConnectionsOwnProblems: a served connection lists only its own
+// entry's problems, not those of an invalid entry that shares its name.
+func TestListConnectionsOwnProblems(t *testing.T) {
+	cfg := config.Parse("c.yaml", []byte(`connections:
+  - name: db
+    type: redis
+    url: redis://localhost:6379
+    mcp: true
+  - name: db
+    type: redis
+`))
+	srv, err := New(Options{Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{srv: srv, cs: connect(t, srv)}
+	var out listConnectionsOut
+	h.mustCall(t, "list_connections", nil, &out)
+	if len(out.Connections) != 1 || !out.Connections[0].Valid || len(out.Connections[0].Problems) != 0 {
+		t.Errorf("list = %+v, want db, valid, without the other entry's problems", out)
+	}
 }

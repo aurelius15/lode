@@ -499,9 +499,11 @@ func (m *Model) content(c config.Connection) ([]workspace.Tab, workspace.Closer)
 }
 
 // sameConn reports whether two configs of a connection are the same for
-// its backend (the position in the file aside).
+// its backend (the position in the file and mcp:, which only lode mcp
+// reads, aside).
 func sameConn(a, b config.Connection) bool {
 	a.Index, a.Line, b.Index, b.Line = 0, 0, 0, 0
+	a.MCP, b.MCP = false, false
 	return reflect.DeepEqual(a, b)
 }
 

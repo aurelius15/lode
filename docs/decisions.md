@@ -2428,42 +2428,64 @@ say what it does; this records why.
   reconnects the server (`/mcp` in Claude Code). `cli.Fatal` (was
   `fatal`) is exported so `main` refuses an unusable file before serving.
 
-## After v0.7.0 — choosing per connection what lode mcp serves (`mcp:`)
+## After v0.7.0 — coding agents get only opted-in connections (`mcp: true`)
 
-A connection's `mcp:` key (default `true`) says whether `lode mcp` may
-serve it to coding agents. SPEC §4, §5 and §7.4 say what it does; this
-records why.
+`lode mcp` now serves only the connections whose config says `mcp: true`
+(default `false`). SPEC §4, §5 and §7.4 say what it does; this records
+why. It replaces the v0.7.0 rule "every connection except `env: prod`
+ones, prod when named" (section "serving connections to coding agents"
+above).
 
-- **A config key, next to the names.** Until now the only way to keep a
-  non-prod connection from an agent was to name every other connection in
-  the client's command, which goes stale as connections are added. The
-  key lives with the connection, so a new connection is served or not by
-  its own entry, and a connection holding data that must not reach a
-  model provider (customer data on a stage copy, say) is kept away once.
-- **Tri-state, as `readonly:`.** Absent means the default; an explicit
-  value wins. `false` hides the connection, also when named: the config
-  is the user's standing decision and a client command written earlier
-  must not override it, so `lode mcp <hidden>` exits 1 before serving
-  with a message naming the key, as an unknown name does, rather than
-  serving the rest and leaving the user to wonder why one is missing. To
-  an agent a hidden connection does not exist: `list_connections` leaves
-  it out and the tools refuse it as unknown.
-- **Prod stays opt-in.** The default is `true`, but an `env: prod`
-  connection without the key is still served only when named, as
-  before: the "prod only when named" rule (§7.4) is a safety default,
-  and a key whose default is `true` must not turn it off for every
-  existing config. Writing `mcp: true` on a prod connection is the same
-  deliberate choice as naming it, so it serves the connection without
-  naming; it stays read-only, as every connection over MCP does.
-- **A typo hides.** `mcp: no` and `mcp: off` are strings in YAML 1.2 (the
-  goccy/go-yaml default), not booleans. Anything but `true` or `false`,
-  an empty `mcp:` included, is an error, as `env: production` is, and the
-  connection is treated as `mcp: false`, so a mistake fails closed. The key is read from the raw
-  entry before the rest is decoded, so it holds also when another key of
-  the entry fails to decode (`readonly: maybe`) and when it comes from a
-  merge key (`<<: *no-agents`).
-- **`lode ls` shows it**, in an `MCP` column (`yes`, `named`, `no`), so
-  the effect of the key and of the prod default can be checked without
-  starting a server. The picker's side panel and the add-connection form
-  do not show it: the default suits a new connection, and the TUI does
-  not use the key.
+- **A config key rather than names.** Under the v0.7.0 rule, keeping a
+  non-prod connection from an agent meant naming every other connection
+  in the client's command, which goes stale as connections are added.
+  The key lives with the connection, so the config alone says what an
+  agent can reach, and the names in the command only pick a subset.
+- **Opt-in, not opt-out.** A first version had `mcp:` default to `true`,
+  with `false` hiding a connection. Opt-in won on the cost of a mistake:
+  a connection forgotten without `mcp: true` costs the user one line
+  when the agent cannot see it; one forgotten without `mcp: false` sends
+  its rows to the agent's model provider, which cannot be undone. With
+  opt-in, a connection added later (by hand or with the picker's `a`
+  form, which does not ask) never reaches an agent by default, and a
+  stage copy with customer data needs no remembering. It also replaces
+  two rules (prod excluded, prod when named) with one, so prod needs no
+  special case: `mcp: true` on it is as deliberate as naming it was, and
+  every connection is read-only over MCP anyway.
+- **Naming does not override.** `lode mcp <name>` on a connection
+  without the key exits 1 before serving with a message naming the key,
+  as an unknown name does: a client command written earlier must not
+  widen what the config allows. To an agent such a connection does not
+  exist: `list_connections` leaves it out and the tools refuse it as
+  unknown.
+- **Breaking for v0.7.0 users.** A `lode mcp` that served every non-prod
+  connection now serves none until the config marks some, and a
+  `lode mcp orders-prod` exits 1 until `orders-prod` has `mcp: true`. The
+  server says so: a warning on stderr (which MCP clients log) when no
+  connection is marked, `list_connections` returns a `note` telling the
+  agent how the user opts a connection in, and the instructions say only
+  opted-in connections are listed. The release notes need to say it.
+- **A bad value is a warning.** `mcp: yes` and `mcp: on` are strings in
+  YAML 1.2 (goccy/go-yaml), not booleans. Anything but `true` or `false`,
+  an empty `mcp:` included, serves nothing and is reported as a warning,
+  not an error: it fails closed, so unlike `env: production` it cannot
+  drop a safety default, and the TUI keeps opening the connection. The
+  key is read from the raw entry before the rest is decoded, so it holds
+  when another key fails to decode (`readonly: maybe`: the connection is
+  then listed invalid, as invalid connections are) and when it comes
+  from a merge key written before the entry's own keys.
+- **Duplicate names.** The loader renames only valid duplicates
+  (`name#n`); an invalid one keeps the name. The server serves only the
+  entry a name resolves to and lists only that entry's problems (by
+  line), so an entry with `mcp: true` cannot stand in for, or carry the
+  problems of, another of the same name.
+- **`lode ls` shows it** in an `MCP` column, so what an agent can reach
+  can be checked without starting a server. The picker does not show it
+  and the TUI ignores it: a change of `mcp:` alone does not reset an
+  open workspace on reload (`sameConn`).
+- **Not fixed here:** goccy/go-yaml lets a merge key (`<<: *x`) written
+  after an entry's own keys override them, so `mcp: false` then
+  `<<: *with-mcp-true` serves the connection. The same order turns an
+  explicit `env: prod` into the anchor's env and drops its read-only
+  default, which is the bigger problem and predates this change; it
+  needs its own fix in the loader. Put `<<:` first.

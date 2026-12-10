@@ -197,6 +197,10 @@ func runMCP(inv cli.Invocation, cfg *config.Config, log *slog.Logger, stderr io.
 		names = append(names, c.Name)
 	}
 	log.Debug("mcp serving", "conns", names)
+	if len(names) == 0 {
+		fmt.Fprintln(stderr, "warning: no connection has mcp: true, so none is served; add it to the "+
+			"connections coding agents may use (lode ls shows them)")
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if err := srv.Run(ctx, &mcp.StdioTransport{}); err != nil && ctx.Err() == nil {

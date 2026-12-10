@@ -30,7 +30,7 @@ connections:
   #   url: postgres://postgres@localhost:5432/postgres?sslmode=disable
   #   password: env:PGPASSWORD
   #   env: local                    # local | dev | stage | prod (prod is read-only by default)
-  #   mcp: true                     # false: never served to coding agents (lode mcp)
+  #   mcp: true                     # coding agents may read it through lode mcp; default false
   #
   # - name: local-redis
   #   type: redis
