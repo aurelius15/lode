@@ -2490,7 +2490,32 @@ above).
   key written after an entry's own keys override them, so `mcp: false`
   then `<<: *with-mcp-true` served the connection, and an explicit
   `env: prod` lost its read-only default the same way. Fixed in the
-  loader by the next section.
+  loader: see *YAML merge keys as YAML defines them* below.
+
+## After v0.7.0 — suggestions for unknown config keys
+
+- **Optimal string alignment, not plain Levenshtein.** Two neighbouring
+  characters swapped is one edit, not two, because that is the typo a
+  misspelled key usually is: `passowrd` and `timeot` are each one edit
+  from the key meant, and `tsl`, `evn` and `ulr` name `tls`, `env` and
+  `url`. It is the same loop as Levenshtein with one extra comparison
+  against the row before last, so it needs no dependency (SPEC §3).
+- **At most one edit for keys of up to four characters, two for longer
+  ones.** A fixed budget keeps short keys honest: with two edits `pass`
+  would name `sasl`, which is not what someone who wrote `pass` meant.
+  The budget is taken from the key in the file, not the candidate, so the
+  same unknown key is judged the same way against every list.
+- **Compared in lower case**, so `PASSWORD`, `TIMEOUT`, `URL`, `TLS` and
+  `ENV` are read as the keys they plainly are. The suggestion printed is
+  the known key's own spelling, which is lower case throughout.
+- **Ties keep the first key in the list.** The lists are written in a
+  fixed order, so the warning for a given key never changes between runs.
+- **A candidate whose length differs by more than the budget is skipped
+  without measuring.** The difference alone already costs that many
+  edits, so the result is unchanged and the check stays cheap no matter
+  how long the unknown key is.
+- **Only key names are printed, never values**, so a hint cannot leak a
+  secret; `TestProblemsNeverContainSecrets` keeps guarding that.
 
 ## After v0.7.0 — YAML merge keys as YAML defines them
 
