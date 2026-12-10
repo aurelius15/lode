@@ -26,9 +26,10 @@ type listSchemasIn struct {
 
 type listSchemasOut struct {
 	// Engine is postgres, mysql or mariadb.
-	Engine  string   `json:"engine" jsonschema:"postgres, mysql or mariadb"`
-	Default string   `json:"default,omitempty" jsonschema:"the schema (Postgres) or database (MySQL, MariaDB) tools use when none is given"`
-	Schemas []string `json:"schemas"`
+	Engine    string   `json:"engine" jsonschema:"postgres, mysql or mariadb"`
+	Default   string   `json:"default,omitempty" jsonschema:"the schema (Postgres) or database (MySQL, MariaDB) tools use when none is given"`
+	Schemas   []string `json:"schemas"`
+	Truncated bool     `json:"truncated,omitempty"`
 }
 
 type listTablesIn struct {
@@ -91,6 +92,7 @@ type describeTableOut struct {
 	ForeignKeys  []foreignKeyOut `json:"foreign_keys,omitempty" jsonschema:"this table's foreign keys"`
 	ReferencedBy []foreignKeyOut `json:"referenced_by,omitempty" jsonschema:"other tables' foreign keys pointing at this table"`
 	DDL          string          `json:"ddl,omitempty" jsonschema:"the table's definition"`
+	DDLTruncated bool            `json:"ddl_truncated,omitempty" jsonschema:"the definition was cut to fit"`
 	DDLError     string          `json:"ddl_error,omitempty"`
 }
 
@@ -131,10 +133,16 @@ func (s *Server) addSQLTools() {
 			if err != nil {
 				return listSchemasOut{}, timeoutErr(ctx, err, s.timeout)
 			}
-			if ns == nil {
-				ns = []string{}
+			out := listSchemasOut{Engine: db.Flavor().String(), Default: db.DefaultNamespace(), Schemas: []string{}}
+			var b budget
+			for _, n := range ns {
+				if len(out.Schemas) == maxListItems || !b.fits(n) {
+					out.Truncated = true
+					break
+				}
+				out.Schemas = append(out.Schemas, n)
 			}
-			return listSchemasOut{Engine: db.Flavor().String(), Default: db.DefaultNamespace(), Schemas: ns}, nil
+			return out, nil
 		})
 
 	addTool(s, "sql_list_tables",
@@ -218,7 +226,7 @@ func (s *Server) addSQLTools() {
 			if err != nil {
 				out.DDLError = timeoutErr(ctx, err, s.timeout).Error()
 			} else {
-				out.DDL, _ = capText(ddl.SQL)
+				out.DDL, out.DDLTruncated = capText(ddl.SQL)
 			}
 			return out, nil
 		})
@@ -284,6 +292,12 @@ func queryResult(res *sqldb.QueryResult) queryOut {
 	for _, f := range res.Fields {
 		out.Columns = append(out.Columns, fieldOut{Name: f.Name, Type: f.Type})
 	}
+	// A row of many long values must fit too: each value gets a share
+	// of the result limit, between 256 bytes and maxValueBytes.
+	cellMax := maxValueBytes
+	if n := len(res.Fields); n > 0 {
+		cellMax = min(maxValueBytes, max(256, maxResultBytes/(2*n)))
+	}
 	var b budget
 	for _, row := range res.Rows {
 		r := make([]any, len(res.Fields))
@@ -293,7 +307,7 @@ func queryResult(res *sqldb.QueryResult) queryOut {
 				v = row[i]
 			}
 			var cut bool
-			r[i], cut = cell(v, f.Type)
+			r[i], cut = cell(v, f.Type, cellMax)
 			out.Truncated = out.Truncated || cut
 		}
 		if !b.fits(r) {

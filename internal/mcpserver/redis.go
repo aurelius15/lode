@@ -25,6 +25,19 @@ const (
 	maxSlowLog     = redis.DefaultSlowLog
 )
 
+// sideEffects are commands the read-only console policy lets through
+// (their flags say neither write nor admin) that still act on the server
+// or other clients: publishing reaches live subscribers, read-only scripts
+// may publish, SCRIPT LOAD caches a script. lode mcp refuses them by name.
+var sideEffects = map[string]string{
+	"publish":    "publishes to subscribers",
+	"spublish":   "publishes to subscribers",
+	"eval_ro":    "runs a script",
+	"evalsha_ro": "runs a script",
+	"fcall_ro":   "runs a function",
+	"script":     "manages scripts",
+}
+
 // instead names the tool to use for a console command lode mcp refuses.
 var instead = map[string]string{
 	"info":    " (use redis_info)",
@@ -266,6 +279,9 @@ func (s *Server) addRedisTools() {
 			if len(in.Args) == 0 {
 				return commandOut{}, errors.New("args is empty: give the command and its arguments")
 			}
+			if what, ok := sideEffects[strings.ToLower(in.Args[0])]; ok {
+				return commandOut{}, fmt.Errorf("%s is refused: it %s, and lode mcp is read-only", redis.CommandName(in.Args), what)
+			}
 			r, err := s.redisClient(ctx, in.Connection, in.DB)
 			if err != nil {
 				return commandOut{}, err
@@ -476,20 +492,36 @@ func elems(rs []redis.Reply) ([]any, bool) {
 	return out, cut
 }
 
-// fitReply keeps the elements of an array reply that fit the result
-// limit; the bool reports whether any were dropped.
+// fitReply keeps what of a reply fits the result limit, at any depth (an
+// XREAD reply is one element holding every entry); the bool reports
+// whether anything was dropped.
 func fitReply(v any) (any, bool) {
+	var b budget
+	return trim(v, &b)
+}
+
+// trim keeps the start of v that fits b: whole scalars, and arrays cut
+// where the budget ran out.
+func trim(v any, b *budget) (any, bool) {
 	arr, ok := v.([]any)
 	if !ok {
+		if !b.fits(v) {
+			return nil, true
+		}
 		return v, false
 	}
-	var b budget
-	for i, e := range arr {
-		if !b.fits(e) {
-			return arr[:i], true
+	out := make([]any, 0, len(arr))
+	for _, e := range arr {
+		t, full := trim(e, b)
+		if full {
+			if sub, ok := t.([]any); ok && len(sub) > 0 {
+				out = append(out, sub)
+			}
+			return out, true
 		}
+		out = append(out, t)
 	}
-	return arr, false
+	return out, false
 }
 
 // info converts INFO.

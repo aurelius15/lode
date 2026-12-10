@@ -792,7 +792,7 @@ func ok(t *testing.T, err error) {
 }
 
 func cellValue(v any) any {
-	out, _ := cell(v, "INT8")
+	out, _ := cell(v, "INT8", maxValueBytes)
 	return out
 }
 
@@ -839,4 +839,164 @@ func TestResultsFitInline(t *testing.T) {
 			t.Errorf("%s: a cut result does not say so", tc.tool)
 		}
 	}
+}
+
+func TestShare(t *testing.T) {
+	for _, tc := range []struct {
+		avail map[int32]int64
+		limit int64
+		want  map[int32]int64
+		more  bool
+	}{
+		{map[int32]int64{0: 10, 1: 10, 2: 10}, 20, map[int32]int64{0: 7, 1: 7, 2: 6}, true},
+		{map[int32]int64{0: 1, 1: 100, 2: 0}, 20, map[int32]int64{0: 1, 1: 19}, true},
+		{map[int32]int64{0: 3, 1: 4}, 20, map[int32]int64{0: 3, 1: 4}, false},
+		{map[int32]int64{0: 5, 1: 5, 2: 5}, 2, map[int32]int64{0: 1, 1: 1}, true},
+		{map[int32]int64{}, 20, map[int32]int64{}, false},
+	} {
+		got, more := share(tc.avail, tc.limit)
+		var sum int64
+		for _, n := range got {
+			sum += n
+		}
+		if more != tc.more || sum != min(tc.limit, sumOf(tc.avail)) || len(got) != len(tc.want) {
+			t.Errorf("share(%v, %d) = %v, %v; want %v, %v", tc.avail, tc.limit, got, more, tc.want, tc.more)
+		}
+		for p, n := range tc.want {
+			if d := got[p] - n; d < -1 || d > 1 {
+				t.Errorf("share(%v, %d)[%d] = %d, want about %d", tc.avail, tc.limit, p, got[p], n)
+			}
+		}
+	}
+}
+
+func sumOf(m map[int32]int64) int64 {
+	var s int64
+	for _, n := range m {
+		s += n
+	}
+	return s
+}
+
+// TestKafkaReadSharesPartitions: a limited read samples every partition,
+// not whichever answered first; newest-N reads the newest of each.
+func TestKafkaReadSharesPartitions(t *testing.T) {
+	h := newHarness(t)
+	var msgs readOut
+	h.mustCall(t, "kafka_read_messages", map[string]any{"connection": "events", "topic": "orders.events", "start": "newest-4", "limit": 3}, &msgs)
+	if len(msgs.Messages) != 3 || !msgs.Truncated {
+		t.Fatalf("read = %+v", msgs)
+	}
+	for i, m := range msgs.Messages {
+		// orders.events has 4 records a partition, offsets 0–3.
+		if m.Partition != int32(i) || m.Offset != 3 {
+			t.Errorf("message %d = partition %d offset %d, want partition %d offset 3 (the newest)", i, m.Partition, m.Offset, i)
+		}
+	}
+	msgs = readOut{}
+	h.mustCall(t, "kafka_read_messages", map[string]any{"connection": "events", "topic": "orders.events", "start": "oldest", "limit": 3}, &msgs)
+	for i, m := range msgs.Messages {
+		if m.Partition != int32(i) || m.Offset != 0 {
+			t.Errorf("oldest message %d = partition %d offset %d", i, m.Partition, m.Offset)
+		}
+	}
+	msgs = readOut{}
+	h.mustCall(t, "kafka_read_messages", map[string]any{"connection": "events", "topic": "payments.events", "start": "time:-1m"}, &msgs)
+	if len(msgs.Messages) != 0 || msgs.Truncated {
+		t.Errorf("empty window = %+v", msgs)
+	}
+}
+
+// TestRedisSideEffectsRefused: commands the flag policy lets through but
+// that act on the server or other clients never run.
+func TestRedisSideEffectsRefused(t *testing.T) {
+	h := newHarness(t)
+	sub := h.redis.NewSubscriber()
+	sub.Subscribe("ch")
+	defer sub.Close()
+	for _, args := range [][]string{
+		{"PUBLISH", "ch", "x"},
+		{"spublish", "ch", "x"},
+		{"EVAL_RO", "return redis.call('publish', 'ch', 'x')", "0"},
+		{"EVALSHA_RO", "abc", "0"},
+		{"FCALL_RO", "f", "0"},
+		{"SCRIPT", "LOAD", "return 1"},
+	} {
+		h.mustFail(t, "redis_command", map[string]any{"connection": "cache", "args": args}, "lode mcp is read-only")
+	}
+	if n := len(sub.Messages()); n != 0 {
+		t.Errorf("subscriber got %d messages", n)
+	}
+}
+
+func TestFitReplyNested(t *testing.T) {
+	inner := make([]any, 5000)
+	for i := range inner {
+		inner[i] = strings.Repeat("e", 100)
+	}
+	v, cut := fitReply([]any{[]any{"stream", inner}})
+	if !cut {
+		t.Fatal("a nested reply over the limit was not cut")
+	}
+	// The budget counts values; brackets and commas add a little.
+	if n := jsonSize(v); n > maxResultBytes+maxResultBytes/16 {
+		t.Errorf("trimmed reply is %d bytes, want about %d at most", n, maxResultBytes)
+	}
+	if got, cut := fitReply([]any{int64(1), "a", nil}); cut || len(got.([]any)) != 3 {
+		t.Errorf("small reply = %#v, %v", got, cut)
+	}
+}
+
+func TestWideRowFits(t *testing.T) {
+	fields := make([]sqldb.Field, 100)
+	row := make([]any, 100)
+	for i := range fields {
+		fields[i] = sqldb.Field{Name: fmt.Sprintf("c%d", i), Type: "TEXT"}
+		row[i] = strings.Repeat("w", maxValueBytes)
+	}
+	out := queryResult(&sqldb.QueryResult{ResultSet: sqldb.ResultSet{Fields: fields, Rows: [][]any{row, row}}, RowsAffected: -1})
+	if n := jsonSize(out.Rows); n > maxResultBytes+maxValueBytes || !out.Truncated || len(out.Rows) == 0 {
+		t.Errorf("wide rows: %d rows, %d bytes, truncated %v", len(out.Rows), n, out.Truncated)
+	}
+}
+
+// TestCacheRetriesDroppedSlot: a call that waited for an open whose slot
+// was dropped (a changed secret) opens afresh instead of failing.
+func TestCacheRetriesDroppedSlot(t *testing.T) {
+	c := newCache[*closer]()
+	ctx := context.Background()
+	release := make(chan struct{})
+	first := make(chan error, 1)
+	go func() {
+		_, err := c.get(ctx, "k", func(context.Context) (*closer, error) {
+			<-release
+			return &closer{}, nil
+		})
+		first <- err
+	}()
+	time.Sleep(10 * time.Millisecond)
+	second := make(chan error, 1)
+	var opened atomic.Int32
+	go func() {
+		_, err := c.get(ctx, "k", func(context.Context) (*closer, error) {
+			opened.Add(1)
+			return &closer{}, nil
+		})
+		second <- err
+	}()
+	time.Sleep(10 * time.Millisecond)
+	c.drop(func(string) bool { return true })
+	close(release)
+	if err := <-first; err != nil {
+		t.Errorf("first get = %v", err)
+	}
+	if err := <-second; err != nil {
+		t.Errorf("second get = %v", err)
+	}
+	// The first get's open was dropped as stale, so it opened again; the
+	// second reuses that one or opens its own, but never fails.
+	if opened.Load() > 1 {
+		t.Errorf("second get opened %d times, want at most 1", opened.Load())
+	}
+	c.close()
 }

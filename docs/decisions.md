@@ -2365,6 +2365,46 @@ say what it does; this records why.
   `newest-10`. Messages come back by partition, then offset. A read that
   finds nothing before its 15 s timeout fails rather than returning an
   empty list that looks like an empty topic.
+- **Side effects the flags miss.** The console policy refuses by
+  `COMMAND` flags, and `PUBLISH` / `SPUBLISH` are flagged `pubsub`, not
+  write: on a read-only TUI connection they run (a deliberate console
+  action). An agent publishing into live subscribers is not "read", so
+  lode mcp refuses them by name, with the read-only script variants
+  (`EVAL_RO`, `EVALSHA_RO`, `FCALL_RO`, which may publish) and `SCRIPT`
+  (`SCRIPT LOAD` caches a script). Found by the second review of #54.
+- **Kafka samples are shared between partitions.** A first version
+  returned the first `limit` records to arrive, so `newest-10` on a
+  12-partition topic could come from one or two partitions and still
+  look like "the newest". Now the read resolves the start (`Resolve`),
+  splits the limit evenly over the partitions that have messages (what
+  one cannot use goes to the others), and reads exactly those ranges
+  (`ConsumeSpec.Offsets` / `Until`): the newest of each for `newest-N`,
+  the first after the position otherwise. This also bounds the read to
+  `limit` records, so nothing is read and dropped.
+- **Nested replies** (`XREAD`, a script returning a set) are trimmed at
+  any depth, not only at the top level.
+- **Wide rows**: each value of a row gets a share of the result limit
+  (between 256 bytes and 4 KiB), so one row of many long values still
+  fits; the DDL says `ddl_truncated` when cut.
+- **The statement check, tightened** (second review of #54; it also
+  serves the TUI's prod confirmation, §7.2). `MayWrite` and
+  `ChangesSession` now see a function name that is quoted
+  (`"pg_terminate_backend"(1)`, `` `GET_LOCK`(…) ``) or followed by a
+  comment before its parenthesis, count Postgres `U&"…"` calls as
+  unknown (may write), and treat text with several statements as may
+  write. Built-ins that run SQL given as text (`query_to_xml`,
+  `ts_stat`, `ts_rewrite`) and every `dblink…` function (its own
+  connection is not read-only) count as side effects: the check cannot
+  see into the text, and the read-only session does not stop
+  `pg_terminate_backend` or a dblink connection. MySQL / MariaDB now
+  force `multiStatements` off for every connection, as §6.4 already
+  said; a URL turning it on could run `SET SESSION
+  transaction_read_only = 0; DELETE …` in one call. **Not covered**:
+  the lexer assumes default string handling, so with MySQL
+  `NO_BACKSLASH_ESCAPES` / `ANSI_QUOTES` or Postgres
+  `standard_conforming_strings = off` a string such as `'a\'` can hide a
+  call; user-defined functions stay undetected. The read-only session is
+  still the protection against writes.
 - **Values.** SQL JSON columns come back as text, not embedded JSON
   (the export's conversion lives in the TUI package, and agents read the
   text fine); RESP3 maps are `[key, value]` pairs, since keys need not be
@@ -2375,7 +2415,10 @@ say what it does; this records why.
 - **Backend cache.** Backends open on first use, one lock per key, so a
   keychain prompt for one connection does not hold up calls to another;
   a failed open is not cached, and a call waiting for another's open
-  gives up when its own context ends. `check_connection` reads the secrets again
+  gives up when its own context ends. A backend dropped by a check while
+  it was being opened is closed by its opener, and calls that waited for
+  it open afresh rather than fail; dropping never waits for an open (a
+  keychain prompt) to finish. `check_connection` reads the secrets again
   (`Checker.Check`) and closes the backends of a connection whose secret
   changed, as the TUI resets its workspaces (§4).
 - **The debug log** records tool, connection, time and failure, not the

@@ -379,11 +379,23 @@ var errClosed = fmt.Errorf("lode mcp is shutting down")
 // get returns the backend for key, opening it with open the first time.
 // A failed open is not cached: the next call tries again.
 func (c *cache[T]) get(ctx context.Context, key string, open func(context.Context) (T, error)) (T, error) {
+	for {
+		v, retry, err := c.try(ctx, key, open)
+		if !retry {
+			return v, err
+		}
+	}
+}
+
+// try is one attempt of get; retry is set when the slot it waited for was
+// dropped meanwhile (a check read a changed secret), so get starts over
+// with a fresh slot.
+func (c *cache[T]) try(ctx context.Context, key string, open func(context.Context) (T, error)) (_ T, retry bool, _ error) {
 	var zero T
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		return zero, errClosed
+		return zero, false, errClosed
 	}
 	sl := c.slots[key]
 	if sl == nil {
@@ -395,29 +407,39 @@ func (c *cache[T]) get(ctx context.Context, key string, open func(context.Contex
 	select {
 	case sl.lock <- struct{}{}:
 	case <-ctx.Done():
-		return zero, ctx.Err()
+		return zero, false, ctx.Err()
 	}
 	defer func() { <-sl.lock }()
 	if sl.ok {
-		return sl.v, nil
-	}
-	v, err := open(ctx)
-	if err != nil {
-		return zero, err
+		return sl.v, false, nil
 	}
 	c.mu.Lock()
 	closed, current := c.closed, c.slots[key] == sl
 	c.mu.Unlock()
+	if closed {
+		return zero, false, errClosed
+	}
+	if !current {
+		return zero, true, nil
+	}
+	v, err := open(ctx)
+	if err != nil {
+		return zero, false, err
+	}
+	c.mu.Lock()
+	closed, current = c.closed, c.slots[key] == sl
+	c.mu.Unlock()
 	if closed || !current {
-		// Closed or dropped while opening: do not keep it.
+		// Closed, or dropped while opening (its secret may be stale):
+		// do not keep it.
 		_ = v.Close()
 		if closed {
-			return zero, errClosed
+			return zero, false, errClosed
 		}
-		return zero, fmt.Errorf("connection reset while opening; try again")
+		return zero, true, nil
 	}
 	sl.v, sl.ok = v, true
-	return v, nil
+	return v, false, nil
 }
 
 // drop closes and forgets the backends whose key match selects.
@@ -447,9 +469,16 @@ func (c *cache[T]) close() {
 	closeSlots(gone)
 }
 
+// closeSlots closes the opened backends of slots already removed from
+// the cache. It does not wait for a slot being opened: its opener finds
+// the slot gone (or the cache closed) and closes what it opened.
 func closeSlots[T interface{ Close() error }](slots []*slot[T]) {
 	for _, sl := range slots {
-		sl.lock <- struct{}{}
+		select {
+		case sl.lock <- struct{}{}:
+		default:
+			continue
+		}
 		if sl.ok {
 			_ = sl.v.Close()
 			sl.ok = false

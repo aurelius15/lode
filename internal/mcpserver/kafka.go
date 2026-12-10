@@ -257,7 +257,8 @@ func (s *Server) addKafkaTools() {
 	addTool(s, "kafka_read_messages",
 		"Read messages from a Kafka topic without a consumer group (nothing is committed): from the "+
 			"oldest, the last N per partition, an offset or a time, up to the end of each partition as "+
-			"it was when the read started. Keys and values are text, or base64 when binary.",
+			"it was when the read started. The limit is shared evenly between partitions. Keys and "+
+			"values are text, or base64 when binary.",
 		func(ctx context.Context, in readIn) (readOut, error) {
 			k, err := s.kafkaClient(ctx, in.Connection)
 			if err != nil {
@@ -274,8 +275,7 @@ func (s *Server) addKafkaTools() {
 				}
 				part = *in.Partition
 			}
-			return s.read(ctx, k, kafka.ConsumeSpec{Topic: in.Topic, Partition: part, Start: start},
-				clamp(in.Limit, defaultMessages, maxMessages))
+			return s.read(ctx, k, in.Topic, part, start, clamp(in.Limit, defaultMessages, maxMessages))
 		})
 
 	addTool(s, "kafka_list_groups",
@@ -410,16 +410,44 @@ func parseStart(s string, onePartition bool, now time.Time) (kafka.Start, error)
 	return kafka.Start{}, fmt.Errorf("start %q: use oldest, newest-N, offset:N or time:T", s)
 }
 
-// read consumes up to limit records of spec, without a group, until the
-// end of each partition as it was when the read started.
-func (s *Server) read(ctx context.Context, k kafka.Kafka, spec kafka.ConsumeSpec, limit int) (readOut, error) {
+// read consumes up to limit records of a topic from start, without a
+// group, up to the end of each partition as it was when the read started.
+// The limit is shared fairly between the partitions (share): newest-N
+// reads the newest messages of each, the other starts the first ones
+// after their position, so a sample never comes from whichever partition
+// answered first.
+func (s *Server) read(ctx context.Context, k kafka.Kafka, topic string, partition int32, start kafka.Start, limit int) (readOut, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.readTimeout)
 	defer cancel()
-	recs, errs := k.Consume(ctx, spec)
-	out := readOut{Start: spec.Start.String(), Messages: []messageOut{}}
-	if spec.Start.Kind == kafka.StartTimestamp {
-		out.Start = spec.Start.Time.UTC().Format(time.RFC3339)
+	out := readOut{Start: start.String(), Messages: []messageOut{}}
+	if start.Kind == kafka.StartTimestamp {
+		out.Start = start.Time.UTC().Format(time.RFC3339)
 	}
+	pos, err := k.Resolve(ctx, topic, partition, start)
+	if err != nil {
+		return readOut{}, timeoutErr(ctx, err, s.readTimeout)
+	}
+	avail := map[int32]int64{}
+	for p, r := range pos {
+		if r.High > r.Start && r.Start >= 0 {
+			avail[p] = r.High - r.Start
+		}
+	}
+	alloc, more := share(avail, int64(limit))
+	out.Truncated = more
+	offsets, until := map[int32]int64{}, map[int32]int64{}
+	for p, n := range alloc {
+		r := pos[p]
+		if start.Kind == kafka.StartNewestMinus {
+			offsets[p], until[p] = r.High-n, r.High
+		} else {
+			offsets[p], until[p] = r.Start, r.Start+n
+		}
+	}
+	if len(offsets) == 0 {
+		return out, nil
+	}
+	recs, errs := k.Consume(ctx, kafka.ConsumeSpec{Topic: topic, Offsets: offsets, Until: until})
 	var b budget
 	for r := range recs {
 		m, cut := message(r)
@@ -451,6 +479,47 @@ func (s *Server) read(ctx context.Context, k kafka.Kafka, spec kafka.ConsumeSpec
 		return cmp.Or(cmp.Compare(a.Partition, b.Partition), cmp.Compare(a.Offset, b.Offset))
 	})
 	return out, nil
+}
+
+// share splits limit between partitions holding avail messages each:
+// every partition gets an equal part, and what one cannot use goes to the
+// others. more reports whether messages were left out.
+func share(avail map[int32]int64, limit int64) (alloc map[int32]int64, more bool) {
+	alloc = map[int32]int64{}
+	open := make([]int32, 0, len(avail))
+	var total int64
+	for p, n := range avail {
+		if n > 0 {
+			open = append(open, p)
+			total += n
+		}
+	}
+	slices.Sort(open)
+	left := limit
+	for len(open) > 0 && left > 0 {
+		each := max(left/int64(len(open)), 1)
+		var next []int32
+		for _, p := range open {
+			if left == 0 {
+				break
+			}
+			n := min(each, avail[p]-alloc[p], left)
+			alloc[p] += n
+			left -= n
+			if alloc[p] < avail[p] {
+				next = append(next, p)
+			}
+		}
+		open = next
+	}
+	var used int64
+	for p, n := range alloc {
+		if n == 0 {
+			delete(alloc, p)
+		}
+		used += n
+	}
+	return alloc, used < total
 }
 
 func message(r kafka.Record) (messageOut, bool) {

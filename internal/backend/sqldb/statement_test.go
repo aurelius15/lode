@@ -89,6 +89,12 @@ func TestMayWrite(t *testing.T) {
 		{Postgres, "select lo_unlink(16401)", true},
 		{Postgres, "select lo_from_bytea(0, '\\x00')", true},
 		{Postgres, "select dblink_exec('dbname=x', 'delete from t')", true},
+		{Postgres, "select * from dblink('dbname=x', 'select 1') as t(a int)", true},
+		{Postgres, "select dblink_send_query('c', 'delete from t')", true},
+		{Postgres, "select query_to_xml('select pg_terminate_backend(1)', true, true, '')", true},
+		{Postgres, `select "query_to_xml_and_xmlschema"('select 1', true, true, '')`, true},
+		{Postgres, "select * from ts_stat('select setval(''s'', 1)::text::tsvector')", true},
+		{Postgres, "select table_to_xml('orders', true, true, '')", false},
 		{Postgres, "select txid_current()", true},
 		{Postgres, "select pg_current_xact_id()", true},
 		{Postgres, "select pg_stat_reset()", true},
@@ -113,6 +119,73 @@ func TestMayWrite(t *testing.T) {
 		{MariaDB, "SELECT PREVIOUS VALUE FOR s, LASTVAL(s)", false},
 		{MySQL, "select nextval from t", false},
 		{MySQL, "select pg_terminate_backend(1)", false}, // not a MySQL built-in
+
+		// Security review: a quoted function name, or a comment between
+		// the name and its parenthesis, still calls the built-in.
+		{Postgres, `SELECT "pg_terminate_backend"(123)`, true},
+		{Postgres, `SELECT pg_catalog."pg_reload_conf"()`, true},
+		{Postgres, `SELECT "pg_catalog"."nextval"('s')`, true},
+		{Postgres, `SELECT "PG_SLEEP"(1)`, false},
+		{Postgres, `SELECT "PG_TERMINATE_BACKEND"(1)`, true}, // another function on Postgres; flagging it is fine
+		{Postgres, `SELECT "pg_advisory""_lock"(1)`, false},  // the name holds a quote
+		{Postgres, "SELECT pg_advisory_lock/**/(1)", true},
+		{Postgres, "SELECT pg_terminate_backend /* x */ (1)", true},
+		{Postgres, "SELECT pg_terminate_backend /* a /* nested */ b */ (1)", true},
+		{Postgres, "SELECT pg_terminate_backend -- c\n(1)", true},
+		{Postgres, "SELECT pg_terminate_backend\f(1)", true},
+		{Postgres, "SELECT pg_terminate_backend\v(1)", true},
+		{Postgres, "SELECT \"pg_terminate_backend\"\n -- c\n /* d */ (pid) FROM pg_stat_activity", true},
+		{Postgres, `SELECT U&"pg_terminate_backend"(1)`, true},
+		{Postgres, `SELECT U&"\0070g_terminate_backend"(1)`, true},
+		{Postgres, `SELECT U&"!0070g_terminate_backend" UESCAPE '!' (1)`, true},
+		{Postgres, `SELECT U&"d\0061ta" FROM t`, false},
+		{Postgres, `SELECT "id", "count"(*) FROM "orders" GROUP BY "id"`, false},
+		{Postgres, `SELECT "delete", "insert" FROM "update"`, false},
+		{Postgres, `SELECT * FROM "orders" WHERE "nextval" = 1`, false},
+		{Postgres, `"select" 1`, true}, // not the SELECT keyword
+		{Postgres, "SELECT pg_sleep /* x */ (1)", false},
+		{Postgres, "SELECT 'pg_terminate_backend' -- x\n(1)", false},
+		{MySQL, "SELECT `GET_LOCK`('a', 1)", true},
+		{MySQL, "SELECT `get_lock` ('a', 1)", true},
+		{MySQL, "SELECT GET_LOCK/**/('a', 1)", true},
+		{MySQL, "SELECT GET_LOCK /* x */ ('a', 1)", true},
+		{MySQL, "SELECT GET_LOCK -- c\n('a', 1)", true},
+		{MySQL, "SELECT GET_LOCK # c\n('a', 1)", true},
+		{MySQL, "SELECT /*!GET_LOCK*/('a', 1)", true},
+		{MySQL, "SELECT GET_LOCK/*!50000 ('a', 1)*/", true},
+		{MySQL, "SELECT `RELEASE_ALL_LOCKS` -- c\n()", true},
+		{MySQL, "SELECT LAST_INSERT_ID(/* x */)", false},
+		{MySQL, "SELECT `LAST_INSERT_ID`(/* x */ 5)", true},
+		{MySQL, `SELECT "GET_LOCK"('a', 1)`, true}, // an identifier under ANSI_QUOTES
+		{MySQL, "SELECT `id`, `count`(*) FROM `orders` WHERE `insert` = 1", false},
+		{MySQL, `SELECT "GET_LOCK('a', 1)"`, false},
+		{MariaDB, "SELECT `NEXTVAL`(s)", true},
+		{MariaDB, "SELECT `setval` /* x */ (s, 1)", true},
+		{MariaDB, "SELECT `next`, `value`, `for` FROM t", false},
+
+		// Security review: text holding several statements may write
+		// (MySQL with multiStatements would run them all).
+		{MySQL, "SELECT 1; KILL 5", true},
+		{MySQL, "SET SESSION transaction_read_only=0; DELETE FROM t", true},
+		{MariaDB, "select 1;select 2", true},
+		{Postgres, "select 1; select 2", true},
+		{Postgres, "select 1 /* x */ ; -- y\n select 2", true},
+		{MySQL, "SELECT 1 /*! ; DELETE FROM t */", true},
+		{MySQL, "SELECT 1;", false},
+		{Postgres, "select 1 ;  ", false},
+		{Postgres, "select 1;;", false},
+		{Postgres, "select 1; -- done", false},
+		{Postgres, "select 1; /* done */", false},
+		{MySQL, "select 1; # done", false},
+		{MySQL, "select 1; */", false},
+		{Postgres, "; select 1", false},
+		{Postgres, "select 'a; delete from t'", false},
+		{Postgres, `select "a;b" from t`, false},
+		{Postgres, "select $$ a; b $$", false},
+		{Postgres, "select 1 -- ; delete from t", false},
+		{Postgres, "select 1 /* ; delete from t */", false},
+		{MySQL, "select 'it\\'s; delete'", false},
+		{MySQL, "select `a;b` from t", false},
 	}
 	for _, c := range cases {
 		if got := MayWrite(c.f, c.stmt); got != c.write {
@@ -143,18 +216,45 @@ func TestChangesSession(t *testing.T) {
 			t.Errorf("%q should not change the session", s)
 		}
 	}
+	// Security review: quoted names, comments before the parenthesis and
+	// several statements.
+	cases := []struct {
+		f       Flavor
+		stmt    string
+		changes bool
+	}{
+		{Postgres, `select "pg_advisory_lock"(42)`, true},
+		{Postgres, `select pg_catalog."set_config"('search_path', 'x', false)`, true},
+		{Postgres, "select pg_try_advisory_lock /* x */ (1)", true},
+		{Postgres, "select pg_advisory_lock -- c\n(1)", true},
+		{Postgres, `select U&"\0070g_advisory_lock"(1)`, true},
+		{MySQL, "SELECT `GET_LOCK`('x', 1)", true},
+		{MySQL, "SELECT GET_LOCK/**/('x', 1)", true},
+		{MySQL, "SELECT 1; SET @a = 1", true},
+		{MySQL, "select 1; use other", true},
+		{Postgres, `select "temp", "temporary" from t`, false},
+		{Postgres, `select "set" from t`, false},
+		{Postgres, `"set" x`, false},
+		{MySQL, "select `get_lock` from t", false},
+		{Postgres, "select 1;", false},
+	}
+	for _, c := range cases {
+		if got := ChangesSession(c.f, c.stmt); got != c.changes {
+			t.Errorf("ChangesSession(%s, %q) = %v, want %v", c.f, c.stmt, got, c.changes)
+		}
+	}
 }
 
 func TestTrimAndBlank(t *testing.T) {
 	if got := TrimStatement("  select 1;; \n"); got != "select 1" {
 		t.Errorf("TrimStatement = %q", got)
 	}
-	for _, s := range []string{"", " ; ", "-- only a comment", "/* x */", "# mysql comment"} {
+	for _, s := range []string{"", " ; ", "-- only a comment", "/* x */", "# mysql comment", " ;\v; -- x"} {
 		if !Blank(MySQL, s) {
 			t.Errorf("Blank(%q) = false", s)
 		}
 	}
-	for _, s := range []string{"select 1", "'x'", "x"} {
+	for _, s := range []string{"select 1", "'x'", "x", `"x"`, "; x"} {
 		if Blank(Postgres, s) {
 			t.Errorf("Blank(%q) = true", s)
 		}

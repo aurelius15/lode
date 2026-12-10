@@ -56,11 +56,14 @@ func jsonSize(v any) int {
 
 // capText cuts s to maxValueBytes on a rune boundary; the bool reports
 // whether it was cut.
-func capText(s string) (string, bool) {
-	if len(s) <= maxValueBytes {
+func capText(s string) (string, bool) { return capTextAt(s, maxValueBytes) }
+
+// capTextAt cuts s to n bytes on a rune boundary.
+func capTextAt(s string, n int) (string, bool) {
+	if len(s) <= n {
 		return s, false
 	}
-	cut := maxValueBytes
+	cut := n
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}
@@ -93,7 +96,7 @@ func encoded(b []byte) (s *string, encoding string, truncated bool) {
 // bool, string, time.Time or []byte) to JSON: numbers and booleans stay
 // numbers and booleans, binary values that are not text become 0x… hex,
 // times RFC 3339 (dates without a time), the rest text; capped.
-func cell(v any, typ string) (any, bool) {
+func cell(v any, typ string, n int) (any, bool) {
 	switch x := v.(type) {
 	case nil, bool, int32:
 		return x, false
@@ -111,16 +114,17 @@ func cell(v any, typ string) (any, bool) {
 	case float32:
 		return finite(float64(x))
 	case string:
-		return capText(x)
+		return capTextAt(x, n)
 	case []byte:
-		return bytesText(x)
+		s, _ := decode.Bytes(x)
+		return capTextAt(s, n)
 	case time.Time:
 		if strings.EqualFold(typ, "DATE") {
 			return x.Format(time.DateOnly), false
 		}
 		return x.Format(time.RFC3339Nano), false
 	default:
-		return capText(fmt.Sprint(x))
+		return capTextAt(fmt.Sprint(x), n)
 	}
 }
 
