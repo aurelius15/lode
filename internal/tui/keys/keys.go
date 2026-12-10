@@ -34,6 +34,9 @@ var (
 	// Kcat opens kcat on the Kafka Topics and Messages tabs (SPEC §6.7);
 	// there it takes precedence over k for "up".
 	Kcat = key.NewBinding(key.WithKeys("k"), key.WithHelp("k", "kcat"))
+	// CopyExport, in an export dialog, copies what would be exported to
+	// the clipboard instead of writing the file (SPEC §6.4, §6.6).
+	CopyExport = key.NewBinding(key.WithKeys("ctrl+y"), key.WithHelp("ctrl+y", "copy"))
 )
 
 // List and grid bindings (SPEC §6.1).

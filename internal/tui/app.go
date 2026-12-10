@@ -131,6 +131,7 @@ type configLoadedMsg struct {
 
 type copyDoneMsg struct {
 	text string
+	done string // status message on success; "" for copiedMessage
 	err  error
 }
 
@@ -254,13 +255,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case home.CopyMsg:
-		return m, m.copy(msg.Text)
+		return m, m.copy(msg.Text, "")
 
 	case workspace.CopyMsg:
-		return m, m.copy(msg.Text)
+		return m, m.copy(msg.Text, msg.Done)
 
 	case copyDoneMsg:
-		text, isErr := copiedMessage(msg.text), false
+		text, isErr := msg.done, false
+		if text == "" {
+			text = copiedMessage(msg.text)
+		}
 		if msg.err != nil {
 			text, isErr = "copy failed: "+msg.err.Error(), true
 		}
@@ -275,12 +279,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, m.home.Update(msg)
 }
 
-func (m *Model) copy(text string) tea.Cmd {
+func (m *Model) copy(text, done string) tea.Cmd {
 	if m.opts.Copy == nil {
 		return nil
 	}
 	cp := m.opts.Copy
-	return func() tea.Msg { return copyDoneMsg{text: text, err: cp(text)} }
+	return func() tea.Msg { return copyDoneMsg{text: text, done: done, err: cp(text)} }
 }
 
 // copiedMessage confirms a copy, summarising long or multi-line text.

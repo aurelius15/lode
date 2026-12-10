@@ -16,7 +16,7 @@
 │     4  user4@exampl│  format  ◂ CSV ▸                                                           │                    │
 │     5  user5@exampl│  > ~/Downloads/orders-prod-20261130-182451.csv                             │                    │
 │     6  user6@exampl│                                                                            │                    │
-│     7  user7@exampl│  tab format · enter export · esc cancel                                    │                    │
+│     7  user7@exampl│  tab format · enter export · ctrl+y copy · esc cancel                      │                    │
 │     8  user8@exampl╰────────────────────────────────────────────────────────────────────────────╯                    │
 │     9  user9@example.com    User 9    {"plan": "free", "age": 29, "langs": ["…  avatar-9                             │
 │    10  user10@example.com   User 10   {"plan": "free", "age": 30, "langs": ["…  NULL                                 │

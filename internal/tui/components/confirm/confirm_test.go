@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -120,6 +121,41 @@ func TestChoices(t *testing.T) {
 	plain.Focus()
 	if r := keys(&plain, tab); r != None || plain.Choice() != 0 || strings.Contains(ansi.Strip(plain.View(80)), "◂") {
 		t.Fatalf("no choices: %v\n%s", r, plain.View(80))
+	}
+}
+
+// TestAlt: Options.Alt is a second way to confirm, shown after the
+// confirming key's hint; it works with an empty input, and without it the
+// same key is ordinary input.
+func TestAlt(t *testing.T) {
+	ctrlY := tea.KeyMsg{Type: tea.KeyCtrlY}
+	alt := key.NewBinding(key.WithKeys("ctrl+y"), key.WithHelp("ctrl+y", "copy"))
+	m := New(theme.New(), Options{Kind: Input, Title: "Export result", Value: "~/x.csv", Verb: "export",
+		Choices: []string{"CSV", "JSON"}, ChoiceName: "format", Alt: alt})
+	m.Focus()
+	if v := ansi.Strip(m.View(100)); !strings.Contains(v, "tab format · enter export · ctrl+y copy · esc cancel") {
+		t.Fatalf("hints:\n%s", v)
+	}
+	if r := keys(&m, tea.KeyMsg{Type: tea.KeyTab}, tea.KeyMsg{Type: tea.KeyCtrlU}, enter); r != None {
+		t.Fatalf("enter with an empty value: %v", r)
+	}
+	if r := keys(&m, ctrlY); r != AltConfirmed || m.Choice() != 1 || m.Value() != "" {
+		t.Fatalf("ctrl+y: %v %d %q", r, m.Choice(), m.Value())
+	}
+	if v := ansi.Strip(m.View(100)); strings.Contains(v, "enter a value") {
+		t.Fatalf("error left after ctrl+y:\n%s", v)
+	}
+	yn := New(theme.New(), Options{Verb: "run", Alt: alt})
+	if v := ansi.Strip(yn.View(100)); !strings.Contains(v, "y run · ctrl+y copy · n/esc cancel") {
+		t.Fatalf("yes/no hints:\n%s", v)
+	}
+	if r := keys(&yn, ctrlY); r != AltConfirmed {
+		t.Fatalf("yes/no ctrl+y: %v", r)
+	}
+	plain := New(theme.New(), Options{Kind: Input, Value: "x"})
+	plain.Focus()
+	if r := keys(&plain, ctrlY); r != None || strings.Contains(ansi.Strip(plain.View(80)), "ctrl+y") {
+		t.Fatalf("no alt: %v\n%s", r, plain.View(80))
 	}
 }
 

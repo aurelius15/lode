@@ -3,6 +3,7 @@ package tui
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -430,6 +431,30 @@ func TestKafkaExport(t *testing.T) {
 	m = drive(t, m, keyMsg("e"), keyMsg("enter"))
 	if v := view(m); !strings.Contains(v, "already exists") {
 		t.Fatalf("overwrite:\n%s", v)
+	}
+}
+
+// TestKafkaExportCopy: ctrl+y in the export dialog copies the filtered
+// buffer as JSON lines instead of writing a file.
+func TestKafkaExportCopy(t *testing.T) {
+	home := t.TempDir()
+	var copied string
+	m := kafkaModel(t, Options{HomeDir: home, Copy: func(s string) error { copied = s; return nil }}, "events-stage", 120, 30)
+	m = drive(t, m, keyMsg("enter"), keyMsg("o"), tea.KeyMsg{Type: tea.KeyRight}, tea.KeyMsg{Type: tea.KeyRight}, keyMsg("enter"))
+	m = drive(t, m, append([]tea.Msg{keyMsg("/")}, typeKeys("paid")...)...)
+	m = drive(t, m, keyMsg("enter"), keyMsg("e"))
+	if v := view(m); !strings.Contains(v, "enter export · ctrl+y copy · esc cancel") {
+		t.Fatalf("export prompt:\n%s", v)
+	}
+	m = drive(t, m, tea.KeyMsg{Type: tea.KeyCtrlY})
+	if n := strings.Count(copied, "\n"); n != 4 || !strings.Contains(copied, `"headers":[{"key":"trace-id"`) {
+		t.Fatalf("copied %d lines:\n%s", n, copied)
+	}
+	if v := view(m); !strings.Contains(v, "copied 4 messages as JSON lines") || strings.Contains(v, "Export as JSON lines") {
+		t.Fatalf("status:\n%s", v)
+	}
+	if _, err := os.Stat(filepath.Join(home, "Downloads")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a copy wrote to Downloads: %v", err)
 	}
 }
 

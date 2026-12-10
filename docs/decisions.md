@@ -2218,3 +2218,39 @@ moves the release trigger and retires the formula here.
   source formula here stays, and so does its release trigger", the test
   comparing the HEAD build with `Formula/lode.rb`, and *Left for a later
   change* (this is that change).
+
+## After v0.5.1 — copying an export to the clipboard
+
+The Query result and the Kafka Messages export could only write a file.
+This change lets the same dialog copy the export to the clipboard.
+
+- **`ctrl+y` in the export dialog, not a new key on the result.** The
+  dialog already holds the choice that matters, the format (`tab`); the
+  clipboard is a second destination for the same export, so it is a
+  second way to confirm the dialog: `enter` writes the file, `ctrl+y`
+  copies, `esc` cancels. A separate key on the grid (`Y`, say) would need
+  its own format choice or a hidden "last format", and `E` already takes
+  the capital of `e`. `y` is lode's copy key everywhere, but the dialog's
+  path input takes plain letters as text, so the copy is `ctrl+y`; the
+  path input does not bind it (bubbles textinput has no kill ring). The
+  dialog's key hints show it (`tab format · enter export · ctrl+y copy ·
+  esc cancel`), and the help overlays list `e then ctrl+y`.
+- **The dialog component gains an alternate confirm** (`confirm.Options.Alt`,
+  result `AltConfirmed`) rather than a clipboard flag: the dialog stays
+  ignorant of what the action is. It works with an empty input, since the
+  path is not used, and its hint sits between the confirming key and the
+  cancel key.
+- **Same text as the file.** The clipboard gets exactly what the file
+  would hold (the same writers, into a string), so CSV headers, NULL
+  handling and the JSON shapes need no second description. The format is
+  remembered as for a file export, so `e` starts there next time.
+- **No size limit of its own.** The rows are already capped by
+  `query_row_limit` (default 1,000) and the messages by `kafka_buffer`
+  (default 5,000). `pbcopy` takes any size; OSC 52 limits depend on the
+  terminal (and tmux), and a terminal that drops a long sequence does so
+  silently, so lode cannot report it. The status message names what was
+  copied (`copied 120 rows as CSV`, `copied 4 messages as JSON lines`),
+  not the size, and a failed copy says `copy failed: …` as `y` does.
+- **The text is built off the update loop**: the dialog's command renders
+  it and hands it to the app as a `workspace.CopyMsg`, whose new `Done`
+  field carries the status message (empty keeps `y`'s `copied "…"`).

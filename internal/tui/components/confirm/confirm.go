@@ -10,12 +10,15 @@
 //     non-empty value, `esc` cancels.
 //
 // Any kind can carry a choice (Options.Choices, such as an export format):
-// `tab` / `shift+tab` pick the next / previous option.
+// `tab` / `shift+tab` pick the next / previous option. Any kind can also
+// carry a second way to confirm (Options.Alt, such as copying an export
+// instead of saving it).
 package confirm
 
 import (
 	"strings"
 
+	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -46,6 +49,9 @@ const (
 	Confirmed
 	// Cancelled: the user dismissed the dialog.
 	Cancelled
+	// AltConfirmed: the user pressed Options.Alt; Value holds the input,
+	// which may be empty.
+	AltConfirmed
 )
 
 // Options configures a dialog.
@@ -68,6 +74,10 @@ type Options struct {
 	Choice  int
 	// ChoiceName labels the choice line and its key hint ("format").
 	ChoiceName string
+	// Alt, when enabled, is a second way to confirm: its keys return
+	// AltConfirmed and its help ("ctrl+y", "copy") is a key hint after the
+	// confirming one.
+	Alt key.Binding
 }
 
 // Model is an open dialog.
@@ -144,6 +154,10 @@ func (m *Model) Update(msg tea.Msg) (Result, tea.Cmd) {
 	if k.Type == tea.KeyEsc {
 		return Cancelled, nil
 	}
+	if key.Matches(k, m.opts.Alt) {
+		m.err = ""
+		return AltConfirmed, nil
+	}
 	if n := len(m.opts.Choices); n > 0 {
 		switch k.Type {
 		case tea.KeyTab:
@@ -210,9 +224,16 @@ func (m *Model) View(maxWidth int) string {
 			t.Accent.Render("◂ ")+t.Bold.Render(opt)+t.Accent.Render(" ▸"), inner))
 		hints = append(hints, components.Hint{Key: "tab", Desc: m.opts.ChoiceName})
 	}
+	var alt []components.Hint
+	if m.opts.Alt.Enabled() {
+		h := m.opts.Alt.Help()
+		alt = append(alt, components.Hint{Key: h.Key, Desc: h.Desc})
+	}
 	switch m.opts.Kind {
 	case YesNo:
-		hints = append(hints, components.Hint{Key: "y", Desc: m.opts.Verb}, components.Hint{Key: "n/esc", Desc: "cancel"})
+		hints = append(hints, components.Hint{Key: "y", Desc: m.opts.Verb})
+		hints = append(hints, alt...)
+		hints = append(hints, components.Hint{Key: "n/esc", Desc: "cancel"})
 	case Typed:
 		lines = append(lines, "", components.Fit("type "+decode.SingleLine(m.opts.Expect)+" to "+m.opts.Verb, inner))
 		fallthrough
@@ -222,7 +243,9 @@ func (m *Model) View(maxWidth int) string {
 		}
 		m.input.Width = max(inner-lipgloss.Width(m.input.Prompt)-1, 4)
 		lines = append(lines, components.Fit(m.input.View(), inner))
-		hints = append(hints, components.Hint{Key: "enter", Desc: m.opts.Verb}, components.Hint{Key: "esc", Desc: "cancel"})
+		hints = append(hints, components.Hint{Key: "enter", Desc: m.opts.Verb})
+		hints = append(hints, alt...)
+		hints = append(hints, components.Hint{Key: "esc", Desc: "cancel"})
 	}
 	if m.err != "" {
 		lines = append(lines, t.Error.Render(components.Fit(m.err, inner)))

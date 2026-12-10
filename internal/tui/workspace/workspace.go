@@ -24,8 +24,13 @@ import (
 // GoHomeMsg asks the app to return to the connection picker.
 type GoHomeMsg struct{}
 
-// CopyMsg asks the app to copy text to the clipboard.
-type CopyMsg struct{ Text string }
+// CopyMsg asks the app to copy text to the clipboard. Done, when set, is
+// the status message once copied (an export: "copied 120 rows as CSV");
+// otherwise the message quotes or counts the text.
+type CopyMsg struct {
+	Text string
+	Done string
+}
 
 // SwitchTabMsg, returned by a tab's command, shows another tab of the same
 // workspace (Topics → Messages).

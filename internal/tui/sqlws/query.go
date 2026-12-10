@@ -472,6 +472,7 @@ func (q *Query) Help() []components.HelpSection {
 		{Key: "y", Desc: "copy the value"},
 		{Key: "e", Desc: "export (tab picks CSV, JSON lines or JSON)"},
 		{Key: "E", Desc: "export, starting at JSON lines"},
+		{Key: "e then ctrl+y", Desc: "copy to the clipboard instead of a file"},
 		{Key: "esc", Desc: "back to connections"},
 	}}
 	if q.focus == focusEditor {
@@ -779,6 +780,7 @@ func (q *Query) openExport(f exportFormat) tea.Cmd {
 		Choices:    formatNames(),
 		Choice:     int(f),
 		ChoiceName: "format",
+		Alt:        keys.CopyExport,
 	})
 	q.dialog, q.dialogFor = &d, dialogExport
 	q.exportRS, q.exportKind = &q.res.ResultSet, f
@@ -803,6 +805,11 @@ func (q *Query) dialogKey(msg tea.KeyMsg) tea.Cmd {
 		return func() tea.Msg {
 			return exportDoneMsg{path: path, rows: len(rs.Rows), err: writeExport(path, f, rs)}
 		}
+	case confirm.AltConfirmed:
+		rs, f := q.exportRS, exportFormat(q.dialog.Choice())
+		q.closeDialog()
+		q.lastExport = f
+		return copyExport(f, rs)
 	case confirm.Cancelled:
 		purpose := q.dialogFor
 		q.closeDialog()
@@ -820,6 +827,18 @@ func (q *Query) dialogKey(msg tea.KeyMsg) tea.Cmd {
 		}
 	}
 	return cmd
+}
+
+// copyExport renders rs in format f off the update loop and asks the app
+// to copy it: ctrl+y in the export dialog.
+func copyExport(f exportFormat, rs *sqldb.ResultSet) tea.Cmd {
+	return func() tea.Msg {
+		text, err := exportText(f, rs)
+		if err != nil {
+			return exportDoneMsg{err: err}
+		}
+		return workspace.CopyMsg{Text: text, Done: fmt.Sprintf("copied %s as %s", rowCount(len(rs.Rows)), f)}
+	}
 }
 
 // mouse handles clicks and the wheel: the editor occupies the rows below

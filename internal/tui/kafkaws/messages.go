@@ -510,6 +510,7 @@ func (m *Messages) Help() []components.HelpSection {
 		{Key: "/", Desc: "filter key or value; re: for a regex"},
 		{Key: "enter", Desc: "show the whole message"},
 		{Key: "e", Desc: "export the filtered buffer (JSON lines)"},
+		{Key: "e then ctrl+y", Desc: "copy to the clipboard instead of a file"},
 		{Key: "y", Desc: "copy the value"},
 	}
 	if !m.prod.readOnly {
@@ -1174,6 +1175,7 @@ func (m *Messages) openExport() tea.Cmd {
 		Body:  []string{what},
 		Verb:  "export",
 		Value: export.DefaultPath(m.exportDir(), m.opts.Conn.Name+"-"+m.topic.Name, "jsonl", m.opts.Now(), m.opts.Home),
+		Alt:   keys.CopyExport,
 	})
 	m.prompt, m.promptFor, m.exportRec = &d, promptExport, recs
 	return d.Focus()
@@ -1213,11 +1215,27 @@ func (m *Messages) promptKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		m.partition = part
 		return m.withSpinner(m.restart())
+	case confirm.AltConfirmed:
+		recs := m.exportRec
+		m.prompt, m.exportRec = nil, nil
+		return copyExport(recs)
 	case confirm.Cancelled:
 		m.prompt, m.exportRec = nil, nil
 		return nil
 	}
 	return cmd
+}
+
+// copyExport renders recs as JSON lines off the update loop and asks the
+// app to copy them: ctrl+y in the export dialog.
+func copyExport(recs []kafka.Record) tea.Cmd {
+	return func() tea.Msg {
+		var b strings.Builder
+		if err := writeJSONL(&b, recs); err != nil {
+			return exportDoneMsg{err: err}
+		}
+		return workspace.CopyMsg{Text: b.String(), Done: fmt.Sprintf("copied %s messages as JSON lines", commas(len(recs)))}
+	}
 }
 
 func (m *Messages) onExported(msg exportDoneMsg) {

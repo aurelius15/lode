@@ -31,7 +31,7 @@ The key idea: **pick a connection first, then get a workspace built for that con
 **In scope**
 - One YAML config listing every database, Redis and Kafka connection; connections can also be added from the picker with a form.
 - Connection picker home screen → type-specific workspace with four tabs.
-- SQL: browse schemas, preview data (ordered by any column), run queries, view results, export CSV / JSON lines / JSON, watch and cancel running sessions, server info.
+- SQL: browse schemas, preview data (ordered by any column), run queries, view results, export CSV / JSON lines / JSON to a file or the clipboard, watch and cancel running sessions, server info.
 - Redis: browse keys safely (SCAN, never KEYS), inspect values of every type, run commands in a console with pub/sub, watch clients, slowlog, latency, memory and big keys.
 - Kafka: browse topics and partitions, read messages (from newest / oldest / offset / timestamp, live tail) without a consumer group, produce, watch consumer-group lag, reset offsets safely, brokers.
 - Safe by default with production: read-only mode, environment colouring, confirmations, secrets never stored, shown or passed in argv.
@@ -310,7 +310,7 @@ The backend opens on the first request (the password resolved through the shared
 - Statements without rows show "N rows affected" (Postgres: the command tag, e.g. `UPDATE 3`).
 - Grid: horizontal + vertical scroll, columns auto-fit up to 40 cells (truncate with `…`), numbers right-aligned, NULL dim as `NULL`.
 - `enter` on a row → **record view**: vertical `column: value` list, full values, JSON (by column type or content) pretty-printed, binary as a hex dump; `←→` previous / next row. Shared with the Data view.
-- `e` exports the result through a dialog with a format choice (`tab` cycles CSV / JSON lines / JSON); `e` starts at the last format used, `E` at JSON lines. Default path `~/Downloads/<conn>-<YYYYMMDD-HHMMSS>.csv`, the extension follows the format. Files are created 0600 and **never overwritten**; missing directories are created 0700. The rows are the ones shown (at most `query_row_limit`).
+- `e` exports the result through a dialog with a format choice (`tab` cycles CSV / JSON lines / JSON); `e` starts at the last format used, `E` at JSON lines. Default path `~/Downloads/<conn>-<YYYYMMDD-HHMMSS>.csv`, the extension follows the format. Files are created 0600 and **never overwritten**; missing directories are created 0700. `ctrl+y` in the dialog copies the result in the chosen format to the clipboard (§3) instead of writing a file; the path is ignored, and the format is remembered as for `e`. The rows are the ones shown (at most `query_row_limit`).
 - History: per connection in `~/.local/state/lode/history/<conn>.sql` (0600), newest 500, walked with `ctrl+p` / `ctrl+n`. Statements that mention `password` or `IDENTIFIED BY|WITH` stay in memory for the session and are never written.
 
 **Tab 3 — Activity** (auto-refresh every `refresh`, §8)
@@ -440,7 +440,7 @@ The backend never joins a consumer group or commits offsets while browsing (§7.
 - `/` filter: substring of key or value (case-insensitive); prefix `re:` for a Go regular expression (case-sensitive). Applied client-side to the buffer and to new messages as they arrive.
 - Buffer: a ring of `kafka_buffer` messages; dropping the oldest shows a status-bar note. Listed newest first.
 - Decoding: valid JSON → compact in the list, and for the value pretty-printed in the side panel (the key stays one line); valid UTF-8 → text; otherwise a hex dump (`hexdump -C`). `enter` shows the whole message; `y` copies the value (binary as `0x…`).
-- `e` exports the filtered buffer, oldest first, as JSON lines: `topic`, `partition`, `offset`, `timestamp`, `key`, `value`, `headers`; bytes that are not UTF-8 are base64 with a `*_encoding` field. Same file rules as the Query export.
+- `e` exports the filtered buffer, oldest first, as JSON lines: `topic`, `partition`, `offset`, `timestamp`, `key`, `value`, `headers`; bytes that are not UTF-8 are base64 with a `*_encoding` field. Same file rules as the Query export, and `ctrl+y` in the dialog likewise copies the lines to the clipboard instead.
 - `p` → produce form (also from Topics): key (empty = none), value and headers (multi-line, `key=value` per line), optional partition; `ctrl+s` sends and shows the resulting partition / offset, and the form stays open for the next record. The topic and partition are checked first (producing must not auto-create a topic); acknowledgement from all in-sync replicas; an empty value is sent as an empty value, never a tombstone. Unavailable in read-only.
 
 **Tab 3 — Groups** (auto-refresh)
