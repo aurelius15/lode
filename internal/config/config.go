@@ -84,6 +84,9 @@ const (
 	MaxRedisScanLimit = 1_000_000
 	// DefaultRedisSeparator groups keys in the Keys tab's tree view.
 	DefaultRedisSeparator = ":"
+	// MaxRedisSeparator bounds redis_separator, in characters: a longer
+	// separator makes the tree unreadable (SPEC §4).
+	MaxRedisSeparator = 8
 )
 
 // Defaults holds global settings.

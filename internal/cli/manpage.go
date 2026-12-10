@@ -154,15 +154,25 @@ var configFields = [][2]string{
 	{"mode", "Redis: standalone (default) or cluster (the URL host is the seed node)."},
 }
 
-// defaultsFields documents the defaults keys (SPEC §4). The defaults and
-// limits come from the config constants so they cannot drift.
+// defaultsFields documents the defaults keys (SPEC §4), in DefaultsKeys'
+// order. The defaults and limits come from the config constants so they
+// cannot drift.
 var defaultsFields = [][2]string{
-	{"query_row_limit", fmt.Sprintf("Rows a Query result keeps; default %d, must be positive.", config.DefaultQueryRowLimit)},
-	{"timeout", fmt.Sprintf("Bounds connecting and every request except Query statements; default %s, must be a positive duration such as 5s.", config.DefaultTimeout)},
+	{"query_row_limit", fmt.Sprintf("Rows a Query result keeps; default %s, must be positive.", thousands(config.DefaultQueryRowLimit))},
+	{"timeout", fmt.Sprintf("Bounds connecting and every request except Query statements; default %s, must be a positive duration.", config.DefaultTimeout)},
 	{"refresh", fmt.Sprintf("Activity / Groups / Brokers auto-refresh; default %s, must be a positive duration.", config.DefaultRefresh)},
-	{"kafka_buffer", fmt.Sprintf("Messages kept by the Kafka Messages tab; default %d, 1 to %d.", config.DefaultKafkaBuffer, config.MaxKafkaBuffer)},
-	{"redis_scan_limit", fmt.Sprintf("Keys one Redis Keys search loads before asking; default %d, 1 to %d.", config.DefaultRedisScanLimit, config.MaxRedisScanLimit)},
-	{"redis_separator", fmt.Sprintf("Groups Redis keys in the tree view; default %q, 1 to 8 characters.", config.DefaultRedisSeparator)},
+	{"kafka_buffer", fmt.Sprintf("Messages kept by the Kafka Messages tab; default %s, 1 to %s.", thousands(config.DefaultKafkaBuffer), thousands(config.MaxKafkaBuffer))},
+	{"redis_scan_limit", fmt.Sprintf("Keys one Redis Keys search loads before asking; default %s, 1 to %s.", thousands(config.DefaultRedisScanLimit), thousands(config.MaxRedisScanLimit))},
+	{"redis_separator", fmt.Sprintf("Groups Redis keys in the tree view; default %q, 1 to %d characters.", config.DefaultRedisSeparator, config.MaxRedisSeparator)},
+}
+
+// thousands groups a decimal number for the man page: 100000 -> 100,000.
+func thousands(n int) string {
+	s := fmt.Sprint(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }
 
 // passwordSources documents the password sources (SPEC §4).

@@ -26,6 +26,27 @@ func TestUsageFromDocs(t *testing.T) {
 // The man page is generated from the same definitions as the usage text,
 // the config template, the key bindings and the tabs, so it cannot go
 // stale; mandoc lints it when installed (macOS has it).
+// The defaults text states each key's default and range, taken from the
+// config constants (#38).
+func TestManPageDefaultsValues(t *testing.T) {
+	page := ManPage("0.1.0", "2026-12-01")
+	for _, want := range []string{
+		"default 1,000",
+		"default 5s",
+		"default 3s",
+		"default 5,000",
+		"1 to 100,000",
+		"default 10,000",
+		"1 to 1,000,000",
+		`default ":"`,
+		"1 to 8 characters",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("man page misses %q", want)
+		}
+	}
+}
+
 func TestManPage(t *testing.T) {
 	page := ManPage("0.1.0", "2026-12-01")
 	want := []string{
@@ -45,9 +66,16 @@ func TestManPage(t *testing.T) {
 	for _, ty := range config.Types {
 		want = append(want, string(ty))
 	}
-	// Every defaults key is documented, so a new one cannot go unlisted.
-	for _, k := range config.DefaultsKeys {
-		want = append(want, bold(k))
+	// Every defaults key is documented in both lists, in the same order, so
+	// a new one cannot go unlisted and the two lists cannot drift.
+	if len(defaultsFields) != len(config.DefaultsKeys) {
+		t.Fatalf("%d defaults descriptions, %d keys", len(defaultsFields), len(config.DefaultsKeys))
+	}
+	for i, k := range config.DefaultsKeys {
+		if defaultsFields[i][0] != k {
+			t.Errorf("defaults description %d is %q, want %q", i, defaultsFields[i][0], k)
+		}
+		want = append(want, bold(k), esc(defaultsFields[i][1]))
 	}
 	for _, c := range Commands {
 		want = append(want, esc(c.Detail))

@@ -179,8 +179,8 @@ func (c *Config) parseDefaults(raw any) {
 		}
 	}
 	if _, set := m["redis_separator"]; set {
-		if d.RedisSeparator == "" || utf8.RuneCountInString(d.RedisSeparator) > 8 {
-			c.addFile(SeverityError, "defaults: redis_separator must be 1 to 8 characters")
+		if d.RedisSeparator == "" || utf8.RuneCountInString(d.RedisSeparator) > MaxRedisSeparator {
+			c.addFile(SeverityError, "defaults: redis_separator must be 1 to %d characters", MaxRedisSeparator)
 		} else {
 			c.Defaults.RedisSeparator = d.RedisSeparator
 		}
