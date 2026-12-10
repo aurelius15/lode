@@ -155,6 +155,10 @@ aurelius15/tap/lode`). One job, `tap`, in the `homebrew-tap` environment:
 4. commits `lode X.Y.Z` as `github-actions[bot]` and pushes to the tap's
    `main`, only if the formula changed.
 
+ci.yml and release.yml call it with `secrets: inherit`: without that,
+a called workflow's job sees none of its environment's secrets either
+(the v0.6.0 tap job failed so).
+
 The SHA-256 sums come from the published release, so the job runs after
 goreleaser, never before. Runs take turns (`concurrency: homebrew-tap`),
 and a second run for the same release finds nothing to push.

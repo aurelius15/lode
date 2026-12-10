@@ -2254,3 +2254,34 @@ This change lets the same dialog copy the export to the clipboard.
 - **The text is built off the update loop**: the dialog's command renders
   it and hands it to the app as a `workspace.CopyMsg`, whose new `Done`
   field carries the status message (empty keeps `y`'s `copied "…"`).
+
+## After v0.6.0 — the tap job's deploy key when called
+
+v0.6.0 was the first release through ci.yml's `tap` job, which calls
+tap.yml as a reusable workflow. The job ran in the `homebrew-tap`
+environment (its deployment rules let `main` through) and stopped at
+its first step: `secrets.HOMEBREW_TAP_DEPLOY_KEY` was empty, although
+the environment holds the secret. Run by hand (`workflow_dispatch`, as
+for the v0.5.1 backfill and then for v0.6.0) the same job reads it.
+
+- **The callers pass `secrets: inherit`** (ci.yml's and release.yml's
+  `tap` jobs). *After v0.5.1 — prebuilt Homebrew formula* said a reusable
+  workflow's job reads its environment's secrets directly, so the callers
+  pass no `secrets:`; that was not so here: a called workflow's
+  `secrets` context held nothing the caller did not pass, environment
+  secrets included. A named mapping (`secrets: HOMEBREW_TAP_DEPLOY_KEY:
+  …`) cannot fix it, because the calling job has no environment and so
+  no such secret to pass; `inherit` lets the called job's environment
+  supply it.
+- **What `inherit` exposes.** Every secret the calling workflow can read
+  goes to tap.yml, which is this repository's own workflow at the same
+  ref, reviewed like ci.yml. The deploy key stays an environment secret,
+  so only `main` and `v*` runs get it; nothing becomes readable from a
+  pull request.
+- **Not checked before the next release.** The tap job runs only after a
+  release is published, so this is confirmed by v0.6.1 or v0.7.0. If it
+  fails again, the release is out and the documented recovery holds:
+  `gh workflow run tap.yml --repo aurelius15/lode -f tag=vX.Y.Z`.
+- **Supersedes**, in *After v0.5.1 — prebuilt Homebrew formula in
+  aurelius15/homebrew-tap*, "A reusable workflow's job reads its
+  environment's secrets directly, so the callers pass no `secrets:`".
