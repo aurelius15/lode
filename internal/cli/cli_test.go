@@ -23,6 +23,8 @@ func TestParse(t *testing.T) {
 		{[]string{"ls"}, Invocation{Command: CmdLs}},
 		{[]string{"check"}, Invocation{Command: CmdCheck}},
 		{[]string{"check", "a", "b"}, Invocation{Command: CmdCheck, Names: []string{"a", "b"}}},
+		{[]string{"mcp"}, Invocation{Command: CmdMCP}},
+		{[]string{"mcp", "a", "--debug", "b"}, Invocation{Command: CmdMCP, Debug: true, Names: []string{"a", "b"}}},
 		{[]string{"config", "path"}, Invocation{Command: CmdConfigPath}},
 		{[]string{"config", "edit"}, Invocation{Command: CmdConfigEdit}},
 		{[]string{"version"}, Invocation{Command: CmdVersion}},

@@ -408,6 +408,53 @@ func TestQueryExportFormatChoice(t *testing.T) {
 	}
 }
 
+// TestQueryExportCopy: ctrl+y in the export dialog copies the result in
+// the chosen format instead of writing a file, and the format is
+// remembered like an export's.
+func TestQueryExportCopy(t *testing.T) {
+	home := t.TempDir()
+	var copied []string
+	m := queryModel(t, Options{HomeDir: home, Copy: func(s string) error { copied = append(copied, s); return nil }}, "billing-dev")
+	m = run(t, m, "select * from users")
+	m = drive(t, m, keyMsg("esc"), keyMsg("e"))
+	if v := view(m); !strings.Contains(v, "enter export · ctrl+y copy · esc cancel") {
+		t.Fatalf("dialog:\n%s", v)
+	}
+	ctrlY := tea.KeyMsg{Type: tea.KeyCtrlY}
+	m = drive(t, m, ctrlY)
+	if len(copied) != 1 {
+		t.Fatalf("copied %d texts", len(copied))
+	}
+	if lines := strings.Split(strings.TrimSuffix(copied[0], "\n"), "\n"); len(lines) != 121 || lines[0] != "id,email,name,profile,avatar" {
+		t.Fatalf("csv:\n%.300s", copied[0])
+	}
+	if v := view(m); !strings.Contains(v, "copied 120 rows as CSV") || strings.Contains(v, "Export result") {
+		t.Fatalf("status:\n%s", v)
+	}
+	if _, err := os.Stat(filepath.Join(home, "Downloads")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a copy wrote to Downloads: %v", err)
+	}
+	// The path does not matter, even empty; the chosen format does.
+	m = drive(t, m, keyMsg("e"), tea.KeyMsg{Type: tea.KeyTab}, tea.KeyMsg{Type: tea.KeyTab}, tea.KeyMsg{Type: tea.KeyCtrlU}, ctrlY)
+	var rows []map[string]any
+	if len(copied) != 2 || json.Unmarshal([]byte(copied[1]), &rows) != nil || len(rows) != 120 {
+		t.Fatalf("json: %d rows\n%.300s", len(rows), copied[len(copied)-1])
+	}
+	if v := view(m); !strings.Contains(v, "copied 120 rows as JSON") {
+		t.Fatalf("status:\n%s", v)
+	}
+	if m = drive(t, m, keyMsg("e")); !strings.Contains(view(m), "◂ JSON ▸") {
+		t.Fatalf("remembered format:\n%s", view(m))
+	}
+	// A failed copy says so.
+	fail := queryModel(t, Options{HomeDir: home, Copy: func(string) error { return errors.New("no clipboard") }}, "billing-dev")
+	fail = run(t, fail, "select * from users")
+	fail = drive(t, fail, keyMsg("esc"), keyMsg("E"), ctrlY)
+	if v := view(fail); !strings.Contains(v, "copy failed: no clipboard") {
+		t.Fatalf("failed copy:\n%s", v)
+	}
+}
+
 // TestQueryViewFitsTerminal extends TestViewFitsTerminal to the Query tab:
 // every state renders exactly the terminal size, with colours on. States
 // are checked as they are reached because workspaces are shared between

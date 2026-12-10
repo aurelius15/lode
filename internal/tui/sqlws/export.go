@@ -66,15 +66,26 @@ func withExt(path string, from, to exportFormat) string {
 // writeExport writes rs to a new file at path (see export.WriteFile: 0600,
 // never overwriting).
 func writeExport(path string, f exportFormat, rs *sqldb.ResultSet) error {
-	return export.WriteFile(path, func(w io.Writer) error {
-		switch f {
-		case formatJSONL:
-			return writeJSONL(w, rs)
-		case formatJSON:
-			return writeJSON(w, rs)
-		}
-		return writeCSV(w, rs)
-	})
+	return export.WriteFile(path, func(w io.Writer) error { return render(w, f, rs) })
+}
+
+// exportText is rs in format f, as the file would hold it, for the
+// clipboard.
+func exportText(f exportFormat, rs *sqldb.ResultSet) (string, error) {
+	var b strings.Builder
+	err := render(&b, f, rs)
+	return b.String(), err
+}
+
+// render writes rs to w in format f.
+func render(w io.Writer, f exportFormat, rs *sqldb.ResultSet) error {
+	switch f {
+	case formatJSONL:
+		return writeJSONL(w, rs)
+	case formatJSON:
+		return writeJSON(w, rs)
+	}
+	return writeCSV(w, rs)
 }
 
 // writeCSV writes a header and the rows (RFC 4180 quoting, "\n" line

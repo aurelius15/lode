@@ -97,6 +97,36 @@ func TestMySQLReadOnlyVariablePerFlavor(t *testing.T) {
 	}
 }
 
+// Security review: several statements in one Query call would run after
+// the read-only setting is applied again, so a read-only connection never
+// allows them, whatever the URL says.
+func TestMySQLForcesSingleStatements(t *testing.T) {
+	yes := true
+	explicit := myConn(config.TypeMySQL, "mysql://app@localhost/app?multiStatements=true", config.EnvDev)
+	explicit.ReadOnly = &yes
+	for _, c := range []struct {
+		conn   *config.Connection
+		flavor Flavor
+	}{
+		{myConn(config.TypeMySQL, "mysql://app@localhost/app?multiStatements=true&parseTime=true", config.EnvProd), MySQL},
+		{myConn(config.TypeMariaDB, "mariadb://app@localhost/app?multiStatements=true", config.EnvProd), MariaDB},
+		{explicit, MySQL},
+		{myConn(config.TypeMySQL, "mysql://app@localhost/app?multiStatements=true&parseTime=true", config.EnvDev), MySQL},
+	} {
+		cfg, err := mysqlConfig(c.conn, c.flavor, secret.Value{}, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dsn := cfg.FormatDSN()
+		if cfg.MultiStatements || strings.Contains(dsn, "multiStatements") {
+			t.Errorf("%s: DSN allows several statements: %s", c.conn.URL, dsn)
+		}
+		if !cfg.ParseTime && strings.Contains(c.conn.URL, "parseTime") {
+			t.Errorf("%s: other URL parameters must still apply", c.conn.URL)
+		}
+	}
+}
+
 func TestMySQLURLPassword(t *testing.T) {
 	cfg, err := mysqlConfig(myConn(config.TypeMySQL, "mysql://root:inurl@localhost/app", config.EnvLocal), MySQL, secret.Value{}, time.Second)
 	if err != nil || cfg.Passwd != "inurl" {

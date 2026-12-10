@@ -111,6 +111,19 @@ func ManPage(version, date string) string {
 		"(USQL_DSN, REDISCLI_AUTH), never their arguments; read-only connections stay " +
 		"read-only in usql.")
 
+	m.section("AGENTS")
+	m.para("lode mcp serves connections to coding agents over the Model Context Protocol, on " +
+		"standard input and output. To add it to Claude Code:")
+	m.example("claude mcp add --scope user lode -- lode mcp")
+	m.para("Every connection is opened read-only, whatever its readonly: says: SQL statements " +
+		"that may write are refused before they are sent and the session is read-only, Redis " +
+		"commands flagged write, admin or dangerous are refused, and no tool produces, resets " +
+		"offsets, deletes or kills. env: prod connections are served only when named " +
+		"(lode mcp orders-prod). Results are capped (rows, keys, messages and value sizes) and " +
+		"say when they were cut; sql_query stops after 30 seconds. Passwords are resolved as " +
+		"for the TUI and never appear in results. The rows, values and messages an agent reads " +
+		"are sent to its model provider: serve only connections whose data may go there.")
+
 	m.section("ENVIRONMENT")
 	for _, e := range environment {
 		m.tp(bold(e[0]))

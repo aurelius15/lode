@@ -93,6 +93,12 @@ func mysqlConfig(c *config.Connection, flavor Flavor, password secret.Value, tim
 	if cfg.Params == nil {
 		cfg.Params = map[string]string{}
 	}
+	// A Query run is one statement (SPEC §6.4), whatever the URL says:
+	// several in one call would run after the read-only setting is
+	// applied again (SPEC §7.1), so "SET SESSION transaction_read_only =
+	// 0; DELETE …" could write, and the prod confirmation (MayWrite) would
+	// judge only part of the text.
+	cfg.MultiStatements = false
 	if c.IsReadOnly() {
 		name := mysqlReadOnlyVar
 		if flavor == MariaDB {

@@ -20,11 +20,11 @@
 │                                  │  v              toggle side panel             │                                   │
 │                                  │                                               │                                   │
 │                                  │  GENERAL                                      │                                   │
+│                                  │  ctrl+o         switch connection             │                                   │
 │                                  │  ?              toggle help                   │                                   │
 │                                  │  q / ctrl+c     quit                          │                                   │
 │                                  │                                               │                                   │
 │                                  │  esc or ? to close                            │                                   │
-│                                  ╰───────────────────────────────────────────────╯                                   │
-│                                                                     │ enter open · c check · e edit config           │
+│                                  ╰───────────────────────────────────────────────╯ c check · e edit config           │
 └─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────┘
  checked 8 · 6 ok · 2 failed                                    / filter · a add · c check · r reload · ? help · q quit 

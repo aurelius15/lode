@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
@@ -14,6 +15,13 @@ import (
 type Hint struct {
 	Key  string
 	Desc string
+}
+
+// HintFor turns a key binding into a Hint, so a binding, the status bar and
+// every help overlay that shows it cannot drift apart.
+func HintFor(b key.Binding) Hint {
+	h := b.Help()
+	return Hint{Key: h.Key, Desc: h.Desc}
 }
 
 // Hints renders hints as "enter open · c check".

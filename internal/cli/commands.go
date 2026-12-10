@@ -29,7 +29,7 @@ type CheckFunc = backend.CheckFunc
 // to errw. It returns ExitFailure when the file itself cannot be used.
 func Ls(w, errw io.Writer, cfg *config.Config) int {
 	printProblems(errw, cfg.Problems)
-	if fatal(cfg) {
+	if Fatal(cfg) {
 		return ExitFailure
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
@@ -46,7 +46,7 @@ func Ls(w, errw io.Writer, cfg *config.Config) int {
 // and prints a table in config order. It returns ExitFailure when any check
 // fails, a name is unknown or the config file cannot be used.
 func Check(ctx context.Context, w, errw io.Writer, cfg *config.Config, check CheckFunc, names []string) int {
-	if fatal(cfg) {
+	if Fatal(cfg) {
 		printProblems(errw, cfg.Problems)
 		return ExitFailure
 	}
@@ -193,9 +193,9 @@ func selectConns(cfg *config.Config, names []string) (conns []*config.Connection
 	return conns, unknown
 }
 
-// fatal reports whether the file itself is unusable (missing, unreadable or
+// Fatal reports whether the file itself is unusable (missing, unreadable or
 // not valid YAML), as opposed to problems with single connections.
-func fatal(cfg *config.Config) bool {
+func Fatal(cfg *config.Config) bool {
 	for _, p := range cfg.FileProblems() {
 		if p.Severity == config.SeverityError && len(cfg.Connections) == 0 {
 			return true

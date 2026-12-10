@@ -2218,3 +2218,212 @@ moves the release trigger and retires the formula here.
   source formula here stays, and so does its release trigger", the test
   comparing the HEAD build with `Formula/lode.rb`, and *Left for a later
   change* (this is that change).
+
+## After v0.5.1 — copying an export to the clipboard
+
+The Query result and the Kafka Messages export could only write a file.
+This change lets the same dialog copy the export to the clipboard.
+
+- **`ctrl+y` in the export dialog, not a new key on the result.** The
+  dialog already holds the choice that matters, the format (`tab`); the
+  clipboard is a second destination for the same export, so it is a
+  second way to confirm the dialog: `enter` writes the file, `ctrl+y`
+  copies, `esc` cancels. A separate key on the grid (`Y`, say) would need
+  its own format choice or a hidden "last format", and `E` already takes
+  the capital of `e`. `y` is lode's copy key everywhere, but the dialog's
+  path input takes plain letters as text, so the copy is `ctrl+y`; the
+  path input does not bind it (bubbles textinput has no kill ring). The
+  dialog's key hints show it (`tab format · enter export · ctrl+y copy ·
+  esc cancel`), and the help overlays list `e then ctrl+y`.
+- **The dialog component gains an alternate confirm** (`confirm.Options.Alt`,
+  result `AltConfirmed`) rather than a clipboard flag: the dialog stays
+  ignorant of what the action is. It works with an empty input, since the
+  path is not used, and its hint sits between the confirming key and the
+  cancel key.
+- **Same text as the file.** The clipboard gets exactly what the file
+  would hold (the same writers, into a string), so CSV headers, NULL
+  handling and the JSON shapes need no second description. The format is
+  remembered as for a file export, so `e` starts there next time.
+- **No size limit of its own.** The rows are already capped by
+  `query_row_limit` (default 1,000) and the messages by `kafka_buffer`
+  (default 5,000). `pbcopy` takes any size; OSC 52 limits depend on the
+  terminal (and tmux), and a terminal that drops a long sequence does so
+  silently, so lode cannot report it. The status message names what was
+  copied (`copied 120 rows as CSV`, `copied 4 messages as JSON lines`),
+  not the size, and a failed copy says `copy failed: …` as `y` does.
+- **The text is built off the update loop**: the dialog's command renders
+  it and hands it to the app as a `workspace.CopyMsg`, whose new `Done`
+  field carries the status message (empty keeps `y`'s `copied "…"`).
+
+## After v0.6.0 — the tap job's deploy key when called
+
+v0.6.0 was the first release through ci.yml's `tap` job, which calls
+tap.yml as a reusable workflow. The job ran in the `homebrew-tap`
+environment (its deployment rules let `main` through) and stopped at
+its first step: `secrets.HOMEBREW_TAP_DEPLOY_KEY` was empty, although
+the environment holds the secret. Run by hand (`workflow_dispatch`, as
+for the v0.5.1 backfill and then for v0.6.0) the same job reads it.
+
+- **The callers pass `secrets: inherit`** (ci.yml's and release.yml's
+  `tap` jobs). *After v0.5.1 — prebuilt Homebrew formula* said a reusable
+  workflow's job reads its environment's secrets directly, so the callers
+  pass no `secrets:`; that was not so here: a called workflow's
+  `secrets` context held nothing the caller did not pass, environment
+  secrets included. A named mapping (`secrets: HOMEBREW_TAP_DEPLOY_KEY:
+  …`) cannot fix it, because the calling job has no environment and so
+  no such secret to pass; `inherit` lets the called job's environment
+  supply it.
+- **What `inherit` exposes.** Every secret the calling workflow can read
+  goes to tap.yml, which is this repository's own workflow at the same
+  ref, reviewed like ci.yml. The deploy key stays an environment secret,
+  so only `main` and `v*` runs get it; nothing becomes readable from a
+  pull request.
+- **Not checked before the next release.** The tap job runs only after a
+  release is published, so this is confirmed by v0.6.1 or v0.7.0. If it
+  fails again, the release is out and the documented recovery holds:
+  `gh workflow run tap.yml --repo aurelius15/lode -f tag=vX.Y.Z`.
+- **Supersedes**, in *After v0.5.1 — prebuilt Homebrew formula in
+  aurelius15/homebrew-tap*, "A reusable workflow's job reads its
+  environment's secrets directly, so the callers pass no `secrets:`".
+
+## After v0.6.0 — serving connections to coding agents (MCP, read-only)
+
+Issue #53. `lode mcp [name...]` runs a Model Context Protocol server on
+stdin / stdout so a coding agent (Claude Code, `claude mcp add --scope
+user lode -- lode mcp`) can read schemas, rows, keys and messages
+through lode's connections without seeing a credential. SPEC §5 and §7.4
+say what it does; this records why.
+
+- **MCP rather than JSON subcommands** (`lode query <name> --json`). A
+  long-running server resolves each secret once (a `keychain:` or
+  `cmd: op read …` prompt per connection, not per call), keeps
+  connection pools, takes SQL as a JSON argument instead of a shell-quoted
+  one, and lets the client allow tools one by one
+  (`mcp__lode__sql_query`) instead of `Bash(lode:*)`. A JSON CLI can
+  come later for scripts; nothing here blocks it.
+- **Dependency: `github.com/modelcontextprotocol/go-sdk`** (v1.9.1, the
+  latest when added), the official Go SDK, over the community
+  `mark3labs/mcp-go`. Pure Go, so `CGO_ENABLED=0` holds. It brings
+  `google/jsonschema-go` (tool schemas from the input / output structs),
+  `segmentio/encoding`, `yosida95/uritemplate`, `golang.org/x/oauth2` and
+  `golang.org/x/time`; oauth2 is linked though stdio never uses it,
+  because the `mcp` package imports its auth helpers. The typed
+  `mcp.AddTool` derives each tool's input and output schema from Go
+  structs, validates arguments and output, and turns a handler error into
+  an `isError` result the agent reads.
+- **Always read-only, whatever `readonly:` says.** Phase 1 opens every
+  backend with `readonly: true`, so the existing guards (§7.1) apply with
+  no new safety code, and registers no write tool. A connection the user
+  made writable for the TUI is still read-only for an agent: writes
+  through an agent need their own opt-in (`--allow-writes`, never on
+  prod), left for a later issue. `sql_query` also refuses what `MayWrite`
+  flags before sending it: the read-only session would refuse most of
+  it, but not built-ins with side effects (`nextval`,
+  `pg_advisory_lock`), and the refusal explains itself.
+- **Prod only when named.** With no names the server skips `env: prod`
+  connections: everything an agent reads goes to its model provider, and
+  prod data should go there only on purpose. Naming the connection in
+  the client's command (`lode mcp orders-prod`) is that purpose; no new
+  config key was needed. Invalid connections are listed with their
+  problems so the agent can tell the user why one is missing.
+- **The tool set.** No `sql_preview_rows` (`sql_query` with `LIMIT`
+  covers it) and no SQL activity / info tools (an agent can query
+  `pg_stat_activity` or `SHOW STATUS`). Redis `INFO` is flagged
+  `@dangerous` and `SLOWLOG` / `CLIENT LIST` `admin`, so the console
+  policy refuses them on read-only connections; `redis_info` and
+  `redis_slowlog` are lode's own fixed reads, as the Info and Activity
+  tabs are. Big keys (a long walk of the keyspace), client and latency
+  listings, Kafka's offset-reset dry run (a step towards a write) and
+  produce are left out.
+- **Limits.** Claude Code's MCP docs (checked December 2026): a tool
+  result over 10,000 tokens shows a warning; one over
+  `MAX_MCP_OUTPUT_TOKENS` (25,000 by default), or any text result over
+  50,000 characters, is saved to a file in the session and replaced in
+  the conversation by a reference to it. The model then has to read the
+  file, so a result should stay under 50,000 characters. 32 KiB of JSON
+  for a result's rows, keys, items, messages or list entries, and 4 KiB
+  per value, leave room for the columns and flags; listings stop at
+  1,000 entries or the 32 KiB, whichever comes first
+  (`TestResultsFitInline`). The SDK sends the result twice
+  (`structuredContent` and the same JSON as text), and clients read
+  one. The row, key, item and message counts are a sample an agent can
+  ask to grow up to a cap.
+- **`readOnlyHint`** on every tool is accurate, and Claude Code uses it to
+  run read-only calls in parallel; it does not affect permission
+  prompts, so users still allow the tools in their own settings.
+  `sql_query` has a 30 s timeout because nobody is there to press
+  ctrl+c; the cancellation path is the Query tab's (§6.4).
+- **Redis: one backend per DB.** `SelectDB` swaps a backend's client, so
+  two calls on different DBs at once would race; the server caches a
+  backend per connection and DB (`name/db`) and opens it with
+  `SelectDB` when the DB is not the URL's. A cluster connection whose
+  URL names a DB (a config warning, not an error) uses DB 0, as the TUI
+  does; only an explicit `db` other than 0 is refused.
+- **Kafka reads** stop at the high watermarks of when they started, the
+  Messages tab's bounded read, so a call ends by itself. `newest` alone
+  is refused (it reads only future messages); the default start is
+  `newest-10`. Messages come back by partition, then offset. A read that
+  finds nothing before its 15 s timeout fails rather than returning an
+  empty list that looks like an empty topic.
+- **Side effects the flags miss.** The console policy refuses by
+  `COMMAND` flags, and `PUBLISH` / `SPUBLISH` are flagged `pubsub`, not
+  write: on a read-only TUI connection they run (a deliberate console
+  action). An agent publishing into live subscribers is not "read", so
+  lode mcp refuses them by name, with the read-only script variants
+  (`EVAL_RO`, `EVALSHA_RO`, `FCALL_RO`, which may publish) and `SCRIPT`
+  (`SCRIPT LOAD` caches a script). Found by the second review of #54.
+- **Kafka samples are shared between partitions.** A first version
+  returned the first `limit` records to arrive, so `newest-10` on a
+  12-partition topic could come from one or two partitions and still
+  look like "the newest". Now the read resolves the start (`Resolve`),
+  splits the limit evenly over the partitions that have messages (what
+  one cannot use goes to the others), and reads exactly those ranges
+  (`ConsumeSpec.Offsets` / `Until`): the newest of each for `newest-N`,
+  the first after the position otherwise. This also bounds the read to
+  `limit` records, so nothing is read and dropped.
+- **Nested replies** (`XREAD`, a script returning a set) are trimmed at
+  any depth, not only at the top level.
+- **Wide rows**: each value of a row gets a share of the result limit
+  (between 256 bytes and 4 KiB), so one row of many long values still
+  fits; the DDL says `ddl_truncated` when cut.
+- **The statement check, tightened** (second review of #54; it also
+  serves the TUI's prod confirmation, §7.2). `MayWrite` and
+  `ChangesSession` now see a function name that is quoted
+  (`"pg_terminate_backend"(1)`, `` `GET_LOCK`(…) ``) or followed by a
+  comment before its parenthesis, count Postgres `U&"…"` calls as
+  unknown (may write), and treat text with several statements as may
+  write. Built-ins that run SQL given as text (`query_to_xml`,
+  `ts_stat`, `ts_rewrite`) and every `dblink…` function (its own
+  connection is not read-only) count as side effects: the check cannot
+  see into the text, and the read-only session does not stop
+  `pg_terminate_backend` or a dblink connection. MySQL / MariaDB now
+  force `multiStatements` off for every connection, as §6.4 already
+  said; a URL turning it on could run `SET SESSION
+  transaction_read_only = 0; DELETE …` in one call. **Not covered**:
+  the lexer assumes default string handling, so with MySQL
+  `NO_BACKSLASH_ESCAPES` / `ANSI_QUOTES` or Postgres
+  `standard_conforming_strings = off` a string such as `'a\'` can hide a
+  call; user-defined functions stay undetected. The read-only session is
+  still the protection against writes.
+- **Values.** SQL JSON columns come back as text, not embedded JSON
+  (the export's conversion lives in the TUI package, and agents read the
+  text fine); RESP3 maps are `[key, value]` pairs, since keys need not be
+  strings; a Redis error reply (`WRONGTYPE …`) is a tool error. SQL
+  integers beyond ±2^53 (snowflake ids) are text: a client that decodes
+  JSON numbers as floats would change their last digits, and an agent
+  would then query a wrong id.
+- **Backend cache.** Backends open on first use, one lock per key, so a
+  keychain prompt for one connection does not hold up calls to another;
+  a failed open is not cached, and a call waiting for another's open
+  gives up when its own context ends. A backend dropped by a check while
+  it was being opened is closed by its opener, and calls that waited for
+  it open afresh rather than fail; dropping never waits for an open (a
+  keychain prompt) to finish. `check_connection` reads the secrets again
+  (`Checker.Check`) and closes the backends of a connection whose secret
+  changed, as the TUI resets its workspaces (§4).
+- **The debug log** records tool, connection, time and failure, not the
+  error text: a server error can quote the statement (`syntax error at or
+  near "…"`) or a key, which §8 keeps out of the log.
+- **Config** is read once at start; after editing it the client
+  reconnects the server (`/mcp` in Claude Code). `cli.Fatal` (was
+  `fatal`) is exported so `main` refuses an unusable file before serving.

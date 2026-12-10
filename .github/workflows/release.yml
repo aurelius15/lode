@@ -94,5 +94,9 @@ jobs:
     needs: goreleaser
     if: ${{ !contains(github.ref_name, '-') }}
     uses: ./.github/workflows/tap.yml
+    # Without it the called job's secrets context is empty, its
+    # environment's HOMEBREW_TAP_DEPLOY_KEY included (v0.6.0's tap job
+    # failed so). tap.yml is this repository's own workflow at this ref.
+    secrets: inherit
     with:
       tag: ${{ github.ref_name }}

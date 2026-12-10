@@ -51,6 +51,16 @@ var Commands = []Doc{
 			"check fails or a name is unknown.",
 	},
 	{
+		Synopsis: "lode mcp [<name>...]",
+		Summary:  "serve connections to coding agents over MCP, read-only",
+		Detail: "Runs a Model Context Protocol server on standard input and output for coding " +
+			"agents such as Claude Code (claude mcp add lode -- lode mcp). Its tools list schemas " +
+			"and tables, run read-only SQL, scan and read Redis keys, run Redis commands that " +
+			"cannot write, and read Kafka topics, messages, groups and brokers. It serves the " +
+			"named connections, or every connection except env: prod ones when none is named. " +
+			"Every connection is read-only here whatever its readonly: says; see AGENTS.",
+	},
+	{
 		Synopsis: "lode config path | edit",
 		Summary:  "print the config path / open it in $EDITOR",
 		Detail: "path prints the config file's path. edit creates the file from a commented " +

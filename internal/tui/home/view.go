@@ -10,6 +10,7 @@ import (
 	"github.com/aurelius15/lode/internal/config"
 	"github.com/aurelius15/lode/internal/secret"
 	"github.com/aurelius15/lode/internal/tui/components"
+	"github.com/aurelius15/lode/internal/tui/keys"
 	"github.com/aurelius15/lode/internal/tui/status"
 )
 
@@ -396,6 +397,7 @@ func HelpSections() []components.HelpSection {
 			{Key: "v", Desc: "toggle side panel"},
 		}},
 		{Title: "General", Keys: []components.Hint{
+			components.HintFor(keys.Switch),
 			{Key: "?", Desc: "toggle help"},
 			{Key: "q / ctrl+c", Desc: "quit"},
 		}},
