@@ -106,7 +106,7 @@ func (c *Config) parse(data []byte) {
 		return
 	}
 	for _, k := range unknownKeys(top, knownTopLevel) {
-		c.addFile(SeverityWarning, "unknown key %q", k)
+		c.addFile(SeverityWarning, "%s", unknownKeyMsg(k, knownTopLevel))
 	}
 	c.parseDefaults(top["defaults"])
 
@@ -150,7 +150,7 @@ func (c *Config) parseDefaults(raw any) {
 		return
 	}
 	for _, k := range unknownKeys(m, DefaultsKeys) {
-		c.addFile(SeverityWarning, "defaults: unknown key %q", k)
+		c.addFile(SeverityWarning, "defaults: %s", unknownKeyMsg(k, DefaultsKeys))
 	}
 	var d Defaults
 	if err := remarshal(m, &d); err != nil {
@@ -247,11 +247,11 @@ func (c *Config) parseConnection(idx, line int, raw any) Connection {
 		add(SeverityError, "name may only contain letters, digits, '.', '_' and '-'")
 	}
 	for _, k := range unknownKeys(m, knownConnection) {
-		add(SeverityWarning, "unknown key %q", k)
+		add(SeverityWarning, "%s", unknownKeyMsg(k, knownConnection))
 	}
 	if s, ok := m["sasl"].(map[string]any); ok {
 		for _, k := range unknownKeys(s, knownSASL) {
-			add(SeverityWarning, "sasl: unknown key %q", k)
+			add(SeverityWarning, "sasl: %s", unknownKeyMsg(k, knownSASL))
 		}
 	}
 
@@ -456,6 +456,78 @@ func notFor(conn *Connection, m map[string]any, add addFunc, keys ...string) {
 			add(SeverityWarning, "%s is not used by type %s", k, conn.Type)
 		}
 	}
+}
+
+// unknownKeyMsg describes an unknown key, naming the closest known key when
+// the two are close enough that key is most likely a typo.
+func unknownKeyMsg(key string, known []string) string {
+	if s := suggestKey(key, known); s != "" {
+		return fmt.Sprintf("unknown key %q; did you mean %q?", key, s)
+	}
+	return fmt.Sprintf("unknown key %q", key)
+}
+
+// suggestKey returns the known key closest to key, or "" when none is close
+// enough to be worth offering. Keys are compared in lower case, so a
+// capitalised typo still matches, and a key counts as a likely typo within one
+// edit when it has at most four characters, or two edits when it is longer.
+// Ties keep the first candidate in known, which is a fixed order, so the
+// message is stable.
+func suggestKey(key string, known []string) string {
+	lower := strings.ToLower(key)
+	n := len([]rune(lower))
+	maxDist := 2
+	if n <= 4 {
+		maxDist = 1
+	}
+	best, bestDist := "", 0
+	for _, k := range known {
+		cand := strings.ToLower(k)
+		// A difference in length already costs that many edits on its own, so
+		// a candidate that is far longer or shorter needs no measuring. This
+		// keeps the check cheap however long the unknown key is.
+		if gap := n - len([]rune(cand)); gap > maxDist || -gap > maxDist {
+			continue
+		}
+		d := editDistance(lower, cand)
+		if d > maxDist {
+			continue
+		}
+		if best == "" || d < bestDist {
+			best, bestDist = k, d
+		}
+	}
+	return best
+}
+
+// editDistance is the optimal string alignment distance between a and b:
+// Levenshtein, plus swapping two neighbouring characters as a single edit, so
+// that "passowrd" is one edit from "password" rather than two. Runes are
+// counted so that non-ASCII keys are not over-penalised.
+func editDistance(a, b string) int {
+	ar, br := []rune(a), []rune(b)
+	// Three rows: a transposition reads the row before last.
+	prev2 := make([]int, len(br)+1)
+	prev := make([]int, len(br)+1)
+	curr := make([]int, len(br)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ar); i++ {
+		curr[0] = i
+		for j := 1; j <= len(br); j++ {
+			cost := 1
+			if ar[i-1] == br[j-1] {
+				cost = 0
+			}
+			curr[j] = min(prev[j]+1, curr[j-1]+1, prev[j-1]+cost)
+			if i > 1 && j > 1 && ar[i-1] == br[j-2] && ar[i-2] == br[j-1] {
+				curr[j] = min(curr[j], prev2[j-2]+1)
+			}
+		}
+		prev2, prev, curr = prev, curr, prev2
+	}
+	return prev[len(br)]
 }
 
 func unknownKeys(m map[string]any, known []string) []string {

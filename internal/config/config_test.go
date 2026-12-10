@@ -408,6 +408,7 @@ func TestDuplicateNamesStayDistinct(t *testing.T) {
 func TestWarnings(t *testing.T) {
 	c := parse(t, `
 colour: red
+conections: []
 defaults:
   timeot: 3s
 connections:
@@ -436,17 +437,22 @@ connections:
       mechanism: plain
       username: u
       password: env:P
+      regoin: eu-west-1
 `)
 	for _, want := range []string{
+		// An unknown key names the closest known one, in each of the four
+		// scopes that report unknown keys.
 		`warning: unknown key "colour"`,
-		`warning: defaults: unknown key "timeot"`,
+		`warning: unknown key "conections"; did you mean "connections"?`,
+		`warning: defaults: unknown key "timeot"; did you mean "timeout"?`,
 		"warning: plain: plain-text password",
-		`warning: plain: unknown key "pasword"`,
+		`warning: plain: unknown key "pasword"; did you mean "password"?`,
 		"warning: inurl: plain-text password in url",
 		"warning: clusterdb: cluster mode always uses DB 0",
 		"warning: msk: aws-msk-iam requires tls: true",
 		"warning: plainsasl: url is not used by type kafka",
 		"warning: plainsasl: sasl plain without tls",
+		`warning: plainsasl: sasl: unknown key "regoin"; did you mean "region"?`,
 	} {
 		requireProblem(t, c, want)
 	}
@@ -668,5 +674,72 @@ connections:
 
 	if same := pg.WithUser(""); same.URL != pg.URL || same.Username != pg.Username {
 		t.Errorf("empty user changed the connection: %+v", same)
+	}
+}
+
+func TestSuggestKey(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		key   string
+		known []string
+		want  string
+	}{
+		{"one edit in a connection key", "pasword", knownConnection, "password"},
+		{"transposed letters", "passowrd", knownConnection, "password"},
+		{"one edit in a defaults key", "timout", DefaultsKeys, "timeout"},
+		{"transposed letters in a defaults key", "timeot", DefaultsKeys, "timeout"},
+		{"singular top-level key", "default", knownTopLevel, "defaults"},
+		{"singular connections key", "connection", knownTopLevel, "connections"},
+		{"a separator too many", "read_only", knownConnection, "readonly"},
+		{"capitalised key", "Password", knownConnection, "password"},
+		{"exact match is its own suggestion", "password", knownConnection, "password"},
+		{"unrelated key suggests nothing", "colour", knownTopLevel, ""},
+		{"anchor holder suggests nothing", "x-common", knownTopLevel, ""},
+		{"short unrelated key suggests nothing", "host", knownConnection, ""},
+		{"too far to be a typo", "brokerz_list_v2", knownConnection, ""},
+		{"a short key allows only one edit", "pass", knownConnection, ""},
+		{"a transposition is one edit even when short", "sals", knownConnection, "sasl"},
+		{"a long key allows two edits", "mechansm", knownSASL, "mechanism"},
+		{"empty candidate list", "whatever", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := suggestKey(tc.key, tc.known); got != tc.want {
+				t.Errorf("suggestKey(%q) = %q, want %q", tc.key, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestUnknownKeyMsg(t *testing.T) {
+	got := unknownKeyMsg("pasword", knownConnection)
+	if want := `unknown key "pasword"; did you mean "password"?`; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	got = unknownKeyMsg("colour", knownTopLevel)
+	if want := `unknown key "colour"`; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestEditDistance(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want int
+	}{
+		{"", "", 0},
+		{"", "abc", 3},
+		{"abc", "", 3},
+		{"password", "password", 0},
+		{"pasword", "password", 1},
+		// Two neighbouring letters swapped is one edit, not two.
+		{"ab", "ba", 1},
+		{"usernmae", "username", 1},
+		{"passowrd", "password", 1},
+		{"kitten", "sitting", 3},
+		{"héllo", "hello", 1},
+	} {
+		if got := editDistance(tc.a, tc.b); got != tc.want {
+			t.Errorf("editDistance(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
+		}
 	}
 }
