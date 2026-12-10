@@ -340,6 +340,9 @@ type Problem struct {
 	Conn     string
 	Line     int
 	Msg      string
+	// Index is the Connection.Index of the entry the problem is about,
+	// -1 for problems of the file itself.
+	Index int
 }
 
 func (p Problem) String() string {
@@ -382,6 +385,28 @@ func (c *Config) ProblemsFor(name string) []Problem {
 		}
 	}
 	return out
+}
+
+// ProblemsOf returns the problems of one entry, by its position in the
+// file: exactly its own, also when another entry shares its name (an
+// invalid duplicate keeps it) or it was renamed name#n.
+func (c *Config) ProblemsOf(conn *Connection) []Problem {
+	var out []Problem
+	for _, p := range c.Problems {
+		if p.Index == conn.Index {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// ServedOverMCP reports whether `lode mcp` may serve conn, an entry of c
+// (SPEC §7.4): it says mcp: true and its name resolves to it, so an
+// invalid duplicate, which keeps its name, cannot stand in for another
+// entry.
+func (c *Config) ServedOverMCP(conn *Connection) bool {
+	owner, ok := c.Lookup(conn.Name)
+	return conn.MCP && ok && owner == conn
 }
 
 // FileProblems returns the problems not attached to a connection.

@@ -243,6 +243,62 @@ connections:
 	}
 }
 
+// TestProblemsOfAndServedOverMCP: problems belong to an entry by its
+// position, also when entries share a name and every line is 0
+// (connections: is an alias); only the entry a name resolves to may be
+// served over MCP.
+func TestProblemsOfAndServedOverMCP(t *testing.T) {
+	c := parse(t, `
+x-list: &list
+  - name: db
+    type: redis
+    url: redis://localhost:6379
+    mcp: true
+  - name: db
+    type: redis
+    env: production
+    mcp: true
+  - name: other
+    type: redis
+    url: redis://localhost:6379
+    mcp: true
+  - name: other
+    type: redis
+    url: redis://localhost:6380
+    mcp: true
+connections: *list
+`)
+	if len(c.Connections) != 4 {
+		t.Fatalf("connections = %d, want 4", len(c.Connections))
+	}
+	first, invalidDup, other, renamed := &c.Connections[0], &c.Connections[1], &c.Connections[2], &c.Connections[3]
+	if invalidDup.Name != "db" || renamed.Name != "other#4" {
+		t.Fatalf("names = %q, %q", invalidDup.Name, renamed.Name)
+	}
+	if p := c.ProblemsOf(first); len(p) != 0 {
+		t.Errorf("db: problems %v, want none (the duplicate's are its own)", p)
+	}
+	if p := c.ProblemsOf(invalidDup); len(p) != 2 {
+		t.Errorf("invalid db: problems %v, want env and url", p)
+	}
+	if p := c.ProblemsOf(renamed); len(p) != 1 || p[0].Msg != "duplicate connection name" {
+		t.Errorf("other#4: problems %v, want the duplicate error", p)
+	}
+	for _, tc := range []struct {
+		conn *Connection
+		want bool
+	}{{first, true}, {invalidDup, false}, {other, true}, {renamed, true}} {
+		if got := c.ServedOverMCP(tc.conn); got != tc.want {
+			t.Errorf("ServedOverMCP(%s at %d) = %v, want %v", tc.conn.Name, tc.conn.Index, got, tc.want)
+		}
+	}
+	for _, p := range c.FileProblems() {
+		if p.Index != -1 {
+			t.Errorf("file problem %q has index %d", p.Msg, p.Index)
+		}
+	}
+}
+
 func TestDefaultsApplied(t *testing.T) {
 	c := parse(t, "connections:\n  - name: r\n    type: redis\n    url: redis://localhost:6379\n")
 	requireNoProblems(t, c)

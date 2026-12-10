@@ -78,7 +78,7 @@ func defaultDefaults() Defaults {
 }
 
 func (c *Config) addFile(sev Severity, format string, args ...any) {
-	c.Problems = append(c.Problems, Problem{Severity: sev, Msg: fmt.Sprintf(format, args...)})
+	c.Problems = append(c.Problems, Problem{Severity: sev, Msg: fmt.Sprintf(format, args...), Index: -1})
 }
 
 var knownTopLevel = []string{"defaults", "connections"}
@@ -128,7 +128,7 @@ func (c *Config) parse(data []byte) {
 		conn := c.parseConnection(i, line, item)
 		if conn.Valid && seen[conn.Name] {
 			c.Problems = append(c.Problems, Problem{Severity: SeverityError, Conn: conn.Name, Line: line,
-				Msg: "duplicate connection name"})
+				Msg: "duplicate connection name", Index: i})
 			conn.Valid = false
 			// Keep both entries listed but distinguishable.
 			conn.Name = fmt.Sprintf("%s#%d", conn.Name, i+1)
@@ -207,7 +207,7 @@ func (c *Config) parseConnection(idx, line int, raw any) Connection {
 		if name == "" {
 			name = label
 		}
-		c.Problems = append(c.Problems, Problem{Severity: sev, Conn: name, Line: line, Msg: fmt.Sprintf(format, args...)})
+		c.Problems = append(c.Problems, Problem{Severity: sev, Conn: name, Line: line, Msg: fmt.Sprintf(format, args...), Index: idx})
 		if sev == SeverityError {
 			conn.Valid = false
 		}

@@ -29,9 +29,9 @@ import (
 )
 
 // testConfig has a connection of every kind, a writable one and an
-// invalid one, all with mcp: true; a prod one with mcp: true; and three
-// that are not served: a prod one and a dev one without the key, and one
-// with mcp: false. Passwords come from env: sources only.
+// invalid one, all with mcp: true; a writable prod one with mcp: true;
+// and three that are not served: a prod one and a dev one without the
+// key, and one with mcp: false. Passwords come from env: sources only.
 const testConfig = `defaults:
   query_row_limit: 50
 connections:
@@ -50,6 +50,7 @@ connections:
     type: postgres
     url: postgres://app@localhost:5432/app
     env: prod
+    readonly: false
     mcp: true
   - name: pg-unmarked
     type: postgres
@@ -1080,15 +1081,18 @@ func TestCacheRetriesDroppedSlot(t *testing.T) {
 }
 
 // TestListConnectionsOwnProblems: a served connection lists only its own
-// entry's problems, not those of an invalid entry that shares its name.
+// entry's problems, not those of an invalid entry that shares its name,
+// also when every entry's line is 0 (connections: is an alias).
 func TestListConnectionsOwnProblems(t *testing.T) {
-	cfg := config.Parse("c.yaml", []byte(`connections:
+	cfg := config.Parse("c.yaml", []byte(`x-list: &list
   - name: db
     type: redis
     url: redis://localhost:6379
     mcp: true
   - name: db
     type: redis
+    env: production
+connections: *list
 `))
 	srv, err := New(Options{Config: cfg})
 	if err != nil {

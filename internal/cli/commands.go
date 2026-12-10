@@ -37,7 +37,7 @@ func Ls(w, errw io.Writer, cfg *config.Config) int {
 	fmt.Fprintln(tw, "NAME\tTYPE\tENV\tREADONLY\tMCP")
 	for i := range cfg.Connections {
 		c := &cfg.Connections[i]
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", c.Name, typeLabel(c), envLabel(c.Env), yesNo(c.IsReadOnly()), yesNo(c.MCP))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", c.Name, typeLabel(c), envLabel(c.Env), yesNo(c.IsReadOnly()), yesNo(cfg.ServedOverMCP(c)))
 	}
 	_ = tw.Flush()
 	return ExitOK

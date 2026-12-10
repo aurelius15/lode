@@ -2475,10 +2475,13 @@ above).
   then listed invalid, as invalid connections are) and when it comes
   from a merge key written before the entry's own keys.
 - **Duplicate names.** The loader renames only valid duplicates
-  (`name#n`); an invalid one keeps the name. The server serves only the
-  entry a name resolves to and lists only that entry's problems (by
-  line), so an entry with `mcp: true` cannot stand in for, or carry the
-  problems of, another of the same name.
+  (`name#n`); an invalid one keeps the name. `Config.ServedOverMCP`
+  serves only the entry a name resolves to (and `lode ls` asks it too),
+  and the server lists an entry's problems by its position
+  (`Problem.Index`, `Config.ProblemsOf`), not its name or line (lines
+  are 0 when `connections:` is an alias, and shared in flow style). So
+  an entry with `mcp: true` cannot stand in for, or carry the problems
+  of, another of the same name, and a renamed `name#n` keeps its own.
 - **`lode ls` shows it** in an `MCP` column, so what an agent can reach
   can be checked without starting a server. The picker does not show it
   and the TUI ignores it: a change of `mcp:` alone does not reset an

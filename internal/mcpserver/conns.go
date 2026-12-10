@@ -39,7 +39,7 @@ func (s *Server) addConnectionTools() {
 			out := listConnectionsOut{Connections: []connectionOut{}}
 			for _, c := range s.conns {
 				co := connectionOut{Name: c.Name, Type: string(c.Type), Env: string(c.Env), Valid: c.Valid}
-				for _, p := range s.problemsOf(c) {
+				for _, p := range s.opts.Config.ProblemsOf(c) {
 					co.Problems = append(co.Problems, p.Severity.String()+": "+p.Msg)
 				}
 				out.Connections = append(out.Connections, co)

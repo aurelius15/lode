@@ -63,6 +63,18 @@ func TestRunErrors(t *testing.T) {
 	}
 }
 
+func TestWarnNoneServed(t *testing.T) {
+	var b bytes.Buffer
+	warnNoneServed(&b, []string{"db"})
+	if b.Len() != 0 {
+		t.Errorf("warned with a connection served: %q", b.String())
+	}
+	warnNoneServed(&b, nil)
+	if !strings.Contains(b.String(), "warning: no connection has mcp: true") {
+		t.Errorf("stderr = %q", b.String())
+	}
+}
+
 // TestRunMCPNotOptedIn: lode mcp refuses to serve a named connection
 // without mcp: true, before serving.
 func TestRunMCPNotOptedIn(t *testing.T) {
