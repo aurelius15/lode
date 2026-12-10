@@ -17,12 +17,12 @@ const Template = `# lode configuration — see https://github.com/aurelius15/lod
 #   cmd:<shell command>            stdout of a command, e.g. cmd:op read op://vault/item/password
 
 defaults:
-  query_row_limit: 1000
-  timeout: 5s
-  refresh: 3s
-  kafka_buffer: 5000              # messages kept by the Kafka Messages tab
-  redis_scan_limit: 10000         # keys one Redis Keys search loads before asking
-  redis_separator: ":"            # groups Redis keys in the tree view
+  query_row_limit: 1000           # rows a Query result keeps
+  timeout: 5s                     # connecting and every request (not Query statements)
+  refresh: 3s                     # Activity / Groups / Brokers auto-refresh
+  kafka_buffer: 5000              # messages kept by the Kafka Messages tab (max 100,000)
+  redis_scan_limit: 10000         # keys one Redis Keys search loads before asking (max 1,000,000)
+  redis_separator: ":"            # groups Redis keys in the tree view (up to 8 characters)
 
 connections:
   # - name: local-postgres

@@ -83,7 +83,9 @@ func (c *Config) addFile(sev Severity, format string, args ...any) {
 
 var knownTopLevel = []string{"defaults", "connections"}
 
-var knownDefaults = []string{"query_row_limit", "timeout", "refresh", "kafka_buffer", "redis_scan_limit", "redis_separator"}
+// DefaultsKeys lists every key of the defaults mapping (SPEC §4), in the
+// order the template and the man page use.
+var DefaultsKeys = []string{"query_row_limit", "timeout", "refresh", "kafka_buffer", "redis_scan_limit", "redis_separator"}
 
 var knownConnection = []string{"name", "type", "url", "username", "password", "env", "readonly", "mode", "brokers", "tls", "sasl"}
 
@@ -147,7 +149,7 @@ func (c *Config) parseDefaults(raw any) {
 		c.addFile(SeverityError, "defaults must be a mapping")
 		return
 	}
-	for _, k := range unknownKeys(m, knownDefaults) {
+	for _, k := range unknownKeys(m, DefaultsKeys) {
 		c.addFile(SeverityWarning, "defaults: unknown key %q", k)
 	}
 	var d Defaults

@@ -45,6 +45,10 @@ func TestManPage(t *testing.T) {
 	for _, ty := range config.Types {
 		want = append(want, string(ty))
 	}
+	// Every defaults key is documented, so a new one cannot go unlisted.
+	for _, k := range config.DefaultsKeys {
+		want = append(want, bold(k))
+	}
 	for _, c := range Commands {
 		want = append(want, esc(c.Detail))
 	}
