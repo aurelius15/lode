@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -799,4 +801,42 @@ type closer struct{ closed atomic.Bool }
 func (c *closer) Close() error {
 	c.closed.Store(true)
 	return nil
+}
+
+// TestResultsFitInline: big results stay under the 50,000 characters
+// past which Claude Code saves a tool result to a file instead of showing
+// it to the model.
+func TestResultsFitInline(t *testing.T) {
+	h := newHarness(t)
+	rows := make([][]any, 1000)
+	for i := range rows {
+		rows[i] = []any{int64(i), strings.Repeat("v", 300)}
+	}
+	h.sql.SetQuery(func(string, int) (*sqldb.QueryResult, error) {
+		return &sqldb.QueryResult{ResultSet: sqldb.ResultSet{
+			Fields: []sqldb.Field{{Name: "id", Type: "INT8"}, {Name: "s", Type: "TEXT"}}, Rows: rows,
+		}, RowsAffected: -1}, nil
+	})
+	for i := range 1000 {
+		ok(t, h.redis.Set(fmt.Sprintf("%s:%04d", strings.Repeat("k", 150), i), "v"))
+	}
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"sql_query", map[string]any{"connection": "pg-local", "statement": "select * from big", "limit": 1000}},
+		{"redis_scan", map[string]any{"connection": "cache", "limit": 1000}},
+	} {
+		res, err := h.cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+		if err != nil || res.IsError {
+			t.Fatalf("%s: %v %+v", tc.tool, err, res)
+		}
+		text := res.Content[0].(*mcp.TextContent).Text
+		if n := utf8.RuneCountInString(text); n >= 50_000 {
+			t.Errorf("%s: %d characters, want under 50,000", tc.tool, n)
+		}
+		if !strings.Contains(text, `"truncated":true`) && !strings.Contains(text, `"complete":false`) {
+			t.Errorf("%s: a cut result does not say so", tc.tool)
+		}
+	}
 }

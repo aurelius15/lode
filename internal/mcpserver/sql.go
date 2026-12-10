@@ -158,15 +158,17 @@ func (s *Server) addSQLTools() {
 				return listTablesOut{}, timeoutErr(ctx, err, s.timeout)
 			}
 			out := listTablesOut{Schema: ns, Tables: []tableOut{}}
+			var b budget
 			for _, t := range ts {
 				if !matches(t.Name, in.Filter) {
 					continue
 				}
-				if len(out.Tables) == maxListItems {
+				to := table(t)
+				if len(out.Tables) == maxListItems || !b.fits(to) {
 					out.Truncated = true
 					break
 				}
-				out.Tables = append(out.Tables, table(t))
+				out.Tables = append(out.Tables, to)
 			}
 			return out, nil
 		})

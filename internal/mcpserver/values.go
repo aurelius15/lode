@@ -14,14 +14,16 @@ import (
 )
 
 // Result limits (SPEC §7.4): an agent reads results into its context, so
-// a tool returns a bounded sample and says when there is more.
+// a tool returns a bounded sample and says when there is more. Claude Code
+// keeps a text result over 50,000 characters out of the conversation (it
+// saves it to a file), so a result stays well under that.
 const (
 	// maxValueBytes caps one value: a SQL cell, a Redis value or item, a
 	// Kafka key, value or header.
 	maxValueBytes = 4 << 10
-	// maxResultBytes caps the rows, keys, items or messages of one
-	// result (their JSON size).
-	maxResultBytes = 64 << 10
+	// maxResultBytes caps the rows, keys, items, messages or list entries
+	// of one result (their JSON size).
+	maxResultBytes = 32 << 10
 	// maxListItems caps listings (tables, topics, groups).
 	maxListItems = 1000
 )

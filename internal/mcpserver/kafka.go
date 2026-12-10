@@ -73,6 +73,7 @@ type describeTopicOut struct {
 	Partitions  []partitionOut `json:"partitions"`
 	Configs     []configOut    `json:"configs,omitempty" jsonschema:"settings that differ from Kafka's defaults"`
 	ConfigError string         `json:"config_error,omitempty"`
+	Truncated   bool           `json:"truncated,omitempty" jsonschema:"more partitions exist than listed"`
 }
 
 type readIn struct {
@@ -159,6 +160,7 @@ type describeGroupOut struct {
 	Protocol   string              `json:"protocol,omitempty" jsonschema:"partition assignor"`
 	Members    []memberOut         `json:"members"`
 	Partitions []groupPartitionOut `json:"partitions"`
+	Truncated  bool                `json:"truncated,omitempty" jsonschema:"more partitions exist than listed"`
 }
 
 type brokerOut struct {
@@ -200,15 +202,17 @@ func (s *Server) addKafkaTools() {
 				return topicsOut{}, timeoutErr(ctx, err, s.timeout)
 			}
 			out := topicsOut{Topics: []topicOut{}}
+			var b budget
 			for _, t := range ts {
 				if !matches(t.Name, in.Filter) {
 					continue
 				}
-				if len(out.Topics) == maxListItems {
+				to := topic(t)
+				if len(out.Topics) == maxListItems || !b.fits(to) {
 					out.Truncated = true
 					break
 				}
-				out.Topics = append(out.Topics, topic(t))
+				out.Topics = append(out.Topics, to)
 			}
 			return out, nil
 		})
@@ -228,11 +232,17 @@ func (s *Server) addKafkaTools() {
 				return describeTopicOut{}, timeoutErr(ctx, err, s.timeout)
 			}
 			out := describeTopicOut{Topic: topic(d.Topic), Partitions: []partitionOut{}, ConfigError: errText(d.ConfigErr)}
+			var b budget
 			for _, p := range d.Partitions {
-				out.Partitions = append(out.Partitions, partitionOut{
+				po := partitionOut{
 					ID: p.ID, Leader: p.Leader, Replicas: p.Replicas, ISR: p.ISR, Offline: p.Offline,
 					Low: known(p.Low), High: known(p.High), Error: errText(p.Err),
-				})
+				}
+				if !b.fits(po) {
+					out.Truncated = true
+					break
+				}
+				out.Partitions = append(out.Partitions, po)
 			}
 			for _, c := range d.Configs {
 				co := configOut{Name: c.Name, Sensitive: c.Sensitive, Source: c.Source}
@@ -282,15 +292,17 @@ func (s *Server) addKafkaTools() {
 				return groupsOut{}, timeoutErr(ctx, err, s.timeout)
 			}
 			out := groupsOut{Groups: []groupOut{}}
+			var b budget
 			for _, g := range gs {
 				if !matches(g.ID, in.Filter) {
 					continue
 				}
-				if len(out.Groups) == maxListItems {
+				gr := group(g)
+				if len(out.Groups) == maxListItems || !b.fits(gr) {
 					out.Truncated = true
 					break
 				}
-				out.Groups = append(out.Groups, group(g))
+				out.Groups = append(out.Groups, gr)
 			}
 			return out, nil
 		})
@@ -325,11 +337,20 @@ func (s *Server) addKafkaTools() {
 				}
 				out.Members = append(out.Members, mo)
 			}
+			var b budget
+			for _, m := range out.Members {
+				b.fits(m)
+			}
 			for _, p := range d.Partitions {
-				out.Partitions = append(out.Partitions, groupPartitionOut{
+				po := groupPartitionOut{
 					Topic: p.Topic, Partition: p.Partition,
 					Committed: known(p.Committed), End: known(p.End), Lag: known(p.Lag),
-				})
+				}
+				if !b.fits(po) {
+					out.Truncated = true
+					break
+				}
+				out.Partitions = append(out.Partitions, po)
 			}
 			return out, nil
 		})

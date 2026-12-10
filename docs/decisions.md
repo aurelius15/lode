@@ -2335,12 +2335,22 @@ say what it does; this records why.
   tabs are. Big keys (a long walk of the keyspace), client and latency
   listings, Kafka's offset-reset dry run (a step towards a write) and
   produce are left out.
-- **Limits.** Claude Code warns when a tool result passes 10,000 tokens
-  and cuts it at `MAX_MCP_OUTPUT_TOKENS` (25,000 by default). 64 KiB of
-  JSON rows and 4 KiB per value stay well under, with room for the
-  columns and flags; the SDK sends the result twice (`structuredContent`
-  and the same JSON as text), and clients read one. The row, key, item
-  and message counts are a sample an agent can ask to grow up to a cap.
+- **Limits.** Claude Code's MCP docs (checked December 2026): a tool
+  result over 10,000 tokens shows a warning; one over
+  `MAX_MCP_OUTPUT_TOKENS` (25,000 by default), or any text result over
+  50,000 characters, is saved to a file in the session and replaced in
+  the conversation by a reference to it. The model then has to read the
+  file, so a result should stay under 50,000 characters. 32 KiB of JSON
+  for a result's rows, keys, items, messages or list entries, and 4 KiB
+  per value, leave room for the columns and flags; listings stop at
+  1,000 entries or the 32 KiB, whichever comes first
+  (`TestResultsFitInline`). The SDK sends the result twice
+  (`structuredContent` and the same JSON as text), and clients read
+  one. The row, key, item and message counts are a sample an agent can
+  ask to grow up to a cap.
+- **`readOnlyHint`** on every tool is accurate, and Claude Code uses it to
+  run read-only calls in parallel; it does not affect permission
+  prompts, so users still allow the tools in their own settings.
   `sql_query` has a 30 s timeout because nobody is there to press
   ctrl+c; the cancellation path is the Query tab's (§6.4).
 - **Redis: one backend per DB.** `SelectDB` swaps a backend's client, so

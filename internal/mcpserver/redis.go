@@ -188,7 +188,8 @@ type slowEntryOut struct {
 }
 
 type slowLogOut struct {
-	Entries []slowEntryOut `json:"entries"`
+	Entries   []slowEntryOut `json:"entries"`
+	Truncated bool           `json:"truncated,omitempty" jsonschema:"more entries exist than listed"`
 }
 
 func (s *Server) addRedisTools() {
@@ -219,11 +220,17 @@ func (s *Server) addRedisTools() {
 			if err != nil {
 				return scanOut{}, timeoutErr(mctx, err, s.timeout)
 			}
+			var b budget
 			for _, m := range metas {
 				k := keyOut{Key: m.Key, Type: m.Type, SizeBytes: known(m.Size), Error: errText(m.Err)}
+				k.Key, _ = capText(k.Key)
 				if m.TTL != redis.NoTTL && m.TTL >= 0 {
 					ms := m.TTL.Milliseconds()
 					k.TTLMs = &ms
+				}
+				if !b.fits(k) {
+					out.Complete = false
+					break
 				}
 				out.Keys = append(out.Keys, k)
 			}
@@ -324,15 +331,21 @@ func (s *Server) addRedisTools() {
 				return slowLogOut{}, timeoutErr(ctx, err, s.timeout)
 			}
 			out := slowLogOut{Entries: []slowEntryOut{}}
+			var b budget
 			for _, e := range es {
 				args := make([]string, len(e.Args))
 				for i, a := range e.Args {
 					args[i], _ = bytesText([]byte(a))
 				}
-				out.Entries = append(out.Entries, slowEntryOut{
+				se := slowEntryOut{
 					Node: e.Node, ID: e.ID, Time: e.Time.UTC().Format(time.RFC3339), DurationUs: e.Duration.Microseconds(),
 					Args: args, ClientAddr: e.ClientAddr, ClientName: e.ClientName,
-				})
+				}
+				if !b.fits(se) {
+					out.Truncated = true
+					break
+				}
+				out.Entries = append(out.Entries, se)
 			}
 			return out, nil
 		})
