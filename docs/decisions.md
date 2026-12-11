@@ -2760,10 +2760,12 @@ what they do; this records why.
   `start` sets the range, the read timeout bounds it, and `scanned`
   says how much was read.
 - **The input** is the message as the tool returns it, uncut, with the
-  value parsed when it is one JSON value (numbers kept exact, as
+  value parsed when it is one JSON value in UTF-8 (numbers kept exact, as
   `json.Number`), so `.value.status` works on JSON messages and a big id
   compares exactly; a key, value or header that is not UTF-8 is base64
-  with `*_encoding`, as in results. The key stays text (a numeric key is
+  with `*_encoding`, as in results, also when it would otherwise be JSON
+  (`json.Valid` accepts Latin-1 inside strings, and decoding would turn
+  it into U+FFFD; found by the review). The key stays text (a numeric key is
   not turned into a number); headers stay a list of `{key, value}`, as
   names may repeat, and `from_entries` reads them by name.
 - **`count_by`** runs on each message that matches, or on each output of
@@ -2771,10 +2773,16 @@ what they do; this records why.
   by their JSON, instead of messages; `limit` is the number of values,
   so the default answers "the top 20". An expression may give several
   values (`.value.items[].sku`). It reads the whole range (no early
-  stop: every message counts). At most 10,000 distinct values are counted
-  by value and later ones together in `other`; a message whose programs
-  give more than 1,000 values is skipped as an error, so memory stays
-  bounded. `counts` is `[]`, not absent, when nothing was counted.
+  stop: every message counts). Values are told apart by their whole JSON,
+  so two long values sharing their first 4 KiB stay two (the first
+  version grouped by the cut text; found by the review); a value is shown
+  cut past 4 KiB, which makes the result `truncated`. A counter keeps its
+  values as JSON, keyed by the JSON itself up to 64 bytes and by its
+  SHA-256 beyond, so 10,000 values cost at most about 40 MB. At most
+  10,000 distinct values are counted by value and later ones together in
+  `other`; a message whose programs give more than 1,000 values is
+  skipped as an error. `counts` is `[]`, not absent, when nothing was
+  counted.
 - **Errors.** A program that does not compile is a tool error before
   anything is read. One that fails on a message (`.value.x` on a text
   value) skips that message and the result says how many failed
@@ -2793,14 +2801,32 @@ what they do; this records why.
   none (`env:` passwords live in lode's environment); `input`, `inputs`,
   `debug`, `stderr`, `input_filename` and modules do not compile;
   regular expressions are Go's, linear in time. A program runs under the
-  read's context, so `range(1e15)` or endless recursion ends with the
-  read's 15 s, and the read returns what it found. A panic in gojq
-  becomes that message's error: the SDK does not recover a handler's
-  panic, which would end `lode mcp`. What a program can still do is use
-  memory until the timeout (`[range(1e9)]`); it is the user's own agent
-  on the user's own machine, and the timeout bounds it.
-- **Outputs are values.** Integers beyond ±2^53, NaN and ±Inf come back
-  as text, as SQL values do, so a client that decodes JSON numbers as
-  floats cannot change an id. An output whose JSON is over 4 KiB comes
-  back as that JSON, cut, as a string, so the result stays valid JSON,
-  and a message's outputs stop at a result's size; both say `truncated`.
+  read's context, checked between gojq's steps, so `range(1e15)` or
+  endless recursion ends with the read's 15 s, and the read returns what
+  it found. A panic in gojq becomes that message's error: the SDK does
+  not recover a handler's panic, which would end `lode mcp`. lode walks
+  outputs recursively, so one nested deeper than 10,000 levels (as deep
+  as encoding/json reads) is that message's error, not a stack overflow.
+- **Not bounded: one huge step.** The context is checked between steps,
+  not inside one, and Go cannot recover from running out of memory or
+  stack. So a single step that needs more than the machine has ends
+  `lode mcp`, as it would end jq in a shell: `[] | .[5e8] = 1` (an 8 GB
+  array), `"x" * 2e9`, `tojson` or `==` on a value nested millions deep
+  (built in a loop that keeps each step small), or big-integer
+  arithmetic whose last step outlives the deadline (found by the
+  review). Nothing in the process can bound gojq's built-ins; running
+  each read's programs in a child process (re-executing lode, with a
+  memory cap, killed at the deadline) would, at the cost of a pipe round
+  trip per message and process management. Not done here: such a
+  program is contrived rather than a slip, it comes from the user's own
+  agent on the user's own machine, and what it costs is availability,
+  not data or secrets: the tools fail until the client starts `lode mcp`
+  again (`/mcp` in Claude Code). SPEC §7.4 says so. Worth doing if
+  agents are ever sent programs they did not write.
+- **Outputs are values.** Integers beyond ±2^53, NaN, ±Inf and numbers
+  no float64 holds (`1e400` in a message) come back as text, as SQL
+  values do, so a client that decodes JSON numbers as floats cannot
+  change an id or fail on the result. An output whose JSON is over 4 KiB
+  comes back as that JSON, cut, as a string, so the result stays valid
+  JSON, and a message's outputs stop at a result's size (commas
+  counted); both say `truncated`.

@@ -114,8 +114,8 @@ type readOut struct {
 	Scanned int64 `json:"scanned,omitempty" jsonschema:"with filter, jq or count_by: the messages read and checked"`
 	// The rest is count_by's result, and the errors of jq and count_by.
 	Matched  int64       `json:"matched,omitempty" jsonschema:"with count_by: the messages counted, those filter and jq let through"`
-	Counts   *[]countOut `json:"counts,omitempty" jsonschema:"with count_by: the values and how often each came, most frequent first; empty when nothing was counted"`
-	Values   int         `json:"values,omitempty" jsonschema:"with count_by: how many different values came"`
+	Counts   *[]countOut `json:"counts,omitempty" jsonschema:"with count_by: the values and how often each came, most frequent first; a value over 4 KiB is shown cut, as text; empty when nothing was counted"`
+	Values   int         `json:"values,omitempty" jsonschema:"with count_by: how many different values came (at most 10,000; see other)"`
 	Other    int64       `json:"other,omitempty" jsonschema:"with count_by: values counted together, not by value, after 10,000 different ones"`
 	JQErrors int64       `json:"jq_errors,omitempty" jsonschema:"messages skipped because jq or count_by failed on them"`
 	JQError  string      `json:"jq_error,omitempty" jsonschema:"the first of those errors"`
@@ -689,13 +689,20 @@ func (q *query) match(ctx context.Context, r *kafka.Record) (build func() (messa
 	return func() (messageOut, bool) { return m, cut }, true, nil
 }
 
-// outputs runs jq on r and returns its outputs as result values, no more
-// than one result holds; cut reports an output cut or outputs left out.
+// outputs runs jq on r and returns its outputs as result values (capJSON),
+// no more than one result holds; cut reports an output cut or outputs
+// left out.
 func (q *query) outputs(ctx context.Context, r kafka.Record) (outs []any, cut bool, err error) {
 	size := 0
+	var bad error
 	err = q.jq.each(ctx, jqInput(r), func(v any) bool {
-		o, c := jqResult(v)
-		n := jsonSize(o)
+		data, err := jqJSON(v)
+		if err != nil {
+			bad = err
+			return false
+		}
+		o, c := capJSON(data)
+		n := jsonSize(o) + 1 // and its comma
 		if len(outs) > 0 && size+n > maxResultBytes {
 			cut = true
 			return false
@@ -703,12 +710,13 @@ func (q *query) outputs(ctx context.Context, r kafka.Record) (outs []any, cut bo
 		outs, size, cut = append(outs, o), size+n, cut || c
 		return true
 	})
-	return outs, cut, err
+	return outs, cut, cmp.Or(err, bad)
 }
 
-// values returns what count_by gives for r: for each output of jq, or for
-// the message itself without jq; ok is false when jq dropped the message.
-func (q *query) values(ctx context.Context, r kafka.Record) (vals []any, ok bool, err error) {
+// values returns what count_by gives for r, as JSON (jqJSON): for each
+// output of jq, or for the message itself without jq; ok is false when jq
+// dropped the message.
+func (q *query) values(ctx context.Context, r kafka.Record) (vals [][]byte, ok bool, err error) {
 	items := []any{jqInput(r)}
 	if q.jq != nil {
 		if items, err = collect(ctx, q.jq, items[0]); err != nil || len(items) == 0 {
@@ -720,8 +728,15 @@ func (q *query) values(ctx context.Context, r kafka.Record) (vals []any, ok bool
 		if err != nil {
 			return nil, false, err
 		}
-		if vals = append(vals, vs...); len(vals) > maxCountValues {
+		if len(vals)+len(vs) > maxCountValues {
 			return nil, false, errTooManyValues
+		}
+		for _, v := range vs {
+			data, err := jqJSON(v)
+			if err != nil {
+				return nil, false, err
+			}
+			vals = append(vals, data)
 		}
 	}
 	return vals, true, nil
@@ -790,8 +805,8 @@ func (s *Server) count(ctx context.Context, cancel context.CancelFunc, k kafka.K
 	top, more := c.top(limit)
 	out.Counts = &top
 	out.Values, out.Other = len(c.groups), c.other
-	// Values left out, or the read ran out of time before the end.
-	out.Truncated = more || c.other > 0 || timedOut
+	// Values left out or cut, or the read ran out of time before the end.
+	out.Truncated = more || c.other > 0 || c.cut || timedOut
 	return out, nil
 }
 

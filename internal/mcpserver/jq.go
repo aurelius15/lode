@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -31,7 +32,9 @@ const (
 // or on what jq returns for it (count_by), with gojq (SPEC §7.4). gojq
 // gives a program nothing but its input: the environment ($ENV, env) is
 // empty unless a loader is passed, and input, inputs, debug, stderr,
-// input_filename and modules do not compile. The read's context bounds it.
+// input_filename and modules do not compile. The read's context ends it
+// between gojq's steps; one step that needs more memory or stack than
+// there is still ends lode mcp (SPEC §7.4).
 type jqProgram struct {
 	code *gojq.Code
 }
@@ -126,10 +129,12 @@ func jqText(b []byte, m map[string]any, encodingKey string) any {
 	return base64.StdEncoding.EncodeToString(b)
 }
 
-// parseJSON decodes b when it is one JSON value, keeping numbers exact
-// (json.Number, which gojq reads as int, float or big integer).
+// parseJSON decodes b when it is one JSON value in UTF-8 (json.Valid lets
+// other bytes through inside strings, which a decoder would replace),
+// keeping numbers exact: json.Number, which gojq reads as an int, a float
+// or a big integer.
 func parseJSON(b []byte) (any, bool) {
-	if len(b) == 0 || !json.Valid(b) {
+	if len(b) == 0 || !utf8.Valid(b) || !json.Valid(b) {
 		return nil, false
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
@@ -141,59 +146,91 @@ func parseJSON(b []byte) (any, bool) {
 	return v, true
 }
 
-// jqResult turns a program's output into a result value: integers beyond
-// ±2^53 become text and NaN or ±Inf text, as SQL values do (values.go),
-// and an output whose JSON is over maxValueBytes comes back as that JSON,
-// cut, as a string; the bool reports the cut.
-func jqResult(v any) (any, bool) {
-	v = exactJSON(v)
-	data, err := json.Marshal(v)
+// maxDepth caps how deeply a program's output may nest, as
+// encoding/json's decoder caps its input: lode walks an output
+// recursively, and a deeper one would overflow the stack.
+const maxDepth = 10_000
+
+var errTooDeep = fmt.Errorf("an output nests deeper than %d levels", maxDepth)
+
+// jqJSON returns the JSON of a program's output, with integers beyond
+// ±2^53, NaN, ±Inf and numbers no float64 holds as text, as SQL values
+// are (values.go), so a client that decodes JSON numbers as floats cannot
+// change an id. An output nested deeper than maxDepth is an error.
+func jqJSON(v any) ([]byte, error) {
+	e, err := exactJSON(v, 0)
 	if err != nil {
-		// Not reached: gojq outputs are JSON values.
-		return capText(err.Error())
+		return nil, err
 	}
-	if len(data) > maxValueBytes {
-		return capText(string(data))
-	}
-	return v, false
+	return json.Marshal(e)
 }
 
-// exactJSON returns v with its numbers made safe for any JSON client (see
-// jqResult). It copies what it changes, never a program's own values.
-func exactJSON(v any) any {
+// exactJSON returns v with its numbers made safe (see jqJSON). It copies
+// what it changes, never a program's own values.
+func exactJSON(v any, depth int) (any, error) {
+	if depth > maxDepth {
+		return nil, errTooDeep
+	}
 	switch x := v.(type) {
 	case int:
-		return exact(int64(x))
+		return exact(int64(x)), nil
 	case *big.Int:
 		if x.IsInt64() {
-			return exact(x.Int64())
+			return exact(x.Int64()), nil
 		}
-		return x.String()
+		return x.String(), nil
 	case json.Number:
 		if n, err := x.Int64(); err == nil {
-			return exact(n)
+			return exact(n), nil
 		}
 		if !strings.ContainsAny(string(x), ".eE") {
-			return string(x) // an integer beyond int64
+			return string(x), nil // an integer beyond int64
 		}
-		return x
+		if !floatHolds(x) {
+			return string(x), nil // such as 1e400
+		}
+		return x, nil
 	case float64:
 		f, _ := finite(x)
-		return f
+		return f, nil
 	case []any:
 		out := make([]any, len(x))
 		for i, e := range x {
-			out[i] = exactJSON(e)
+			var err error
+			if out[i], err = exactJSON(e, depth+1); err != nil {
+				return nil, err
+			}
 		}
-		return out
+		return out, nil
 	case map[string]any:
 		out := make(map[string]any, len(x))
 		for k, e := range x {
-			out[k] = exactJSON(e)
+			var err error
+			if out[k], err = exactJSON(e, depth+1); err != nil {
+				return nil, err
+			}
 		}
-		return out
+		return out, nil
 	}
-	return v
+	return v, nil
+}
+
+// floatHolds reports whether a float64 holds n: 1e400 is beyond its
+// range, and a client decoding it as a float fails or gets ±Inf (1e-400
+// just reads as 0).
+func floatHolds(n json.Number) bool {
+	_, err := n.Float64()
+	return err == nil
+}
+
+// capJSON returns JSON as a result value: itself, or when it is over
+// maxValueBytes, that JSON cut, as a string, so the result stays valid
+// JSON; the bool reports the cut.
+func capJSON(data []byte) (any, bool) {
+	if len(data) > maxValueBytes {
+		return capText(string(data))
+	}
+	return json.RawMessage(data), false
 }
 
 // countOut is one value count_by found, with how often.
@@ -202,50 +239,78 @@ type countOut struct {
 	Count int64 `json:"count"`
 }
 
-// counter counts count_by's outputs by their value: two outputs are the
-// same value when their JSON is (object keys sorted).
-type counter struct {
-	groups map[string]*countOut
-	other  int64 // outputs whose value came after maxGroups others
+// tally is a value counter counts.
+type tally struct {
+	key   string
+	text  string // the value's JSON, cut past maxValueBytes (capText)
+	cut   bool
+	count int64
 }
 
-func newCounter() *counter { return &counter{groups: map[string]*countOut{}} }
+// out returns t as a result value: its JSON, or when cut that JSON as a
+// string (capJSON).
+func (t *tally) out() countOut {
+	if t.cut {
+		return countOut{Value: t.text, Count: t.count}
+	}
+	return countOut{Value: json.RawMessage(t.text), Count: t.count}
+}
 
-// add counts one output.
-func (c *counter) add(v any) {
-	v, _ = jqResult(v)
-	data, _ := json.Marshal(v)
+// counter counts count_by's outputs by their value: two outputs are the
+// same value when their whole JSON is (object keys sorted), also when a
+// long one is shown cut.
+type counter struct {
+	groups map[string]*tally
+	other  int64 // outputs whose value came after maxGroups others
+	cut    bool  // a value shown was cut
+}
+
+func newCounter() *counter { return &counter{groups: map[string]*tally{}} }
+
+// maxGroupKey is the longest JSON counter keys a group by; a longer one
+// is keyed by its SHA-256, so 10,000 groups stay small.
+const maxGroupKey = 64
+
+// add counts one output, given as its JSON (jqJSON).
+func (c *counter) add(data []byte) {
 	key := string(data)
+	if len(data) > maxGroupKey {
+		// A NUL byte never starts JSON, so a hash key cannot be a JSON one.
+		sum := sha256.Sum256(data)
+		key = "\x00" + string(sum[:])
+	}
 	if g := c.groups[key]; g != nil {
-		g.Count++
+		g.count++
 		return
 	}
 	if len(c.groups) == maxGroups {
 		c.other++
 		return
 	}
-	c.groups[key] = &countOut{Value: v, Count: 1}
+	text, cut := capText(string(data))
+	c.cut = c.cut || cut
+	c.groups[key] = &tally{key: key, text: text, cut: cut, count: 1}
 }
 
 // top returns the limit most frequent values, most frequent first (ties
-// by their JSON), within the result limit; the bool reports whether
-// values were left out.
+// by their JSON, then their key, so the order is always the same), within
+// the result limit; the bool reports whether values were left out.
 func (c *counter) top(limit int) ([]countOut, bool) {
-	keys := make([]string, 0, len(c.groups))
-	for k := range c.groups {
-		keys = append(keys, k)
+	gs := make([]*tally, 0, len(c.groups))
+	for _, g := range c.groups {
+		gs = append(gs, g)
 	}
-	slices.SortFunc(keys, func(a, b string) int {
-		return cmp.Or(cmp.Compare(c.groups[b].Count, c.groups[a].Count), strings.Compare(a, b))
+	slices.SortFunc(gs, func(a, b *tally) int {
+		return cmp.Or(cmp.Compare(b.count, a.count), strings.Compare(a.text, b.text), strings.Compare(a.key, b.key))
 	})
 	out := []countOut{}
 	var b budget
-	for _, k := range keys {
-		g := *c.groups[k]
-		if len(out) == limit || !b.fits(g) {
+	for _, g := range gs {
+		o := g.out()
+		if len(out) == limit || !b.fits(o) {
 			return out, true
 		}
-		out = append(out, g)
+		out = append(out, o)
 	}
 	return out, false
 }

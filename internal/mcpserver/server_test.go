@@ -1224,6 +1224,16 @@ func TestKafkaReadJQ(t *testing.T) {
 	if len(out.Messages) != 9 || out.JQErrors != 3 || !strings.Contains(out.JQError, "string") {
 		t.Errorf("failing program = %d messages, %d errors, %q", len(out.Messages), out.JQErrors, out.JQError)
 	}
+	// Outputs stop at a result's size; an output nested too deep to
+	// walk is an error, not a crash.
+	out = read(map[string]any{"start": "oldest", "partition": 0, "limit": 1, "jq": "range(100000)"})
+	if len(out.Messages) != 1 || !out.Truncated || len(out.Messages[0].Output) >= 100000 || jsonSize(out.Messages) > maxResultBytes+256 {
+		t.Errorf("many outputs = %d outputs (%d bytes), truncated %v", len(out.Messages[0].Output), jsonSize(out.Messages), out.Truncated)
+	}
+	out = read(map[string]any{"start": "oldest", "partition": 0, "jq": "reduce range(20000) as $_ (null; [.])"})
+	if len(out.Messages) != 0 || out.JQErrors != 4 || !strings.Contains(out.JQError, "deeper than") {
+		t.Errorf("too deep = %+v", out)
+	}
 	h.mustFail(t, "kafka_read_messages", map[string]any{"connection": "events", "topic": "orders.events", "jq": ".value |"}, "jq: ")
 	h.mustFail(t, "kafka_read_messages", map[string]any{"connection": "events", "topic": "orders.events", "jq": "env.HOME, input"}, "jq: ")
 }
@@ -1274,6 +1284,11 @@ func TestKafkaReadCountBy(t *testing.T) {
 	out = read(map[string]any{"start": "oldest", "count_by": "range(2000)"})
 	if len(*out.Counts) != 0 || out.JQErrors != 12 || !strings.Contains(out.JQError, "more than 1000 values") {
 		t.Errorf("too many values = %+v", out)
+	}
+	// Long values are counted whole and shown cut.
+	out = read(map[string]any{"start": "oldest", "count_by": `("x" * 5000) + (.partition | tostring)`})
+	if got := out.Counts; got == nil || len(*got) != 3 || out.Values != 3 || !out.Truncated || (*got)[0].Count != 4 {
+		t.Errorf("long values = %+v", out)
 	}
 	// Nothing to count: an empty list, not an error.
 	out = read(map[string]any{"start": "oldest", "filter": "nothing", "count_by": "."})
