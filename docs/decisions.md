@@ -2616,16 +2616,27 @@ what it does; this records why. The TUI is unchanged.
 - **Lines, not one string.** `plan` is a list of lines, so the result
   limit cuts between lines and counts their JSON size, escapes included,
   the way it counts rows. Postgres prints a row per line; MySQL and
-  MariaDB one value holding every line, which is split.
-- **Reads only, as in `sql_query`.** The statement must pass `MayWrite`,
-  with or without `analyze`, and start with `SELECT`, `WITH`, `VALUES` or
-  `TABLE`, since lode puts the `EXPLAIN` in front of it. An `EXPLAIN`,
-  `DESCRIBE` or `DESC` (and on MariaDB `ANALYZE`) is refused with a
-  pointer to `analyze`; anything else, several statements included, is
-  "not explainable". A plain `EXPLAIN` of a write would not run it, but
-  explaining writes is left for later: one rule for both tools is
-  simpler to trust, and an agent can explain the `SELECT` that finds the
-  rows a write would touch.
+  MariaDB one value holding every line, which is split. At most 10,922
+  rows are read (32 KiB / 3, the JSON size of an empty line with its
+  comma): more lines never fit, and a plan of a table with thousands of
+  partitions is not read in full only to be cut.
+- **Reads only, as in `sql_query`.** The statement must be one query
+  starting with `SELECT`, `WITH`, `VALUES` or `TABLE`, since lode puts
+  the `EXPLAIN` in front of it, and then pass `MayWrite`, with or
+  without `analyze`. The shape is checked first because its errors say
+  more: `delete …` or `select 1; select 2` is "only one SELECT, WITH,
+  VALUES or TABLE statement can be explained", not "may write", and an
+  `EXPLAIN`, `DESCRIBE` or `DESC` (on MariaDB also `ANALYZE`) points to
+  `analyze` and to `sql_describe_table`. Both checks must pass, so the
+  order changes only the message. A plain `EXPLAIN` of a write would not
+  run it, but explaining writes is left for later: one rule for both
+  tools is simpler to trust, and an agent can explain the `SELECT` that
+  finds the rows a write would touch.
+- **`VALUES` and `WITH` on every engine.** MySQL's grammar (8.0.21,
+  8.4) makes a table value constructor a `select_stmt`, which `EXPLAIN`
+  takes, and MariaDB's (11.4) `explainable_command` takes `select`, which
+  includes `WITH` and `VALUES`; the integration tests run both, and
+  `TABLE`, with and without `analyze`.
 - **No `TABLE` on MariaDB.** MariaDB has no `TABLE` statement, and
   `ANALYZE` followed by `TABLE` reads like `ANALYZE TABLE`, which
   updates statistics. Whatever MariaDB's grammar makes of `ANALYZE
@@ -2639,6 +2650,12 @@ what it does; this records why. The TUI is unchanged.
   which tells a cold read from a slow plan. Prod connections get no
   special case: every connection is read-only over MCP and served only
   with `mcp: true`.
+- **Shared row locks are not refused** (found by the review, and true of
+  `sql_query` before it). `MayWrite` flags `FOR UPDATE` and `LOCK IN
+  SHARE MODE` but not `FOR SHARE` or `FOR KEY SHARE`, so such a query
+  passes; with `analyze` it runs to the end, at most 30 s. Flagging them
+  changes `MayWrite`, and with it the TUI's prod confirmation and the
+  Query tab's row-limit stop, so it is left for its own pull request.
 - **MySQL versions.** `FORMAT=TREE` needs MySQL 8.0.16, and `EXPLAIN
   ANALYZE FORMAT=TREE` 8.0.21. The grammars of 8.0.18, 8.0.21 and 8.4
   were read for this: 8.0.18–8.0.20 take no format after `ANALYZE`. The

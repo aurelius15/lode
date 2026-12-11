@@ -218,7 +218,7 @@ var explainable = []string{"SELECT", "WITH", "VALUES", "TABLE"}
 var (
 	// ErrExplainTwice is returned for a statement that shows a plan
 	// already (EXPLAIN, DESCRIBE, DESC; on MariaDB also ANALYZE).
-	ErrExplainTwice = errors.New("the statement is an EXPLAIN already: pass the query itself")
+	ErrExplainTwice = errors.New("the statement is an EXPLAIN or DESCRIBE already: pass the query itself")
 	// ErrNotExplainable is returned for anything else but one query.
 	ErrNotExplainable = errors.New("only one SELECT, WITH, VALUES or TABLE statement can be explained")
 )

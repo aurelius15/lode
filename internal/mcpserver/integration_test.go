@@ -135,6 +135,22 @@ func TestIntegrationMCPSQLExplain(t *testing.T) {
 					strings.Contains(plan, want.actual) != analyze {
 					t.Errorf("analyze %v: format %q, truncated %v, plan:\n%s", analyze, out.Format, out.Truncated, plan)
 				}
+				// The other queries it takes: WITH, VALUES and (not on
+				// MariaDB) TABLE.
+				others := []string{"with u as (" + query + ") select count(*) from u", "values (1), (2)", "table users"}
+				switch name {
+				case "mysql-local":
+					others[1] = "values row(1), row(2)"
+				case "mariadb-local":
+					others = others[:2]
+				}
+				for _, q := range others {
+					var o explainOut
+					h.mustCall(t, "sql_explain", map[string]any{"connection": name, "statement": q, "analyze": analyze}, &o)
+					if len(o.Plan) == 0 {
+						t.Errorf("%q, analyze %v: empty plan", q, analyze)
+					}
+				}
 			}
 		})
 	}

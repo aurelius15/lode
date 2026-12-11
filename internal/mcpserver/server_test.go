@@ -553,8 +553,8 @@ func TestSQLExplain(t *testing.T) {
 		"EXPLAIN (FORMAT TEXT) select id from orders where status = 'paid'",
 		"EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) select 1",
 	}
-	if !slices.Equal(stmts, want) || !slices.Equal(limits, []int{0, 0}) {
-		t.Errorf("statements = %q, limits = %v; want %q, all rows", stmts, limits, want)
+	if !slices.Equal(stmts, want) || !slices.Equal(limits, []int{maxPlanRows, maxPlanRows}) {
+		t.Errorf("statements = %q, limits = %v; want %q, %d rows", stmts, limits, want, maxPlanRows)
 	}
 
 	// MySQL and MariaDB print one value holding every line (as text or
@@ -567,30 +567,43 @@ func TestSQLExplain(t *testing.T) {
 		!strings.HasSuffix(out.Plan[2], "…") || len(out.Plan[2]) > maxValueBytes+len("…") || !out.Truncated {
 		t.Errorf("explain = %q, truncated = %v", out.Plan, out.Truncated)
 	}
+
+	// A plan with more rows than were read says so.
+	h.sql.SetQuery(func(string, int) (*sqldb.QueryResult, error) {
+		return &sqldb.QueryResult{ResultSet: sqldb.ResultSet{Rows: [][]any{{"Append"}}}, Truncated: true, RowsAffected: -1}, nil
+	})
+	out = explainOut{}
+	h.mustCall(t, "sql_explain", map[string]any{"connection": "pg-local", "statement": "select 1"}, &out)
+	if !slices.Equal(out.Plan, []string{"Append"}) || !out.Truncated {
+		t.Errorf("explain = %q, truncated = %v; want the row read, truncated", out.Plan, out.Truncated)
+	}
 }
 
-// TestSQLExplainRefusesWrites: sql_explain refuses what sql_query refuses,
-// with analyze or without, and takes only one query to explain; nothing
+// TestSQLExplainRefusesWrites: sql_explain takes only one query and
+// refuses what sql_query refuses, with analyze or without; nothing
 // refused reaches the backend.
 func TestSQLExplainRefusesWrites(t *testing.T) {
 	h := newHarness(t)
-	for _, stmt := range []string{
-		"delete from orders",
-		"UPDATE orders SET status = 'x'",
-		"with d as (delete from orders returning *) select * from d",
-		"select nextval('orders_id_seq')",
-		"select pg_advisory_lock(1)",
-		"select * from orders for update",
-		"explain analyze delete from orders",
-		"analyze orders",
-		"select 1; select 2",
+	for stmt, want := range map[string]string{
+		// Queries that may write: refused as sql_query refuses them.
+		"with d as (delete from orders returning *) select * from d": "read-only",
+		"select nextval('orders_id_seq')":                            "read-only",
+		"select pg_advisory_lock(1)":                                 "read-only",
+		"select * from orders for update":                            "read-only",
+		"select * into new_orders from orders":                       "read-only",
+		// Not one query.
+		"delete from orders":                 "can be explained",
+		"UPDATE orders SET status = 'x'":     "can be explained",
+		"analyze orders":                     "can be explained",
+		"show work_mem":                      "can be explained",
+		"select 1; delete from orders":       "can be explained",
+		"explain analyze delete from orders": "EXPLAIN or DESCRIBE already",
+		"explain analyze select 1":           "analyze: true",
 	} {
 		for _, analyze := range []bool{false, true} {
-			h.mustFail(t, "sql_explain", map[string]any{"connection": "pg-local", "statement": stmt, "analyze": analyze}, "read-only")
+			h.mustFail(t, "sql_explain", map[string]any{"connection": "pg-local", "statement": stmt, "analyze": analyze}, want)
 		}
 	}
-	h.mustFail(t, "sql_explain", map[string]any{"connection": "pg-local", "statement": "explain analyze select 1"}, "analyze: true")
-	h.mustFail(t, "sql_explain", map[string]any{"connection": "pg-local", "statement": "show work_mem"}, "can be explained")
 	h.mustFail(t, "sql_explain", map[string]any{"connection": "pg-local", "statement": "  ;  "}, "empty")
 	h.mustFail(t, "sql_explain", map[string]any{"connection": "cache", "statement": "select 1"}, "redis_ tools")
 	if q := h.sql.Queries(); len(q) != 0 {

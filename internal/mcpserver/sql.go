@@ -19,6 +19,10 @@ const (
 	// defaultQueryRows is sql_query's row limit when none is given; the
 	// most is defaults.query_row_limit.
 	defaultQueryRows = 100
+	// maxPlanRows bounds the rows sql_explain reads: Postgres prints a
+	// row per plan line, and more lines than this never fit the result
+	// limit (each costs at least 3 bytes of JSON).
+	maxPlanRows = maxResultBytes / 3
 )
 
 type listSchemasIn struct {
@@ -294,21 +298,21 @@ func (s *Server) addSQLTools() {
 			if sqldb.Blank(f, stmt) {
 				return explainOut{}, errors.New("statement is empty")
 			}
-			// With analyze the statement runs: refuse what sql_query
-			// refuses, also when it does not.
-			if sqldb.MayWrite(f, stmt) {
-				return explainOut{}, errMayWrite
-			}
+			// Explain refuses what is not one query (writes, several
+			// statements, an EXPLAIN); MayWrite then refuses what
+			// sql_query refuses, since analyze runs the query.
 			q, err := sqldb.Explain(f, stmt, in.Analyze)
 			switch {
 			case errors.Is(err, sqldb.ErrExplainTwice):
-				return explainOut{}, fmt.Errorf("%w (analyze: true asks for EXPLAIN ANALYZE)", err)
+				return explainOut{}, fmt.Errorf("%w; analyze: true adds actual rows and times, and sql_describe_table describes a table", err)
 			case err != nil:
 				return explainOut{}, err
+			case sqldb.MayWrite(f, stmt):
+				return explainOut{}, errMayWrite
 			}
 			ctx, cancel := context.WithTimeout(ctx, s.queryTimeout)
 			defer cancel()
-			res, err := db.Query(ctx, q, 0)
+			res, err := db.Query(ctx, q, maxPlanRows)
 			if err != nil {
 				return explainOut{}, s.statementErr(err)
 			}
@@ -385,7 +389,10 @@ func queryResult(res *sqldb.QueryResult) queryOut {
 // the result limits: Postgres prints a row per line, MySQL and MariaDB one
 // value holding every line.
 func explainResult(f sqldb.Flavor, res *sqldb.QueryResult) explainOut {
-	out := explainOut{Engine: f.String(), Format: sqldb.PlanFormat(f), Plan: []string{}, ElapsedMs: millis(res.Elapsed)}
+	out := explainOut{
+		Engine: f.String(), Format: sqldb.PlanFormat(f), Plan: []string{},
+		Truncated: res.Truncated, ElapsedMs: millis(res.Elapsed),
+	}
 	var b budget
 	for _, row := range res.Rows {
 		for _, v := range row {
