@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"math/rand/v2"
 	"slices"
 	"strconv"
 	"strings"
@@ -1072,6 +1074,321 @@ func TestKafkaReadSharesPartitions(t *testing.T) {
 	h.mustCall(t, "kafka_read_messages", map[string]any{"connection": "events", "topic": "payments.events", "start": "time:-1m"}, &msgs)
 	if len(msgs.Messages) != 0 || msgs.Truncated {
 		t.Errorf("empty window = %+v", msgs)
+	}
+}
+
+// TestKafkaReadFilter: a filter searches the whole range, matching the
+// key, the value or a header as key=value, and shares the limit between
+// the partitions by their matches.
+func TestKafkaReadFilter(t *testing.T) {
+	h := newHarness(t)
+	// orders.events: record i is at partition i%3, offset i/3, with key
+	// order-<88200+i>, type created (p0), paid (p1) or shipped (p2) and
+	// the header trace-id=9f2c<i as 4 hex digits>.
+	read := func(args map[string]any) readOut {
+		t.Helper()
+		args["connection"], args["topic"] = "events", "orders.events"
+		var out readOut
+		h.mustCall(t, "kafka_read_messages", args, &out)
+		return out
+	}
+	// One header among all the messages: the whole range is read.
+	out := read(map[string]any{"start": "oldest", "filter": "TRACE-ID=9f2c000a"})
+	if len(out.Messages) != 1 || out.Truncated || out.Scanned != 12 {
+		t.Fatalf("header filter = %+v", out)
+	}
+	if m := out.Messages[0]; m.Partition != 1 || m.Offset != 3 || *m.Key != "order-88210" || len(m.Headers) != 1 {
+		t.Errorf("header match = %+v", m)
+	}
+	// A regular expression, per header.
+	out = read(map[string]any{"start": "oldest", "filter": `re:^trace-id=9f2c000[0-2]$`})
+	if len(out.Messages) != 3 || out.Truncated {
+		t.Errorf("regex filter = %+v", out)
+	}
+	// Values match too; newest-N searches the last N of each partition.
+	out = read(map[string]any{"start": "newest-2", "filter": `"paid"`})
+	if len(out.Messages) != 2 || out.Truncated || out.Scanned != 6 ||
+		out.Messages[0].Partition != 1 || out.Messages[0].Offset != 2 || out.Messages[1].Offset != 3 {
+		t.Errorf("newest-2 paid = %+v", out)
+	}
+	// More matches than the limit: one from each partition, the first
+	// ones, and the read stops once more could not change that.
+	out = read(map[string]any{"start": "oldest", "filter": "trace-id", "limit": 3})
+	if len(out.Messages) != 3 || !out.Truncated || out.Scanned >= 12 {
+		t.Fatalf("limited filter = %+v", out)
+	}
+	for i, m := range out.Messages {
+		if m.Partition != int32(i) || m.Offset != 0 {
+			t.Errorf("limited message %d = partition %d offset %d, want partition %d offset 0", i, m.Partition, m.Offset, i)
+		}
+	}
+	// One partition with more matches than the limit: the search stops
+	// after one more and says the result is truncated.
+	out = read(map[string]any{"start": "oldest", "partition": 0, "filter": "created", "limit": 2})
+	if len(out.Messages) != 2 || !out.Truncated || out.Scanned != 3 || out.Messages[1].Offset != 1 {
+		t.Errorf("one partition, limit 2 = %+v", out)
+	}
+	// newest-N: the newest matches of each partition.
+	out = read(map[string]any{"start": "newest-4", "filter": "order-", "limit": 3})
+	if len(out.Messages) != 3 || !out.Truncated {
+		t.Fatalf("newest filter = %+v", out)
+	}
+	for i, m := range out.Messages {
+		if m.Partition != int32(i) || m.Offset != 3 {
+			t.Errorf("newest message %d = partition %d offset %d, want partition %d offset 3", i, m.Partition, m.Offset, i)
+		}
+	}
+	// Nothing matches: an empty result that says how much was read.
+	out = read(map[string]any{"start": "oldest", "filter": "nothing"})
+	if len(out.Messages) != 0 || out.Truncated || out.Scanned != 12 {
+		t.Errorf("no match = %+v", out)
+	}
+	// An empty filter, or re: alone, filters nothing.
+	out = read(map[string]any{"start": "oldest", "filter": "re:"})
+	if len(out.Messages) != 12 || out.Scanned != 0 {
+		t.Errorf("empty filter = %+v", out)
+	}
+	h.mustFail(t, "kafka_read_messages", map[string]any{"connection": "events", "topic": "orders.events", "filter": "re:("}, "filter: error parsing regexp")
+
+	h.srv.readTimeout = 50 * time.Millisecond
+	h.kafka.SetDelay(5 * time.Second)
+	h.mustFail(t, "kafka_read_messages", map[string]any{"connection": "events", "topic": "orders.events", "filter": "x"}, "timed out after 50ms")
+	if h.kafka.Consumers() != 0 {
+		t.Errorf("%d consumers still running", h.kafka.Consumers())
+	}
+}
+
+// stalling is a Kafka whose reads deliver one record, then nothing until
+// they are stopped.
+type stalling struct{ *kafkatest.Fake }
+
+func (s stalling) Consume(ctx context.Context, spec kafka.ConsumeSpec) (<-chan kafka.Record, <-chan error) {
+	in, errs := s.Fake.Consume(ctx, spec)
+	out := make(chan kafka.Record)
+	go func() {
+		defer close(out)
+		if r, ok := <-in; ok {
+			select {
+			case out <- r:
+			case <-ctx.Done():
+			}
+		}
+		<-ctx.Done()
+		for range in {
+			continue
+		}
+	}()
+	return out, errs
+}
+
+// TestKafkaSearchTimeout: a search that runs out of time after reading
+// something returns what it found, truncated, instead of failing.
+func TestKafkaSearchTimeout(t *testing.T) {
+	h := newHarness(t)
+	h.srv.readTimeout = 50 * time.Millisecond
+	k := stalling{h.kafka}
+	oldest := kafka.Start{Kind: kafka.StartOldest}
+	for _, c := range []struct {
+		filter string
+		want   int
+	}{{"order-88200", 1}, {"nothing", 0}} {
+		f, err := kafka.ParseFilter(c.filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := h.srv.read(context.Background(), k, "orders.events", kafka.AllPartitions, oldest, 20, f)
+		if err != nil {
+			t.Fatalf("%s: %v", c.filter, err)
+		}
+		if len(out.Messages) != c.want || !out.Truncated || out.Scanned != 1 {
+			t.Errorf("%s: %+v", c.filter, out)
+		}
+	}
+	// Without a filter a read that times out keeps what it read too.
+	out, err := h.srv.read(context.Background(), k, "orders.events", kafka.AllPartitions, oldest, 20, nil)
+	if err != nil || len(out.Messages) != 1 || !out.Truncated || out.Scanned != 0 {
+		t.Errorf("unfiltered: %+v, %v", out, err)
+	}
+	if h.kafka.Consumers() != 0 {
+		t.Errorf("%d consumers still running", h.kafka.Consumers())
+	}
+}
+
+// generated is a Kafka over generated partitions whose reads deliver
+// the records in runs from random partitions, as a broker's fetches do.
+// A record's value says whether it matches ("m") or not ("-"); a
+// partition marked in marker ends with a transaction marker, an offset
+// that is read but never delivered.
+type generated struct {
+	*kafkatest.Fake
+	parts  [][]bool
+	marker []bool
+	rng    *rand.Rand
+}
+
+func (g generated) Resolve(_ context.Context, _ string, _ int32, start kafka.Start) (kafka.Positions, error) {
+	pos := kafka.Positions{}
+	for p, recs := range g.parts {
+		hi := int64(len(recs))
+		r := kafka.Range{High: hi}
+		if start.Kind == kafka.StartNewestMinus {
+			r.Start = max(hi-start.N, 0)
+		}
+		pos[int32(p)] = r
+	}
+	return pos, nil
+}
+
+func (g generated) Consume(ctx context.Context, spec kafka.ConsumeSpec) (<-chan kafka.Record, <-chan error) {
+	next := maps.Clone(spec.Offsets)
+	var order []kafka.Record
+	for {
+		var open []int32
+		for p, o := range next {
+			if o < spec.Until[p] {
+				open = append(open, p)
+			}
+		}
+		if len(open) == 0 {
+			break
+		}
+		slices.Sort(open)
+		p := open[g.rng.IntN(len(open))]
+		for n := 1 + g.rng.IntN(4); n > 0 && next[p] < spec.Until[p]; n-- {
+			o := next[p]
+			next[p]++
+			if g.marker[p] && o == int64(len(g.parts[p]))-1 {
+				continue
+			}
+			v := "-"
+			if g.parts[p][o] {
+				v = "m"
+			}
+			order = append(order, kafka.Record{Partition: p, Offset: o, Value: []byte(v)})
+		}
+	}
+	out, errs := make(chan kafka.Record), make(chan error)
+	go func() {
+		defer close(errs)
+		defer close(out)
+		for _, r := range order {
+			select {
+			case out <- r:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return out, errs
+}
+
+// TestKafkaSearchStopsEarlyOnlyWhenSettled: a search that stops early
+// returns what reading every message would, truncated flag included.
+func TestKafkaSearchStopsEarlyOnlyWhenSettled(t *testing.T) {
+	h := newHarness(t)
+	f, err := kafka.ParseFilter("m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rng := rand.New(rand.NewPCG(1, 2))
+	for i := range 3000 {
+		parts := make([][]bool, 1+rng.IntN(5))
+		marker := make([]bool, len(parts))
+		for p := range parts {
+			parts[p] = make([]bool, rng.IntN(12))
+			for o := range parts[p] {
+				parts[p][o] = rng.IntN(3) > 0
+			}
+			if len(parts[p]) > 0 && rng.IntN(4) == 0 {
+				marker[p] = true
+				parts[p][len(parts[p])-1] = false
+			}
+		}
+		limit := 1 + rng.IntN(8)
+		start := kafka.Start{Kind: kafka.StartOldest}
+		if rng.IntN(3) == 0 {
+			start = kafka.Start{Kind: kafka.StartNewestMinus, N: int64(1 + rng.IntN(10))}
+		}
+		// What reading every message gives.
+		window := func(p int) []bool {
+			if start.Kind == kafka.StartNewestMinus {
+				return parts[p][max(len(parts[p])-int(start.N), 0):]
+			}
+			return parts[p]
+		}
+		counts, matched := map[int32]int64{}, map[int32][]int64{}
+		var total int
+		for p := range parts {
+			first := len(parts[p]) - len(window(p))
+			for o, m := range window(p) {
+				if m {
+					matched[int32(p)] = append(matched[int32(p)], int64(first+o))
+					total++
+				}
+			}
+			counts[int32(p)] = int64(min(len(matched[int32(p)]), limit))
+		}
+		alloc, _ := share(counts, int64(limit))
+		var want []string
+		for p := range parts {
+			offs := matched[int32(p)]
+			n := int(alloc[int32(p)])
+			if start.Kind == kafka.StartNewestMinus {
+				offs = offs[len(offs)-n:]
+			} else {
+				offs = offs[:n]
+			}
+			for _, o := range offs {
+				want = append(want, fmt.Sprintf("%d/%d", p, o))
+			}
+		}
+		wantTruncated := len(want) < total
+
+		out, err := h.srv.read(context.Background(), generated{h.kafka, parts, marker, rng}, "t", kafka.AllPartitions, start, limit, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, m := range out.Messages {
+			got = append(got, fmt.Sprintf("%d/%d", m.Partition, m.Offset))
+		}
+		if !slices.Equal(got, want) || out.Truncated != wantTruncated {
+			t.Fatalf("case %d (%v, markers %v, limit %d, start %s): got %v truncated %v, want %v truncated %v",
+				i, parts, marker, limit, start, got, out.Truncated, want, wantTruncated)
+		}
+	}
+}
+
+// TestSettled: a search for the first matches stops only when no
+// partition still being read could get a larger share.
+func TestSettled(t *testing.T) {
+	type part struct {
+		matched int64
+		done    bool
+	}
+	for _, c := range []struct {
+		parts []part
+		limit int
+		want  bool
+	}{
+		{[]part{{1, false}, {1, false}}, 4, false},           // under the limit
+		{[]part{{3, false}, {3, false}}, 4, true},            // each has more than its 2
+		{[]part{{3, false}, {2, false}}, 4, false},           // the second has only its share
+		{[]part{{3, false}, {2, true}}, 4, true},             // ... but it is done
+		{[]part{{9, false}, {0, false}}, 4, false},           // the second may still match
+		{[]part{{9, false}, {0, true}}, 4, true},             // the first takes the whole limit
+		{[]part{{4, false}, {0, true}, {0, true}}, 4, false}, // the whole limit, exactly: more may follow
+		{[]part{{5, false}, {0, true}, {0, true}}, 4, true},  // one more than the limit
+		{[]part{{5, false}, {1, true}}, 4, true},             // 3 + 1, more than 3
+		{[]part{{3, false}, {1, true}}, 4, false},            // 3 + 1, exactly 3
+	} {
+		found := map[int32]*hits{}
+		for i, p := range c.parts {
+			found[int32(i)] = &hits{matched: p.matched, done: p.done}
+		}
+		if got := settled(found, c.limit); got != c.want {
+			t.Errorf("settled(%+v, %d) = %v, want %v", c.parts, c.limit, got, c.want)
+		}
 	}
 }
 

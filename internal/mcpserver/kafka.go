@@ -82,6 +82,7 @@ type readIn struct {
 	Partition *int32 `json:"partition,omitempty" jsonschema:"one partition; default: every partition"`
 	Start     string `json:"start,omitempty" jsonschema:"where to start: oldest; newest-N (the last N messages of each partition); offset:N (needs partition); time:T where T is -15m, -2h, 2026-11-30 18:24 or an RFC 3339 time. Default newest-10"`
 	Limit     int    `json:"limit,omitempty" jsonschema:"messages to return (default 20, at most 500)"`
+	Filter    string `json:"filter,omitempty" jsonschema:"only messages whose key, value or a header (read as key=value, e.g. trace-id=9f2c) contains this text, ignoring case; re: then a Go regular expression (case-sensitive unless (?i)). Only the range start gives is searched (default the last 10 per partition), so pair it with a start such as time:-1h or oldest"`
 }
 
 type headerOut struct {
@@ -106,6 +107,8 @@ type readOut struct {
 	Messages []messageOut `json:"messages" jsonschema:"by partition, then offset"`
 	// Truncated is set when the read stopped before the end.
 	Truncated bool `json:"truncated,omitempty" jsonschema:"more messages exist up to the end than returned, or long values were cut"`
+	// Scanned counts the messages a filtered read checked.
+	Scanned int64 `json:"scanned,omitempty" jsonschema:"with a filter: the messages read and checked"`
 }
 
 type groupsIn struct {
@@ -257,8 +260,9 @@ func (s *Server) addKafkaTools() {
 	addTool(s, "kafka_read_messages",
 		"Read messages from a Kafka topic without a consumer group (nothing is committed): from the "+
 			"oldest, the last N per partition, an offset or a time, up to the end of each partition as "+
-			"it was when the read started. The limit is shared evenly between partitions. Keys and "+
-			"values are text, or base64 when binary.",
+			"it was when the read started. A filter returns only the messages of that range whose key, "+
+			"value or a header (as key=value) matches. The limit is shared evenly between partitions. "+
+			"Keys, values and headers are text, or base64 when binary.",
 		func(ctx context.Context, in readIn) (readOut, error) {
 			k, err := s.kafkaClient(ctx, in.Connection)
 			if err != nil {
@@ -275,7 +279,11 @@ func (s *Server) addKafkaTools() {
 				}
 				part = *in.Partition
 			}
-			return s.read(ctx, k, in.Topic, part, start, clamp(in.Limit, defaultMessages, maxMessages))
+			f, err := kafka.ParseFilter(in.Filter)
+			if err != nil {
+				return readOut{}, fmt.Errorf("filter: %w", err)
+			}
+			return s.read(ctx, k, in.Topic, part, start, clamp(in.Limit, defaultMessages, maxMessages), f)
 		})
 
 	addTool(s, "kafka_list_groups",
@@ -415,8 +423,8 @@ func parseStart(s string, onePartition bool, now time.Time) (kafka.Start, error)
 // The limit is shared fairly between the partitions (share): newest-N
 // reads the newest messages of each, the other starts the first ones
 // after their position, so a sample never comes from whichever partition
-// answered first.
-func (s *Server) read(ctx context.Context, k kafka.Kafka, topic string, partition int32, start kafka.Start, limit int) (readOut, error) {
+// answered first. With a filter, search reads the ranges instead.
+func (s *Server) read(ctx context.Context, k kafka.Kafka, topic string, partition int32, start kafka.Start, limit int, f *kafka.Filter) (readOut, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.readTimeout)
 	defer cancel()
 	out := readOut{Start: start.String(), Messages: []messageOut{}}
@@ -426,6 +434,9 @@ func (s *Server) read(ctx context.Context, k kafka.Kafka, topic string, partitio
 	pos, err := k.Resolve(ctx, topic, partition, start)
 	if err != nil {
 		return readOut{}, timeoutErr(ctx, err, s.readTimeout)
+	}
+	if f != nil {
+		return s.search(ctx, cancel, k, topic, pos, start.Kind == kafka.StartNewestMinus, limit, f, out)
 	}
 	avail := map[int32]int64{}
 	for p, r := range pos {
@@ -459,26 +470,188 @@ func (s *Server) read(ctx context.Context, k kafka.Kafka, topic string, partitio
 		out.Messages = append(out.Messages, m)
 	}
 	timedOut := ctx.Err() == context.DeadlineExceeded
-	// Stop the reader and drain what it already sent; its error, if
-	// any, says why it ended.
-	cancel()
-	for range recs {
-		continue
-	}
-	if err := <-errs; err != nil {
+	if err := stop(cancel, recs, errs); err != nil {
 		return readOut{}, err
 	}
 	if timedOut {
 		if len(out.Messages) == 0 {
-			return readOut{}, fmt.Errorf("timed out after %s before any message arrived (is the broker slow or unreachable?)", s.readTimeout)
+			return readOut{}, s.readTimedOut()
 		}
 		// The read ran out of time before the end.
 		out.Truncated = true
 	}
-	slices.SortFunc(out.Messages, func(a, b messageOut) int {
+	sortMessages(out.Messages)
+	return out, nil
+}
+
+// search is a read with a filter. It reads each partition's whole range
+// (the last N messages for newest-N, from the position to the end
+// otherwise) and shares the limit between the partitions by their
+// matches, as read shares it by their messages: the newest matches of
+// each for newest-N, the first ones otherwise. A partition keeps only the
+// matches it could return, and a search for the first ones stops once
+// reading on could not change what it returns (settled).
+func (s *Server) search(ctx context.Context, cancel context.CancelFunc, k kafka.Kafka, topic string, pos kafka.Positions,
+	newest bool, limit int, f *kafka.Filter, out readOut) (readOut, error) {
+	offsets, until := map[int32]int64{}, map[int32]int64{}
+	found := map[int32]*hits{}
+	for p, r := range pos {
+		if r.High > r.Start && r.Start >= 0 {
+			offsets[p], until[p] = r.Start, r.High
+			found[p] = &hits{}
+		}
+	}
+	if len(offsets) == 0 {
+		return out, nil
+	}
+	recs, errs := k.Consume(ctx, kafka.ConsumeSpec{Topic: topic, Offsets: offsets, Until: until})
+	// waiting counts the partitions still being read without a match:
+	// while one is left, the search cannot be settled.
+	seq, waiting := 0, len(found)
+	for r := range recs {
+		out.Scanned++
+		h := found[r.Partition]
+		if h == nil {
+			continue
+		}
+		changed := false
+		if !h.done && r.Offset+1 >= until[r.Partition] {
+			h.done, changed = true, true
+			if h.matched == 0 {
+				waiting--
+			}
+		}
+		if f.Match(&r) {
+			if h.matched == 0 && !h.done {
+				waiting--
+			}
+			h.add(r, seq, limit, newest)
+			seq++
+			// Past limit+1 a partition's matches no longer change
+			// whether the search is settled.
+			changed = changed || h.matched <= int64(limit)+1
+		}
+		if !newest && changed && waiting == 0 && settled(found, limit) {
+			break
+		}
+	}
+	timedOut := ctx.Err() == context.DeadlineExceeded
+	if err := stop(cancel, recs, errs); err != nil {
+		return readOut{}, err
+	}
+	if timedOut && out.Scanned == 0 {
+		return readOut{}, s.readTimedOut()
+	}
+	counts := make(map[int32]int64, len(found))
+	var matched int64
+	for p, h := range found {
+		counts[p] = min(h.matched, int64(limit))
+		matched += h.matched
+	}
+	alloc, _ := share(counts, int64(limit))
+	var picked []hit
+	for p, h := range found {
+		n := min(int(alloc[p]), len(h.list))
+		if newest {
+			picked = append(picked, h.list[len(h.list)-n:]...)
+		} else {
+			picked = append(picked, h.list[:n]...)
+		}
+	}
+	// The result limit cuts in the order the messages arrived, as in read.
+	slices.SortFunc(picked, func(a, b hit) int { return cmp.Compare(a.seq, b.seq) })
+	var b budget
+	for _, h := range picked {
+		if !b.fits(h.msg) {
+			out.Truncated = true
+			break
+		}
+		out.Truncated = out.Truncated || h.cut
+		out.Messages = append(out.Messages, h.msg)
+	}
+	// More matches than returned, or the read ran out of time before the
+	// end.
+	out.Truncated = out.Truncated || int64(len(out.Messages)) < matched || timedOut
+	sortMessages(out.Messages)
+	return out, nil
+}
+
+// hit is a message a search matched.
+type hit struct {
+	msg  messageOut
+	cut  bool // a value was cut
+	seq  int  // arrival order
+	size int  // JSON size
+}
+
+// hits are one partition's matches in a search.
+type hits struct {
+	list    []hit // the matches it may return, by offset
+	size    int   // JSON size of list
+	matched int64 // matches read, kept or not
+	done    bool  // read to the end of its range
+}
+
+// add counts a match and keeps it if it may be returned: the first limit
+// of the partition, or for newest the last limit, and no more than one
+// result's size (maxResultBytes), which is all a result can hold.
+func (h *hits) add(r kafka.Record, seq, limit int, newest bool) {
+	h.matched++
+	if !newest && (len(h.list) == limit || h.size >= maxResultBytes) {
+		return
+	}
+	m, cut := message(r)
+	n := jsonSize(m)
+	h.list = append(h.list, hit{msg: m, cut: cut, seq: seq, size: n})
+	h.size += n
+	for newest && len(h.list) > 1 && (len(h.list) > limit || h.size > maxResultBytes) {
+		h.size -= h.list[0].size
+		h.list = h.list[1:]
+	}
+}
+
+// settled reports whether a search for the first matches can stop: every
+// partition still being read has more matches than its share of the
+// limit, so later matches would not be returned, would not change any
+// partition's share, and the result is known to be truncated.
+func settled(found map[int32]*hits, limit int) bool {
+	counts := make(map[int32]int64, len(found))
+	var total int64
+	for p, h := range found {
+		counts[p] = min(h.matched, int64(limit))
+		total += counts[p]
+	}
+	if total < int64(limit) {
+		return false
+	}
+	alloc, _ := share(counts, int64(limit))
+	for p, h := range found {
+		if !h.done && h.matched <= alloc[p] {
+			return false
+		}
+	}
+	return true
+}
+
+// stop ends a read: it cancels the reader, drains what it already sent
+// and returns its error, if any, which says why it ended.
+func stop(cancel context.CancelFunc, recs <-chan kafka.Record, errs <-chan error) error {
+	cancel()
+	for range recs {
+		continue
+	}
+	return <-errs
+}
+
+func (s *Server) readTimedOut() error {
+	return fmt.Errorf("timed out after %s before any message arrived (is the broker slow or unreachable?)", s.readTimeout)
+}
+
+// sortMessages orders messages by partition, then offset.
+func sortMessages(ms []messageOut) {
+	slices.SortFunc(ms, func(a, b messageOut) int {
 		return cmp.Or(cmp.Compare(a.Partition, b.Partition), cmp.Compare(a.Offset, b.Offset))
 	})
-	return out, nil
 }
 
 // share splits limit between partitions holding avail messages each:
