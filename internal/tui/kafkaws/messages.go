@@ -124,7 +124,7 @@ type Messages struct {
 	state    consumeState
 	err      error
 
-	filter     *matcher
+	filter     *kafka.Filter
 	filterText string
 	list       splitlist.Model
 	byKey      map[string]*entry
@@ -507,7 +507,7 @@ func (m *Messages) Help() []components.HelpSection {
 		{Key: "o", Desc: "start position (newest, oldest, …)"},
 		{Key: "P", Desc: "partition filter (all or one)"},
 		{Key: "space", Desc: "pause / resume rendering"},
-		{Key: "/", Desc: "filter key or value; re: for a regex"},
+		{Key: "/", Desc: "filter key, value or a header (key=value); re: for a regex"},
 		{Key: "enter", Desc: "show the whole message"},
 		{Key: "e", Desc: "export the filtered buffer (JSON lines)"},
 		{Key: "e then ctrl+y", Desc: "copy to the clipboard instead of a file"},
@@ -680,7 +680,7 @@ func (m *Messages) onBatch(msg batchMsg) tea.Cmd {
 	now := m.opts.Now()
 	for _, r := range msg.recs {
 		e := newEntry(r, now)
-		e.match = m.filter.matches(&e.rec)
+		e.match = m.filter.Match(&e.rec)
 		m.buf.push(e)
 		if m.next == nil {
 			m.next = map[int32]int64{}
@@ -802,7 +802,7 @@ func (m *Messages) filterChanged() {
 	if text == m.filterText {
 		return
 	}
-	f, err := parseFilter(text)
+	f, err := kafka.ParseFilter(text)
 	if err != nil {
 		m.setNote("filter: "+errText(err), true)
 		return
@@ -810,7 +810,7 @@ func (m *Messages) filterChanged() {
 	m.filterText, m.filter = text, f
 	for i := range m.buf.len() {
 		e := m.buf.at(i)
-		e.match = f.matches(&e.rec)
+		e.match = f.Match(&e.rec)
 	}
 	m.refresh()
 }

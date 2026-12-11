@@ -315,10 +315,16 @@ func TestKafkaMessagesFlow(t *testing.T) {
 	if copied != `{"type":"shipped","order":88211,"amount":111.90}` {
 		t.Fatalf("copied %q", copied)
 	}
-	// Filter: substring, case-insensitive, on key or value; re: regex.
+	// Filter: substring, case-insensitive, on key, value or a header
+	// as key=value; re: regex.
 	m = drive(t, m, append([]tea.Msg{keyMsg("/")}, typeKeys("PAID")...)...)
 	if v := view(m); !strings.Contains(v, "4 of 12 buffered") || strings.Contains(v, `"shipped"`) {
 		t.Fatalf("filter paid:\n%s", v)
+	}
+	m = drive(t, m, keyMsg("esc"))
+	m = drive(t, m, append([]tea.Msg{keyMsg("/")}, typeKeys("TRACE-ID=9f2c000a")...)...)
+	if v := view(m); !strings.Contains(v, "1 of 12 buffered") || !strings.Contains(v, "order-88210") {
+		t.Fatalf("header filter:\n%s", v)
 	}
 	m = drive(t, m, keyMsg("esc"))
 	m = drive(t, m, append([]tea.Msg{keyMsg("/")}, typeKeys(`re:order-8820[0-2]$`)...)...)

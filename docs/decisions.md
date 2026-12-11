@@ -2594,3 +2594,143 @@ wins. SPEC §4 says so; this records why and how.
   written after a tag the tagged value (`TestMergeKeys`,
   `TestMergeKeysAnchors`, `TestAnchoredTemplates` and
   `TestMergeKeyCannotDropProd` then pass on plain `yaml.Unmarshal`).
+
+## After v0.8.0 — query plans for coding agents (`sql_explain`)
+
+`lode mcp` has an 18th tool, `sql_explain`: the plan of one query, and
+with `analyze: true` the plan with actual rows and times. SPEC §7.4 says
+what it does; this records why. The TUI is unchanged.
+
+- **A tool rather than `EXPLAIN` through `sql_query`.** `sql_query`
+  already ran `EXPLAIN …` as a read. The tool adds three things: it
+  knows each engine's syntax, so an agent asks the same way everywhere;
+  it names the format of what comes back; and it returns the plan whole.
+  `sql_query` cuts each cell at 4 KiB, and MySQL's tree or a JSON plan is
+  a single cell, so all but small plans came back cut. A plan gets the
+  result limit instead: 32 KiB of lines, each line cut at 4 KiB like a
+  value.
+- **The format people read.** Postgres text, MySQL tree, MariaDB JSON
+  (MariaDB has no tree format). Text and tree are what the engines' docs
+  and most writing about plans use, and they are much smaller than JSON.
+  There is no `format` argument; one can be added if agents need JSON.
+- **Lines, not one string.** `plan` is a list of lines, so the result
+  limit cuts between lines and counts their JSON size, escapes included,
+  the way it counts rows. Postgres prints a row per line; MySQL and
+  MariaDB one value holding every line, which is split. At most 10,922
+  rows are read (32 KiB / 3, the JSON size of an empty line with its
+  comma): more lines never fit, and a plan of a table with thousands of
+  partitions is not read in full only to be cut.
+- **Reads only, as in `sql_query`.** The statement must be one query
+  starting with `SELECT`, `WITH`, `VALUES` or `TABLE`, since lode puts
+  the `EXPLAIN` in front of it, and then pass `MayWrite`, with or
+  without `analyze`. The shape is checked first because its errors say
+  more: `delete …` or `select 1; select 2` is "only one SELECT, WITH,
+  VALUES or TABLE statement can be explained", not "may write", and an
+  `EXPLAIN`, `DESCRIBE` or `DESC` (on MariaDB also `ANALYZE`) points to
+  `analyze` and to `sql_describe_table`. Both checks must pass, so the
+  order changes only the message. A plain `EXPLAIN` of a write would not
+  run it, but explaining writes is left for later: one rule for both
+  tools is simpler to trust, and an agent can explain the `SELECT` that
+  finds the rows a write would touch.
+- **`VALUES` and `WITH` on every engine.** MySQL's grammar (8.0.21,
+  8.4) makes a table value constructor a `select_stmt`, which `EXPLAIN`
+  takes, and MariaDB's (11.4) `explainable_command` takes `select`, which
+  includes `WITH` and `VALUES`; the integration tests run both, and
+  `TABLE`, with and without `analyze`.
+- **No `TABLE` on MariaDB.** MariaDB has no `TABLE` statement, and
+  `ANALYZE` followed by `TABLE` reads like `ANALYZE TABLE`, which
+  updates statistics. Whatever MariaDB's grammar makes of `ANALYZE
+  FORMAT=JSON TABLE t`, lode never sends it.
+- **`analyze` runs the query to the end.** It has the same refusal, the
+  read-only session (applied again before the statement, §7.1) and the
+  30 s timeout with a server-side cancel as `sql_query`. Unlike
+  `sql_query`, which stops at its row limit, `EXPLAIN ANALYZE` reads
+  everything the query reads; the tool description says so, and the
+  timeout bounds the load. Postgres adds `BUFFERS` (pages hit and read),
+  which tells a cold read from a slow plan. Prod connections get no
+  special case: every connection is read-only over MCP and served only
+  with `mcp: true`.
+- **Shared row locks are not refused** (found by the review, and true of
+  `sql_query` before it). `MayWrite` flags `FOR UPDATE` and `LOCK IN
+  SHARE MODE` but not `FOR SHARE` or `FOR KEY SHARE`, so such a query
+  passes; with `analyze` it runs to the end, at most 30 s. Flagging them
+  changes `MayWrite`, and with it the TUI's prod confirmation and the
+  Query tab's row-limit stop, so it is left for its own pull request.
+- **MySQL versions.** `FORMAT=TREE` needs MySQL 8.0.16, and `EXPLAIN
+  ANALYZE FORMAT=TREE` 8.0.21. The grammars of 8.0.18, 8.0.21 and 8.4
+  were read for this: 8.0.18–8.0.20 take no format after `ANALYZE`. The
+  format is named rather than left to the default because the default
+  can be JSON (8.4 takes it from the `explain_format` variable). Older
+  8.0 releases, all out of support, get the server's syntax error; SPEC
+  §9's MySQL 8.0+ holds for everything else.
+- **Built in `sqldb`, run through `Query`.** `sqldb.Explain` builds the
+  statement from per-engine prefixes in the dialect files (SPEC §12) and
+  `sqldb.PlanFormat` names the format, so the backend interfaces do not
+  change. Running it through `Query` applies the read-only setting again
+  and cancels on the server. `Explain` does not check `MayWrite`; its
+  callers do, so a later TUI key could explain writes on a writable
+  connection.
+
+## After v0.8.0 — filtering Kafka messages by their headers
+
+The Messages tab's `/` filter matched only the key and the value, and
+`kafka_read_messages` had no filter, so neither found the messages of
+one trace (a `trace-id` header) without reading them all. SPEC §6.6 and
+§7.4 say what the filter does now; this records why.
+
+- **One filter, in the backend.** `kafka.Filter` (`ParseFilter`,
+  `Match`) replaces the Messages tab's own matcher and serves
+  `kafka_read_messages` too, as the Redis console policy and `MayWrite`
+  serve both the TUI and lode mcp: an agent and a person get the same
+  answer for the same text.
+- **A header reads as `key=value`**, the syntax the produce form takes.
+  One text then covers the usual searches: `trace-id=9f2c` (that
+  header), `trace-id` (every message carrying it) and `9f2c` (the value
+  wherever it is). The key, the value and each header are matched one at
+  a time, so a substring never spans two headers and `re:^…$` anchors to
+  one header. No `h:` or `key:` prefix to choose what is searched: a
+  value that happens to contain the text matches too, which a filter
+  that narrows a buffer can live with, and `key=value` text rarely
+  appears in a JSON value.
+- **A filtered `kafka_read_messages` searches the range** rather than
+  filtering the `limit` messages an unfiltered read would return, which
+  would make the filter useless past a handful of messages. It reads
+  each partition from the start position to the high watermark of when
+  it started (`newest-N`: the last N), bounded by the same 15 s. The
+  default start stays `newest-10`, so a search with no start covers
+  little; the argument's description tells the agent to pair the filter
+  with a start such as `time:-1h`.
+- **Matches are shared between partitions, as messages are.** The fix
+  that made unfiltered reads share the limit (after v0.6.0) applies to
+  matches too: a broad filter must not return the first `limit` matches
+  of whichever partition the broker answered first. Each partition keeps
+  only the matches it could return (the first or, for `newest-N`, the
+  last `limit`, at most one result's size), so memory stays bounded,
+  and the limit is shared by their match counts with the same `share`.
+  A search for the first matches stops as soon as every partition still
+  being read has more matches than its share: reading on could not
+  change the result, so a broad filter on a big topic ends at once
+  instead of scanning for 15 s. "More than", not "at least": a
+  partition that has exactly its share (a single partition with exactly
+  `limit` matches) reads one more, so `truncated` says whether matches
+  were left out, as an unfiltered read's does (found by the review).
+  The check runs only once every partition still being read has a
+  match, since one without cannot be settled; on a topic of a thousand
+  partitions it ran on every match and made the search CPU-bound. A
+  `newest-N` search reads its whole window, which N bounds.
+- **A partition counts as read to its end** when its record at the high
+  watermark minus one arrives. On a transactional topic that offset is
+  usually a commit marker, which the consumer reads but never passes
+  on, so such a partition never counts as done and a broad search
+  there runs on to the end of the range or the 15 s. The result is
+  still right; only the early stop is lost. Fixing it needs the
+  consumer to report where each partition ended, left until it matters.
+- **`scanned` and timeouts.** A filtered result says how many messages
+  it checked, so "no match in 30 messages" does not read like "no
+  match". A search that runs out of time after reading something
+  returns its matches with `truncated` instead of failing: unlike an
+  unfiltered read, finding nothing in 15 s is a real answer there. One
+  that read nothing fails as before.
+- **Not done:** no header column in the Messages list (the side panel
+  and the message view show them), and no server-side filtering (Kafka
+  has none; every message in the range crosses the network either way).
