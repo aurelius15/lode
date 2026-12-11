@@ -1158,6 +1158,171 @@ func TestKafkaReadFilter(t *testing.T) {
 	}
 }
 
+// TestKafkaReadJQ: jq selects and reshapes messages as kcat | jq -c
+// does, after the filter, and shares the limit between partitions by
+// matches as the filter does.
+func TestKafkaReadJQ(t *testing.T) {
+	h := newHarness(t)
+	// orders.events: record i is at partition i%3, offset i/3, with key
+	// order-<88200+i>, value {"type": created (p0), paid (p1) or shipped
+	// (p2), "order": 88200+i, "amount": <100+i>.90} and the header
+	// trace-id=9f2c<i as 4 hex digits>.
+	read := func(args map[string]any) readOut {
+		t.Helper()
+		args["connection"], args["topic"] = "events", "orders.events"
+		var out readOut
+		h.mustCall(t, "kafka_read_messages", args, &out)
+		return out
+	}
+	outputs := func(out readOut) string {
+		var b strings.Builder
+		for _, m := range out.Messages {
+			data, _ := json.Marshal(m.Output)
+			fmt.Fprintf(&b, "%d/%d %s\n", m.Partition, m.Offset, data)
+		}
+		return b.String()
+	}
+
+	// select on the parsed value, and a projection in place of the
+	// message.
+	out := read(map[string]any{"start": "oldest", "jq": `select(.value.type == "paid") | {key, order: .value.order}`})
+	want := `1/0 [{"key":"order-88201","order":88201}]
+1/1 [{"key":"order-88204","order":88204}]
+1/2 [{"key":"order-88207","order":88207}]
+1/3 [{"key":"order-88210","order":88210}]
+`
+	if got := outputs(out); got != want || out.Truncated || out.Scanned != 12 || out.JQErrors != 0 {
+		t.Errorf("select paid = %+v\n%s", out, got)
+	}
+	if m := out.Messages[0]; m.Key != nil || m.Value != nil || m.Headers != nil || m.Timestamp == "" {
+		t.Errorf("a jq message keeps key, value or headers: %+v", m)
+	}
+	// Headers by name; the filter runs first.
+	out = read(map[string]any{"start": "oldest", "filter": "shipped", "jq": `(.headers | from_entries)["trace-id"]`})
+	if got := outputs(out); got != "2/0 [\"9f2c0002\"]\n2/1 [\"9f2c0005\"]\n2/2 [\"9f2c0008\"]\n2/3 [\"9f2c000b\"]\n" {
+		t.Errorf("filter then jq = %s", got)
+	}
+	// Several outputs for one message; numbers stay as written.
+	out = read(map[string]any{"start": "oldest", "partition": 0, "limit": 1, "jq": `.value | .amount, (keys | length)`})
+	// (The test client decodes numbers as floats, so 100.90 reads 100.9.)
+	if got := outputs(out); got != "0/0 [100.9,3]\n" || !out.Truncated {
+		t.Errorf("several outputs = %s, truncated %v", got, out.Truncated)
+	}
+	// Every message matches: the limit is shared and the search stops
+	// early, as with a filter.
+	out = read(map[string]any{"start": "oldest", "jq": ".offset", "limit": 3})
+	if got := outputs(out); got != "0/0 [0]\n1/0 [0]\n2/0 [0]\n" || !out.Truncated || out.Scanned >= 12 {
+		t.Errorf("limit 3 = %s, %+v", got, out)
+	}
+	// newest-N: the newest matches of each partition.
+	out = read(map[string]any{"start": "newest-2", "jq": `select(.value.amount > 108) | .value.order`})
+	if got := outputs(out); got != "0/3 [88209]\n1/3 [88210]\n2/2 [88208]\n2/3 [88211]\n" || out.Scanned != 6 {
+		t.Errorf("newest-2 = %s, %+v", got, out)
+	}
+	// A program that fails on a message skips it and says so.
+	out = read(map[string]any{"start": "oldest", "jq": `if .offset == 0 then .value.type.x else .offset end`})
+	if len(out.Messages) != 9 || out.JQErrors != 3 || !strings.Contains(out.JQError, "string") {
+		t.Errorf("failing program = %d messages, %d errors, %q", len(out.Messages), out.JQErrors, out.JQError)
+	}
+	// Outputs stop at a result's size; an output nested too deep to
+	// walk is an error, not a crash.
+	out = read(map[string]any{"start": "oldest", "partition": 0, "limit": 1, "jq": "range(100000)"})
+	if len(out.Messages) != 1 || !out.Truncated || len(out.Messages[0].Output) >= 100000 || jsonSize(out.Messages) > maxResultBytes+256 {
+		t.Errorf("many outputs = %d outputs (%d bytes), truncated %v", len(out.Messages[0].Output), jsonSize(out.Messages), out.Truncated)
+	}
+	out = read(map[string]any{"start": "oldest", "partition": 0, "jq": "reduce range(20000) as $_ (null; [.])"})
+	if len(out.Messages) != 0 || out.JQErrors != 4 || !strings.Contains(out.JQError, "deeper than") {
+		t.Errorf("too deep = %+v", out)
+	}
+	h.mustFail(t, "kafka_read_messages", map[string]any{"connection": "events", "topic": "orders.events", "jq": ".value |"}, "jq: ")
+	h.mustFail(t, "kafka_read_messages", map[string]any{"connection": "events", "topic": "orders.events", "jq": "env.HOME, input"}, "jq: ")
+}
+
+// TestKafkaReadCountBy: count_by counts the messages of the whole range
+// by a jq expression, after filter and jq, most frequent first.
+func TestKafkaReadCountBy(t *testing.T) {
+	h := newHarness(t)
+	read := func(args map[string]any) readOut {
+		t.Helper()
+		args["connection"], args["topic"] = "events", "orders.events"
+		var out readOut
+		h.mustCall(t, "kafka_read_messages", args, &out)
+		return out
+	}
+	counts := func(out readOut) string {
+		if out.Counts == nil {
+			return "no counts"
+		}
+		data, _ := json.Marshal(*out.Counts)
+		return string(data)
+	}
+
+	out := read(map[string]any{"start": "oldest", "count_by": ".value.type"})
+	if got := counts(out); got != `[{"value":"created","count":4},{"value":"paid","count":4},{"value":"shipped","count":4}]` ||
+		len(out.Messages) != 0 || out.Matched != 12 || out.Scanned != 12 || out.Values != 3 || out.Truncated {
+		t.Errorf("by type = %s, %+v", got, out)
+	}
+	// After a filter and a jq select; ties by value.
+	out = read(map[string]any{"start": "oldest", "filter": "re:trace-id=9f2c000[0-9a]$", "jq": "select(.value.amount > 105)", "count_by": ".partition"})
+	if got := counts(out); got != `[{"value":0,"count":2},{"value":1,"count":2},{"value":2,"count":2}]` {
+		t.Errorf("filter, jq, count_by = %s, %+v", got, out)
+	}
+	if out.Matched != 6 || out.Scanned != 12 {
+		t.Errorf("filter, jq, count_by: matched %d, scanned %d", out.Matched, out.Scanned)
+	}
+	// Several values per message, on each output of jq; the limit is the
+	// number of values.
+	out = read(map[string]any{"start": "newest-1", "jq": ".value", "count_by": "keys[]", "limit": 2})
+	if got := counts(out); got != `[{"value":"amount","count":3},{"value":"order","count":3}]` || out.Values != 3 || !out.Truncated || out.Scanned != 3 {
+		t.Errorf("keys, limit 2 = %s, %+v", got, out)
+	}
+	// Failures are counted and the read goes on.
+	out = read(map[string]any{"start": "oldest", "count_by": "if .partition == 1 then error(\"p1\") else .headers[0].key end"})
+	if got := counts(out); got != `[{"value":"trace-id","count":8}]` || out.JQErrors != 4 || !strings.Contains(out.JQError, "p1") || out.Matched != 8 {
+		t.Errorf("failing count_by = %s, %+v", got, out)
+	}
+	out = read(map[string]any{"start": "oldest", "count_by": "range(2000)"})
+	if len(*out.Counts) != 0 || out.JQErrors != 12 || !strings.Contains(out.JQError, "more than 1000 values") {
+		t.Errorf("too many values = %+v", out)
+	}
+	// Long values are counted whole and shown cut.
+	out = read(map[string]any{"start": "oldest", "count_by": `("x" * 5000) + (.partition | tostring)`})
+	if got := out.Counts; got == nil || len(*got) != 3 || out.Values != 3 || !out.Truncated || (*got)[0].Count != 4 {
+		t.Errorf("long values = %+v", out)
+	}
+	// Nothing to count: an empty list, not an error.
+	out = read(map[string]any{"start": "oldest", "filter": "nothing", "count_by": "."})
+	if out.Counts == nil || len(*out.Counts) != 0 || out.Scanned != 12 {
+		t.Errorf("nothing = %+v", out)
+	}
+	h.mustFail(t, "kafka_read_messages", map[string]any{"connection": "events", "topic": "orders.events", "count_by": "{"}, "count_by: ")
+}
+
+// TestKafkaJQTimeout: a jq program that runs for ever, and a count that
+// runs out of time, end with the read and return what they have.
+func TestKafkaJQTimeout(t *testing.T) {
+	h := newHarness(t)
+	h.srv.readTimeout = 50 * time.Millisecond
+	oldest := kafka.Start{Kind: kafka.StartOldest}
+	forever, err := compileJQ("range(1e15) | empty")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	out, err := h.srv.read(context.Background(), h.kafka, "orders.events", kafka.AllPartitions, oldest, 20, &query{jq: forever})
+	if err != nil || len(out.Messages) != 0 || !out.Truncated || out.Scanned != 1 || time.Since(start) > 5*time.Second {
+		t.Errorf("endless program = %+v, %v after %s", out, err, time.Since(start))
+	}
+	byType, _ := compileJQ(".value.type")
+	out, err = h.srv.read(context.Background(), stalling{h.kafka}, "orders.events", kafka.AllPartitions, oldest, 20, &query{countBy: byType})
+	if err != nil || out.Counts == nil || len(*out.Counts) != 1 || !out.Truncated || out.Scanned != 1 || out.Matched != 1 {
+		t.Errorf("stalled count = %+v, %v", out, err)
+	}
+	if h.kafka.Consumers() != 0 {
+		t.Errorf("%d consumers still running", h.kafka.Consumers())
+	}
+}
+
 // stalling is a Kafka whose reads deliver one record, then nothing until
 // they are stopped.
 type stalling struct{ *kafkatest.Fake }
@@ -1196,7 +1361,7 @@ func TestKafkaSearchTimeout(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := h.srv.read(context.Background(), k, "orders.events", kafka.AllPartitions, oldest, 20, f)
+		out, err := h.srv.read(context.Background(), k, "orders.events", kafka.AllPartitions, oldest, 20, &query{filter: f})
 		if err != nil {
 			t.Fatalf("%s: %v", c.filter, err)
 		}
@@ -1344,7 +1509,7 @@ func TestKafkaSearchStopsEarlyOnlyWhenSettled(t *testing.T) {
 		}
 		wantTruncated := len(want) < total
 
-		out, err := h.srv.read(context.Background(), generated{h.kafka, parts, marker, rng}, "t", kafka.AllPartitions, start, limit, f)
+		out, err := h.srv.read(context.Background(), generated{h.kafka, parts, marker, rng}, "t", kafka.AllPartitions, start, limit, &query{filter: f})
 		if err != nil {
 			t.Fatal(err)
 		}

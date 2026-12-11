@@ -2734,3 +2734,99 @@ one trace (a `trace-id` header) without reading them all. SPEC §6.6 and
 - **Not done:** no header column in the Messages list (the side panel
   and the message view show them), and no server-side filtering (Kafka
   has none; every message in the range crosses the network either way).
+
+## After v0.8.0 — jq over Kafka messages for coding agents
+
+`kafka_read_messages` takes a jq program (`jq`) and a jq expression to
+count by (`count_by`), so an agent can do over MCP what
+`kcat -C … | jq` does in a shell: keep the messages that matter,
+reshape them or count them before anything reaches its context. It
+builds on the filter and the range search of the section above: `jq`
+and `count_by` run on the same range, after the filter. SPEC §7.4 says
+what they do; this records why.
+
+- **Why on lode's side.** A result holds 32 KiB, so an agent sees a few
+  dozen messages a call; finding seven FAILED orders among a million took
+  paging, or kcat and jq in a shell, outside lode's opt-in, read-only
+  and secret handling. Done in lode, the messages that do not match never
+  reach the model provider either.
+- **`jq`, beside `filter`.** `filter` is the Messages tab's `/` filter
+  and stays that. The jq program is one argument doing what `| jq -c`
+  does: `select(…)` drops a message, and the outputs replace key, value
+  and headers in the result (`output`), so a projection fits many more
+  messages into one result. A message matches when the program has an
+  output, so the limit is shared between partitions by matches and the
+  search stops early exactly as with `filter`. No separate scan limit:
+  `start` sets the range, the read timeout bounds it, and `scanned`
+  says how much was read.
+- **The input** is the message as the tool returns it, uncut, with the
+  value parsed when it is one JSON value in UTF-8 (numbers kept exact, as
+  `json.Number`), so `.value.status` works on JSON messages and a big id
+  compares exactly; a key, value or header that is not UTF-8 is base64
+  with `*_encoding`, as in results, also when it would otherwise be JSON
+  (`json.Valid` accepts Latin-1 inside strings, and decoding would turn
+  it into U+FFFD; found by the review). The key stays text (a numeric key is
+  not turned into a number); headers stay a list of `{key, value}`, as
+  names may repeat, and `from_entries` reads them by name.
+- **`count_by`** runs on each message that matches, or on each output of
+  `jq`, and returns how often each value came, most frequent first, ties
+  by their JSON, instead of messages; `limit` is the number of values,
+  so the default answers "the top 20". An expression may give several
+  values (`.value.items[].sku`). It reads the whole range (no early
+  stop: every message counts). Values are told apart by their whole JSON,
+  so two long values sharing their first 4 KiB stay two (the first
+  version grouped by the cut text; found by the review); a value is shown
+  cut past 4 KiB, which makes the result `truncated`. A counter keeps its
+  values as JSON, keyed by the JSON itself up to 64 bytes and by its
+  SHA-256 beyond, so 10,000 values cost at most about 40 MB. At most
+  10,000 distinct values are counted by value and later ones together in
+  `other`; a message whose programs give more than 1,000 values is
+  skipped as an error. `counts` is `[]`, not absent, when nothing was
+  counted.
+- **Errors.** A program that does not compile is a tool error before
+  anything is read. One that fails on a message (`.value.x` on a text
+  value) skips that message and the result says how many failed
+  (`jq_errors`) with the first error (`jq_error`), so the agent can fix
+  the program (`.value.x?`) instead of losing the read. `halt` ends a
+  message's outputs without an error, as it ends jq.
+- **Dependency: `github.com/itchyny/gojq`** (v0.12.20), a pure-Go jq,
+  so `CGO_ENABLED=0` holds. It brings `itchyny/timefmt-go`, and its
+  `go.mod` raises the indirect `mattn/go-isatty` (0.0.20 → 0.0.24) and
+  `mattn/go-runewidth` (0.0.27 → 0.0.31; the goldens are unchanged).
+  v0.12.19 would have raised neither, but v0.12.20 fixes a panic when
+  iterating on after an invalid path error and a long recurrence in
+  `jn` / `yn`, which matter in a server that runs programs it is sent.
+- **A program sees only its message.** gojq as a library gives `$ENV`
+  and `env` an empty object unless a loader is passed, and lode passes
+  none (`env:` passwords live in lode's environment); `input`, `inputs`,
+  `debug`, `stderr`, `input_filename` and modules do not compile;
+  regular expressions are Go's, linear in time. A program runs under the
+  read's context, checked between gojq's steps, so `range(1e15)` or
+  endless recursion ends with the read's 15 s, and the read returns what
+  it found. A panic in gojq becomes that message's error: the SDK does
+  not recover a handler's panic, which would end `lode mcp`. lode walks
+  outputs recursively, so one nested deeper than 10,000 levels (as deep
+  as encoding/json reads) is that message's error, not a stack overflow.
+- **Not bounded: one huge step.** The context is checked between steps,
+  not inside one, and Go cannot recover from running out of memory or
+  stack. So a single step that needs more than the machine has ends
+  `lode mcp`, as it would end jq in a shell: `[] | .[5e8] = 1` (an 8 GB
+  array), `"x" * 2e9`, `tojson` or `==` on a value nested millions deep
+  (built in a loop that keeps each step small), or big-integer
+  arithmetic whose last step outlives the deadline (found by the
+  review). Nothing in the process can bound gojq's built-ins; running
+  each read's programs in a child process (re-executing lode, with a
+  memory cap, killed at the deadline) would, at the cost of a pipe round
+  trip per message and process management. Not done here: such a
+  program is contrived rather than a slip, it comes from the user's own
+  agent on the user's own machine, and what it costs is availability,
+  not data or secrets: the tools fail until the client starts `lode mcp`
+  again (`/mcp` in Claude Code). SPEC §7.4 says so. Worth doing if
+  agents are ever sent programs they did not write.
+- **Outputs are values.** Integers beyond ±2^53, NaN, ±Inf and numbers
+  no float64 holds (`1e400` in a message) come back as text, as SQL
+  values do, so a client that decodes JSON numbers as floats cannot
+  change an id or fail on the result. An output whose JSON is over 4 KiB
+  comes back as that JSON, cut, as a string, so the result stays valid
+  JSON, and a message's outputs stop at a result's size (commas
+  counted); both say `truncated`.
