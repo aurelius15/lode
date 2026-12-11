@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"math/rand/v2"
 	"slices"
 	"strconv"
 	"strings"
@@ -1031,6 +1033,12 @@ func TestKafkaReadFilter(t *testing.T) {
 			t.Errorf("limited message %d = partition %d offset %d, want partition %d offset 0", i, m.Partition, m.Offset, i)
 		}
 	}
+	// One partition with more matches than the limit: the search stops
+	// after one more and says the result is truncated.
+	out = read(map[string]any{"start": "oldest", "partition": 0, "filter": "created", "limit": 2})
+	if len(out.Messages) != 2 || !out.Truncated || out.Scanned != 3 || out.Messages[1].Offset != 1 {
+		t.Errorf("one partition, limit 2 = %+v", out)
+	}
 	// newest-N: the newest matches of each partition.
 	out = read(map[string]any{"start": "newest-4", "filter": "order-", "limit": 3})
 	if len(out.Messages) != 3 || !out.Truncated {
@@ -1117,6 +1125,151 @@ func TestKafkaSearchTimeout(t *testing.T) {
 	}
 }
 
+// generated is a Kafka over generated partitions whose reads deliver
+// the records in runs from random partitions, as a broker's fetches do.
+// A record's value says whether it matches ("m") or not ("-"); a
+// partition marked in marker ends with a transaction marker, an offset
+// that is read but never delivered.
+type generated struct {
+	*kafkatest.Fake
+	parts  [][]bool
+	marker []bool
+	rng    *rand.Rand
+}
+
+func (g generated) Resolve(_ context.Context, _ string, _ int32, start kafka.Start) (kafka.Positions, error) {
+	pos := kafka.Positions{}
+	for p, recs := range g.parts {
+		hi := int64(len(recs))
+		r := kafka.Range{High: hi}
+		if start.Kind == kafka.StartNewestMinus {
+			r.Start = max(hi-start.N, 0)
+		}
+		pos[int32(p)] = r
+	}
+	return pos, nil
+}
+
+func (g generated) Consume(ctx context.Context, spec kafka.ConsumeSpec) (<-chan kafka.Record, <-chan error) {
+	next := maps.Clone(spec.Offsets)
+	var order []kafka.Record
+	for {
+		var open []int32
+		for p, o := range next {
+			if o < spec.Until[p] {
+				open = append(open, p)
+			}
+		}
+		if len(open) == 0 {
+			break
+		}
+		slices.Sort(open)
+		p := open[g.rng.IntN(len(open))]
+		for n := 1 + g.rng.IntN(4); n > 0 && next[p] < spec.Until[p]; n-- {
+			o := next[p]
+			next[p]++
+			if g.marker[p] && o == int64(len(g.parts[p]))-1 {
+				continue
+			}
+			v := "-"
+			if g.parts[p][o] {
+				v = "m"
+			}
+			order = append(order, kafka.Record{Partition: p, Offset: o, Value: []byte(v)})
+		}
+	}
+	out, errs := make(chan kafka.Record), make(chan error)
+	go func() {
+		defer close(errs)
+		defer close(out)
+		for _, r := range order {
+			select {
+			case out <- r:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return out, errs
+}
+
+// TestKafkaSearchStopsEarlyOnlyWhenSettled: a search that stops early
+// returns what reading every message would, truncated flag included.
+func TestKafkaSearchStopsEarlyOnlyWhenSettled(t *testing.T) {
+	h := newHarness(t)
+	f, err := kafka.ParseFilter("m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rng := rand.New(rand.NewPCG(1, 2))
+	for i := range 3000 {
+		parts := make([][]bool, 1+rng.IntN(5))
+		marker := make([]bool, len(parts))
+		for p := range parts {
+			parts[p] = make([]bool, rng.IntN(12))
+			for o := range parts[p] {
+				parts[p][o] = rng.IntN(3) > 0
+			}
+			if len(parts[p]) > 0 && rng.IntN(4) == 0 {
+				marker[p] = true
+				parts[p][len(parts[p])-1] = false
+			}
+		}
+		limit := 1 + rng.IntN(8)
+		start := kafka.Start{Kind: kafka.StartOldest}
+		if rng.IntN(3) == 0 {
+			start = kafka.Start{Kind: kafka.StartNewestMinus, N: int64(1 + rng.IntN(10))}
+		}
+		// What reading every message gives.
+		window := func(p int) []bool {
+			if start.Kind == kafka.StartNewestMinus {
+				return parts[p][max(len(parts[p])-int(start.N), 0):]
+			}
+			return parts[p]
+		}
+		counts, matched := map[int32]int64{}, map[int32][]int64{}
+		var total int
+		for p := range parts {
+			first := len(parts[p]) - len(window(p))
+			for o, m := range window(p) {
+				if m {
+					matched[int32(p)] = append(matched[int32(p)], int64(first+o))
+					total++
+				}
+			}
+			counts[int32(p)] = int64(min(len(matched[int32(p)]), limit))
+		}
+		alloc, _ := share(counts, int64(limit))
+		var want []string
+		for p := range parts {
+			offs := matched[int32(p)]
+			n := int(alloc[int32(p)])
+			if start.Kind == kafka.StartNewestMinus {
+				offs = offs[len(offs)-n:]
+			} else {
+				offs = offs[:n]
+			}
+			for _, o := range offs {
+				want = append(want, fmt.Sprintf("%d/%d", p, o))
+			}
+		}
+		wantTruncated := len(want) < total
+
+		out, err := h.srv.read(context.Background(), generated{h.kafka, parts, marker, rng}, "t", kafka.AllPartitions, start, limit, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, m := range out.Messages {
+			got = append(got, fmt.Sprintf("%d/%d", m.Partition, m.Offset))
+		}
+		if !slices.Equal(got, want) || out.Truncated != wantTruncated {
+			t.Fatalf("case %d (%v, markers %v, limit %d, start %s): got %v truncated %v, want %v truncated %v",
+				i, parts, marker, limit, start, got, out.Truncated, want, wantTruncated)
+		}
+	}
+}
+
 // TestSettled: a search for the first matches stops only when no
 // partition still being read could get a larger share.
 func TestSettled(t *testing.T) {
@@ -1129,15 +1282,16 @@ func TestSettled(t *testing.T) {
 		limit int
 		want  bool
 	}{
-		{[]part{{1, false}, {1, false}}, 4, false},          // under the limit
-		{[]part{{3, false}, {3, false}}, 4, true},           // each has more than its 2
-		{[]part{{3, false}, {2, false}}, 4, false},          // the second has only its share
-		{[]part{{3, false}, {2, true}}, 4, true},            // ... but it is done
-		{[]part{{9, false}, {0, false}}, 4, false},          // the second may still match
-		{[]part{{9, false}, {0, true}}, 4, true},            // the first takes the whole limit
-		{[]part{{4, false}, {0, true}, {0, true}}, 4, true}, // the whole limit, exactly
-		{[]part{{5, false}, {1, true}}, 4, true},            // 3 + 1, more than 3
-		{[]part{{3, false}, {1, true}}, 4, false},           // 3 + 1, exactly 3
+		{[]part{{1, false}, {1, false}}, 4, false},           // under the limit
+		{[]part{{3, false}, {3, false}}, 4, true},            // each has more than its 2
+		{[]part{{3, false}, {2, false}}, 4, false},           // the second has only its share
+		{[]part{{3, false}, {2, true}}, 4, true},             // ... but it is done
+		{[]part{{9, false}, {0, false}}, 4, false},           // the second may still match
+		{[]part{{9, false}, {0, true}}, 4, true},             // the first takes the whole limit
+		{[]part{{4, false}, {0, true}, {0, true}}, 4, false}, // the whole limit, exactly: more may follow
+		{[]part{{5, false}, {0, true}, {0, true}}, 4, true},  // one more than the limit
+		{[]part{{5, false}, {1, true}}, 4, true},             // 3 + 1, more than 3
+		{[]part{{3, false}, {1, true}}, 4, false},            // 3 + 1, exactly 3
 	} {
 		found := map[int32]*hits{}
 		for i, p := range c.parts {

@@ -2632,10 +2632,23 @@ one trace (a `trace-id` header) without reading them all. SPEC §6.6 and
   last `limit`, at most one result's size), so memory stays bounded,
   and the limit is shared by their match counts with the same `share`.
   A search for the first matches stops as soon as every partition still
-  being read has more matches than its share (or the whole limit):
-  reading on could not change the result, so a broad filter on a big
-  topic ends at once instead of scanning for 15 s. A `newest-N` search
-  reads its whole window, which N bounds.
+  being read has more matches than its share: reading on could not
+  change the result, so a broad filter on a big topic ends at once
+  instead of scanning for 15 s. "More than", not "at least": a
+  partition that has exactly its share (a single partition with exactly
+  `limit` matches) reads one more, so `truncated` says whether matches
+  were left out, as an unfiltered read's does (found by the review).
+  The check runs only once every partition still being read has a
+  match, since one without cannot be settled; on a topic of a thousand
+  partitions it ran on every match and made the search CPU-bound. A
+  `newest-N` search reads its whole window, which N bounds.
+- **A partition counts as read to its end** when its record at the high
+  watermark minus one arrives. On a transactional topic that offset is
+  usually a commit marker, which the consumer reads but never passes
+  on, so such a partition never counts as done and a broad search
+  there runs on to the end of the range or the 15 s. The result is
+  still right; only the early stop is lost. Fixing it needs the
+  consumer to report where each partition ended, left until it matters.
 - **`scanned` and timeouts.** A filtered result says how many messages
   it checked, so "no match in 30 messages" does not read like "no
   match". A search that runs out of time after reading something

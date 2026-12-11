@@ -505,7 +505,9 @@ func (s *Server) search(ctx context.Context, cancel context.CancelFunc, k kafka.
 		return out, nil
 	}
 	recs, errs := k.Consume(ctx, kafka.ConsumeSpec{Topic: topic, Offsets: offsets, Until: until})
-	seq := 0
+	// waiting counts the partitions still being read without a match:
+	// while one is left, the search cannot be settled.
+	seq, waiting := 0, len(found)
 	for r := range recs {
 		out.Scanned++
 		h := found[r.Partition]
@@ -515,13 +517,21 @@ func (s *Server) search(ctx context.Context, cancel context.CancelFunc, k kafka.
 		changed := false
 		if !h.done && r.Offset+1 >= until[r.Partition] {
 			h.done, changed = true, true
+			if h.matched == 0 {
+				waiting--
+			}
 		}
 		if f.Match(&r) {
+			if h.matched == 0 && !h.done {
+				waiting--
+			}
 			h.add(r, seq, limit, newest)
 			seq++
-			changed = changed || h.matched <= int64(limit)
+			// Past limit+1 a partition's matches no longer change
+			// whether the search is settled.
+			changed = changed || h.matched <= int64(limit)+1
 		}
-		if !newest && changed && settled(found, limit) {
+		if !newest && changed && waiting == 0 && settled(found, limit) {
 			break
 		}
 	}
@@ -602,8 +612,8 @@ func (h *hits) add(r kafka.Record, seq, limit int, newest bool) {
 
 // settled reports whether a search for the first matches can stop: every
 // partition still being read has more matches than its share of the
-// limit, or the whole limit, so later matches would not be returned and
-// would not change any partition's share.
+// limit, so later matches would not be returned, would not change any
+// partition's share, and the result is known to be truncated.
 func settled(found map[int32]*hits, limit int) bool {
 	counts := make(map[int32]int64, len(found))
 	var total int64
@@ -616,7 +626,7 @@ func settled(found map[int32]*hits, limit int) bool {
 	}
 	alloc, _ := share(counts, int64(limit))
 	for p, h := range found {
-		if !h.done && h.matched <= alloc[p] && alloc[p] < int64(limit) {
+		if !h.done && h.matched <= alloc[p] {
 			return false
 		}
 	}
