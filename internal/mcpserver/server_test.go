@@ -986,6 +986,169 @@ func TestKafkaReadSharesPartitions(t *testing.T) {
 	}
 }
 
+// TestKafkaReadFilter: a filter searches the whole range, matching the
+// key, the value or a header as key=value, and shares the limit between
+// the partitions by their matches.
+func TestKafkaReadFilter(t *testing.T) {
+	h := newHarness(t)
+	// orders.events: record i is at partition i%3, offset i/3, with key
+	// order-<88200+i>, type created (p0), paid (p1) or shipped (p2) and
+	// the header trace-id=9f2c<i as 4 hex digits>.
+	read := func(args map[string]any) readOut {
+		t.Helper()
+		args["connection"], args["topic"] = "events", "orders.events"
+		var out readOut
+		h.mustCall(t, "kafka_read_messages", args, &out)
+		return out
+	}
+	// One header among all the messages: the whole range is read.
+	out := read(map[string]any{"start": "oldest", "filter": "TRACE-ID=9f2c000a"})
+	if len(out.Messages) != 1 || out.Truncated || out.Scanned != 12 {
+		t.Fatalf("header filter = %+v", out)
+	}
+	if m := out.Messages[0]; m.Partition != 1 || m.Offset != 3 || *m.Key != "order-88210" || len(m.Headers) != 1 {
+		t.Errorf("header match = %+v", m)
+	}
+	// A regular expression, per header.
+	out = read(map[string]any{"start": "oldest", "filter": `re:^trace-id=9f2c000[0-2]$`})
+	if len(out.Messages) != 3 || out.Truncated {
+		t.Errorf("regex filter = %+v", out)
+	}
+	// Values match too; newest-N searches the last N of each partition.
+	out = read(map[string]any{"start": "newest-2", "filter": `"paid"`})
+	if len(out.Messages) != 2 || out.Truncated || out.Scanned != 6 ||
+		out.Messages[0].Partition != 1 || out.Messages[0].Offset != 2 || out.Messages[1].Offset != 3 {
+		t.Errorf("newest-2 paid = %+v", out)
+	}
+	// More matches than the limit: one from each partition, the first
+	// ones, and the read stops once more could not change that.
+	out = read(map[string]any{"start": "oldest", "filter": "trace-id", "limit": 3})
+	if len(out.Messages) != 3 || !out.Truncated || out.Scanned >= 12 {
+		t.Fatalf("limited filter = %+v", out)
+	}
+	for i, m := range out.Messages {
+		if m.Partition != int32(i) || m.Offset != 0 {
+			t.Errorf("limited message %d = partition %d offset %d, want partition %d offset 0", i, m.Partition, m.Offset, i)
+		}
+	}
+	// newest-N: the newest matches of each partition.
+	out = read(map[string]any{"start": "newest-4", "filter": "order-", "limit": 3})
+	if len(out.Messages) != 3 || !out.Truncated {
+		t.Fatalf("newest filter = %+v", out)
+	}
+	for i, m := range out.Messages {
+		if m.Partition != int32(i) || m.Offset != 3 {
+			t.Errorf("newest message %d = partition %d offset %d, want partition %d offset 3", i, m.Partition, m.Offset, i)
+		}
+	}
+	// Nothing matches: an empty result that says how much was read.
+	out = read(map[string]any{"start": "oldest", "filter": "nothing"})
+	if len(out.Messages) != 0 || out.Truncated || out.Scanned != 12 {
+		t.Errorf("no match = %+v", out)
+	}
+	// An empty filter, or re: alone, filters nothing.
+	out = read(map[string]any{"start": "oldest", "filter": "re:"})
+	if len(out.Messages) != 12 || out.Scanned != 0 {
+		t.Errorf("empty filter = %+v", out)
+	}
+	h.mustFail(t, "kafka_read_messages", map[string]any{"connection": "events", "topic": "orders.events", "filter": "re:("}, "filter: error parsing regexp")
+
+	h.srv.readTimeout = 50 * time.Millisecond
+	h.kafka.SetDelay(5 * time.Second)
+	h.mustFail(t, "kafka_read_messages", map[string]any{"connection": "events", "topic": "orders.events", "filter": "x"}, "timed out after 50ms")
+	if h.kafka.Consumers() != 0 {
+		t.Errorf("%d consumers still running", h.kafka.Consumers())
+	}
+}
+
+// stalling is a Kafka whose reads deliver one record, then nothing until
+// they are stopped.
+type stalling struct{ *kafkatest.Fake }
+
+func (s stalling) Consume(ctx context.Context, spec kafka.ConsumeSpec) (<-chan kafka.Record, <-chan error) {
+	in, errs := s.Fake.Consume(ctx, spec)
+	out := make(chan kafka.Record)
+	go func() {
+		defer close(out)
+		if r, ok := <-in; ok {
+			select {
+			case out <- r:
+			case <-ctx.Done():
+			}
+		}
+		<-ctx.Done()
+		for range in {
+			continue
+		}
+	}()
+	return out, errs
+}
+
+// TestKafkaSearchTimeout: a search that runs out of time after reading
+// something returns what it found, truncated, instead of failing.
+func TestKafkaSearchTimeout(t *testing.T) {
+	h := newHarness(t)
+	h.srv.readTimeout = 50 * time.Millisecond
+	k := stalling{h.kafka}
+	oldest := kafka.Start{Kind: kafka.StartOldest}
+	for _, c := range []struct {
+		filter string
+		want   int
+	}{{"order-88200", 1}, {"nothing", 0}} {
+		f, err := kafka.ParseFilter(c.filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := h.srv.read(context.Background(), k, "orders.events", kafka.AllPartitions, oldest, 20, f)
+		if err != nil {
+			t.Fatalf("%s: %v", c.filter, err)
+		}
+		if len(out.Messages) != c.want || !out.Truncated || out.Scanned != 1 {
+			t.Errorf("%s: %+v", c.filter, out)
+		}
+	}
+	// Without a filter a read that times out keeps what it read too.
+	out, err := h.srv.read(context.Background(), k, "orders.events", kafka.AllPartitions, oldest, 20, nil)
+	if err != nil || len(out.Messages) != 1 || !out.Truncated || out.Scanned != 0 {
+		t.Errorf("unfiltered: %+v, %v", out, err)
+	}
+	if h.kafka.Consumers() != 0 {
+		t.Errorf("%d consumers still running", h.kafka.Consumers())
+	}
+}
+
+// TestSettled: a search for the first matches stops only when no
+// partition still being read could get a larger share.
+func TestSettled(t *testing.T) {
+	type part struct {
+		matched int64
+		done    bool
+	}
+	for _, c := range []struct {
+		parts []part
+		limit int
+		want  bool
+	}{
+		{[]part{{1, false}, {1, false}}, 4, false},          // under the limit
+		{[]part{{3, false}, {3, false}}, 4, true},           // each has more than its 2
+		{[]part{{3, false}, {2, false}}, 4, false},          // the second has only its share
+		{[]part{{3, false}, {2, true}}, 4, true},            // ... but it is done
+		{[]part{{9, false}, {0, false}}, 4, false},          // the second may still match
+		{[]part{{9, false}, {0, true}}, 4, true},            // the first takes the whole limit
+		{[]part{{4, false}, {0, true}, {0, true}}, 4, true}, // the whole limit, exactly
+		{[]part{{5, false}, {1, true}}, 4, true},            // 3 + 1, more than 3
+		{[]part{{3, false}, {1, true}}, 4, false},           // 3 + 1, exactly 3
+	} {
+		found := map[int32]*hits{}
+		for i, p := range c.parts {
+			found[int32(i)] = &hits{matched: p.matched, done: p.done}
+		}
+		if got := settled(found, c.limit); got != c.want {
+			t.Errorf("settled(%+v, %d) = %v, want %v", c.parts, c.limit, got, c.want)
+		}
+	}
+}
+
 // TestRedisSideEffectsRefused: commands the flag policy lets through but
 // that act on the server or other clients never run.
 func TestRedisSideEffectsRefused(t *testing.T) {

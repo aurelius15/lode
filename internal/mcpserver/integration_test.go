@@ -4,6 +4,7 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -185,6 +186,27 @@ func TestIntegrationMCPKafka(t *testing.T) {
 	h.mustCall(t, "kafka_read_messages", map[string]any{"connection": "kafka-local", "topic": "lode.orders", "start": "oldest", "limit": 7}, &msgs)
 	if len(msgs.Messages) != 7 || !msgs.Truncated {
 		t.Errorf("read %d messages, truncated %v; want 7, true", len(msgs.Messages), msgs.Truncated)
+	}
+	// A filter on a header: the seed gives one message this trace-id
+	// (tools/kafkaseed), so the whole topic is read to find it.
+	seven := uint64(7)
+	msgs = readOut{}
+	h.mustCall(t, "kafka_read_messages", map[string]any{"connection": "kafka-local", "topic": "lode.orders", "start": "oldest",
+		"filter": fmt.Sprintf("trace-id=%016x", seven*0x9e3779b97f4a7c15)}, &msgs)
+	if len(msgs.Messages) != 1 || msgs.Messages[0].Key == nil || *msgs.Messages[0].Key != "order-88007" || msgs.Truncated || msgs.Scanned < 600 {
+		t.Errorf("header filter = %+v", msgs)
+	}
+	// Every message matches: the limit is shared between the six
+	// partitions, one from each, not the first six to arrive.
+	msgs = readOut{}
+	h.mustCall(t, "kafka_read_messages", map[string]any{"connection": "kafka-local", "topic": "lode.orders", "start": "oldest",
+		"limit": 6, "filter": "source=lode-seed"}, &msgs)
+	parts := map[int32]bool{}
+	for _, m := range msgs.Messages {
+		parts[m.Partition] = true
+	}
+	if len(msgs.Messages) != 6 || len(parts) != 6 || !msgs.Truncated {
+		t.Errorf("shared filter = %d messages from %d partitions, truncated %v", len(msgs.Messages), len(parts), msgs.Truncated)
 	}
 	h.mustCall(t, "kafka_describe_topic", map[string]any{"connection": "kafka-local", "topic": "lode.orders"}, nil)
 	h.mustCall(t, "kafka_brokers", conn, nil)

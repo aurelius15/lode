@@ -115,7 +115,7 @@ Everywhere: `↑↓` / `jk` move, `enter` open, `esc` back, `/` filter, `<` `>` 
 |---|---|
 | SQL | **Tables**: `enter` preview (`n`/`N` page, `o`/`O` order by the column ascending / descending, `enter` record), `d` DDL, `s` schema · **Query**: `i` edit, `ctrl+r` run, `tab` / `ctrl+space` complete keywords, tables and columns, `ctrl+c` cancel, `ctrl+p`/`ctrl+n` history, `e` export (CSV, JSON lines or JSON; `ctrl+y` in the dialog copies instead) · **Activity**: `a` idle sessions, `x` cancel query, `X` terminate · **Info** · `u` usql |
 | Redis | **Keys**: `/` MATCH glob, `t` tree, `enter` value, `T` TTL, `x` delete, `D` db, `m` scan more · **Console**: `tab` / `ctrl+space` complete commands, subcommands and keys, `↑↓` history, `SUBSCRIBE` until `esc` · **Activity**: `a` idle clients, `s` slowlog, `L` latency, `n` node, `x` kill · **Info**: `b` big keys · `u` redis-cli |
-| Kafka | **Topics**: `enter` messages, `p` produce, `a` internal topics · **Messages**: `o` start position, `f` follow / stop, `P` partition, `t` topic, `e` export (`ctrl+y` copies) · **Groups**: `enter` details, `o` reset offsets · **Brokers** · `k` kcat |
+| Kafka | **Topics**: `enter` messages, `p` produce, `a` internal topics · **Messages**: `/` filter on key, value or a header (`trace-id=9f2c`; `re:` regex), `o` start position, `f` follow / stop, `P` partition, `t` topic, `e` export (`ctrl+y` copies) · **Groups**: `enter` details, `o` reset offsets · **Brokers** · `k` kcat |
 
 ## Production safety
 
@@ -154,7 +154,7 @@ and mark each connection an agent may use with `mcp: true` (none is served witho
     mcp: true
 ```
 
-Then ask, for example, "which orders in pg-local have no items?" or "what is the lag of the orders-indexer group?". The agent gets 17 tools: `list_connections` and `check_connection`; `sql_list_schemas`, `sql_list_tables`, `sql_describe_table` and `sql_query`; `redis_scan`, `redis_get`, `redis_command`, `redis_info` and `redis_slowlog`; `kafka_list_topics`, `kafka_describe_topic`, `kafka_read_messages`, `kafka_list_groups`, `kafka_describe_group` and `kafka_brokers`.
+Then ask, for example, "which orders in pg-local have no items?" or "what is the lag of the orders-indexer group?". The agent gets 17 tools: `list_connections` and `check_connection`; `sql_list_schemas`, `sql_list_tables`, `sql_describe_table` and `sql_query`; `redis_scan`, `redis_get`, `redis_command`, `redis_info` and `redis_slowlog`; `kafka_list_topics`, `kafka_describe_topic`, `kafka_read_messages`, `kafka_list_groups`, `kafka_describe_group` and `kafka_brokers`. `kafka_read_messages` takes the Messages tab's filter, so an agent can search a time range for the messages carrying a header such as `trace-id=9f2c`.
 
 - **Read-only, always**: every connection is opened read-only whatever its `readonly:` says. SQL statements that may write are refused before they are sent (and the session is read-only too), Redis write, admin and dangerous commands are refused, Kafka is read without a consumer group, and no tool writes.
 - **Opt-in per connection**: only connections with `mcp: true` are served, prod ones included; `lode ls` shows them in its `MCP` column. `lode mcp pg-local billing-dev` serves just those two; naming one without `mcp: true` is an error. What the agent reads goes to its model provider, so mark only connections whose data may go there.

@@ -1,11 +1,8 @@
 package kafkaws
 
 import (
-	"regexp"
 	"strconv"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/charmbracelet/lipgloss"
 
@@ -91,80 +88,4 @@ func (r *ring) at(i int) *entry { return r.items[(r.start+i)%len(r.items)] }
 func (r *ring) clear() {
 	clear(r.items)
 	r.start, r.n, r.dropped = 0, 0, 0
-}
-
-// matcher is the `/` filter (SPEC §6.6): a case-insensitive substring of
-// the key or the value, or with a re: prefix a regular expression (Go
-// syntax, case-sensitive unless it starts with (?i)). nil matches
-// everything.
-type matcher struct {
-	sub string // lower-cased
-	re  *regexp.Regexp
-}
-
-// parseFilter turns the filter text into a matcher.
-func parseFilter(s string) (*matcher, error) {
-	if rest, ok := strings.CutPrefix(s, "re:"); ok {
-		if rest == "" {
-			return nil, nil
-		}
-		re, err := regexp.Compile(rest)
-		if err != nil {
-			return nil, err
-		}
-		return &matcher{re: re}, nil
-	}
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return nil, nil
-	}
-	return &matcher{sub: strings.ToLower(s)}, nil
-}
-
-// matches reports whether the record's key or value passes.
-func (m *matcher) matches(r *kafka.Record) bool {
-	if m == nil {
-		return true
-	}
-	if m.re != nil {
-		return m.re.Match(r.Key) || m.re.Match(r.Value)
-	}
-	return containsFold(r.Key, m.sub) || containsFold(r.Value, m.sub)
-}
-
-// containsFold reports whether b contains sub (already lower-cased),
-// ignoring case; ASCII queries are matched without allocating.
-func containsFold(b []byte, sub string) bool {
-	if len(sub) == 0 {
-		return true
-	}
-	if len(sub) > len(b) {
-		return false
-	}
-	for i := 0; i < len(sub); i++ {
-		if sub[i] >= utf8.RuneSelf {
-			return strings.Contains(strings.ToLower(string(b)), sub)
-		}
-	}
-	first := sub[0]
-	for i := 0; i+len(sub) <= len(b); i++ {
-		if lower(b[i]) != first {
-			continue
-		}
-		j := 1
-		for j < len(sub) && lower(b[i+j]) == sub[j] {
-			j++
-		}
-		if j == len(sub) {
-			return true
-		}
-	}
-	return false
-}
-
-func lower(c byte) byte {
-	if 'A' <= c && c <= 'Z' {
-		return c + 'a' - 'A'
-	}
-	return c
 }

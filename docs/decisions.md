@@ -2594,3 +2594,54 @@ wins. SPEC §4 says so; this records why and how.
   written after a tag the tagged value (`TestMergeKeys`,
   `TestMergeKeysAnchors`, `TestAnchoredTemplates` and
   `TestMergeKeyCannotDropProd` then pass on plain `yaml.Unmarshal`).
+
+## After v0.8.0 — filtering Kafka messages by their headers
+
+The Messages tab's `/` filter matched only the key and the value, and
+`kafka_read_messages` had no filter, so neither found the messages of
+one trace (a `trace-id` header) without reading them all. SPEC §6.6 and
+§7.4 say what the filter does now; this records why.
+
+- **One filter, in the backend.** `kafka.Filter` (`ParseFilter`,
+  `Match`) replaces the Messages tab's own matcher and serves
+  `kafka_read_messages` too, as the Redis console policy and `MayWrite`
+  serve both the TUI and lode mcp: an agent and a person get the same
+  answer for the same text.
+- **A header reads as `key=value`**, the syntax the produce form takes.
+  One text then covers the usual searches: `trace-id=9f2c` (that
+  header), `trace-id` (every message carrying it) and `9f2c` (the value
+  wherever it is). The key, the value and each header are matched one at
+  a time, so a substring never spans two headers and `re:^…$` anchors to
+  one header. No `h:` or `key:` prefix to choose what is searched: a
+  value that happens to contain the text matches too, which a filter
+  that narrows a buffer can live with, and `key=value` text rarely
+  appears in a JSON value.
+- **A filtered `kafka_read_messages` searches the range** rather than
+  filtering the `limit` messages an unfiltered read would return, which
+  would make the filter useless past a handful of messages. It reads
+  each partition from the start position to the high watermark of when
+  it started (`newest-N`: the last N), bounded by the same 15 s. The
+  default start stays `newest-10`, so a search with no start covers
+  little; the argument's description tells the agent to pair the filter
+  with a start such as `time:-1h`.
+- **Matches are shared between partitions, as messages are.** The fix
+  that made unfiltered reads share the limit (after v0.6.0) applies to
+  matches too: a broad filter must not return the first `limit` matches
+  of whichever partition the broker answered first. Each partition keeps
+  only the matches it could return (the first or, for `newest-N`, the
+  last `limit`, at most one result's size), so memory stays bounded,
+  and the limit is shared by their match counts with the same `share`.
+  A search for the first matches stops as soon as every partition still
+  being read has more matches than its share (or the whole limit):
+  reading on could not change the result, so a broad filter on a big
+  topic ends at once instead of scanning for 15 s. A `newest-N` search
+  reads its whole window, which N bounds.
+- **`scanned` and timeouts.** A filtered result says how many messages
+  it checked, so "no match in 30 messages" does not read like "no
+  match". A search that runs out of time after reading something
+  returns its matches with `truncated` instead of failing: unlike an
+  unfiltered read, finding nothing in 15 s is a real answer there. One
+  that read nothing fails as before.
+- **Not done:** no header column in the Messages list (the side panel
+  and the message view show them), and no server-side filtering (Kafka
+  has none; every message in the range crosses the network either way).
