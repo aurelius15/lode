@@ -39,7 +39,7 @@ brew install --HEAD aurelius15/tap/lode   # main, built from source with Go
 
 **Installed from the old `aurelius15/lode` tap** (this repository, through v0.5.1)? lode moved to `aurelius15/tap`; if `brew update` does not move your install, run `brew uninstall lode && brew untap aurelius15/lode && brew install aurelius15/tap/lode`.
 
-**Go** 1.27.4+:
+**Go** 1.27.5+:
 
 ```sh
 go install github.com/aurelius15/lode/cmd/lode@latest
