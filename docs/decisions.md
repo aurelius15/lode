@@ -2594,3 +2594,62 @@ wins. SPEC §4 says so; this records why and how.
   written after a tag the tagged value (`TestMergeKeys`,
   `TestMergeKeysAnchors`, `TestAnchoredTemplates` and
   `TestMergeKeyCannotDropProd` then pass on plain `yaml.Unmarshal`).
+
+## After v0.8.0 — query plans for coding agents (`sql_explain`)
+
+`lode mcp` has an 18th tool, `sql_explain`: the plan of one query, and
+with `analyze: true` the plan with actual rows and times. SPEC §7.4 says
+what it does; this records why. The TUI is unchanged.
+
+- **A tool rather than `EXPLAIN` through `sql_query`.** `sql_query`
+  already ran `EXPLAIN …` as a read. The tool adds three things: it
+  knows each engine's syntax, so an agent asks the same way everywhere;
+  it names the format of what comes back; and it returns the plan whole.
+  `sql_query` cuts each cell at 4 KiB, and MySQL's tree or a JSON plan is
+  a single cell, so all but small plans came back cut. A plan gets the
+  result limit instead: 32 KiB of lines, each line cut at 4 KiB like a
+  value.
+- **The format people read.** Postgres text, MySQL tree, MariaDB JSON
+  (MariaDB has no tree format). Text and tree are what the engines' docs
+  and most writing about plans use, and they are much smaller than JSON.
+  There is no `format` argument; one can be added if agents need JSON.
+- **Lines, not one string.** `plan` is a list of lines, so the result
+  limit cuts between lines and counts their JSON size, escapes included,
+  the way it counts rows. Postgres prints a row per line; MySQL and
+  MariaDB one value holding every line, which is split.
+- **Reads only, as in `sql_query`.** The statement must pass `MayWrite`,
+  with or without `analyze`, and start with `SELECT`, `WITH`, `VALUES` or
+  `TABLE`, since lode puts the `EXPLAIN` in front of it. An `EXPLAIN`,
+  `DESCRIBE` or `DESC` (and on MariaDB `ANALYZE`) is refused with a
+  pointer to `analyze`; anything else, several statements included, is
+  "not explainable". A plain `EXPLAIN` of a write would not run it, but
+  explaining writes is left for later: one rule for both tools is
+  simpler to trust, and an agent can explain the `SELECT` that finds the
+  rows a write would touch.
+- **No `TABLE` on MariaDB.** MariaDB has no `TABLE` statement, and
+  `ANALYZE` followed by `TABLE` reads like `ANALYZE TABLE`, which
+  updates statistics. Whatever MariaDB's grammar makes of `ANALYZE
+  FORMAT=JSON TABLE t`, lode never sends it.
+- **`analyze` runs the query to the end.** It has the same refusal, the
+  read-only session (applied again before the statement, §7.1) and the
+  30 s timeout with a server-side cancel as `sql_query`. Unlike
+  `sql_query`, which stops at its row limit, `EXPLAIN ANALYZE` reads
+  everything the query reads; the tool description says so, and the
+  timeout bounds the load. Postgres adds `BUFFERS` (pages hit and read),
+  which tells a cold read from a slow plan. Prod connections get no
+  special case: every connection is read-only over MCP and served only
+  with `mcp: true`.
+- **MySQL versions.** `FORMAT=TREE` needs MySQL 8.0.16, and `EXPLAIN
+  ANALYZE FORMAT=TREE` 8.0.21. The grammars of 8.0.18, 8.0.21 and 8.4
+  were read for this: 8.0.18–8.0.20 take no format after `ANALYZE`. The
+  format is named rather than left to the default because the default
+  can be JSON (8.4 takes it from the `explain_format` variable). Older
+  8.0 releases, all out of support, get the server's syntax error; SPEC
+  §9's MySQL 8.0+ holds for everything else.
+- **Built in `sqldb`, run through `Query`.** `sqldb.Explain` builds the
+  statement from per-engine prefixes in the dialect files (SPEC §12) and
+  `sqldb.PlanFormat` names the format, so the backend interfaces do not
+  change. Running it through `Query` applies the read-only setting again
+  and cancels on the server. `Explain` does not check `MayWrite`; its
+  callers do, so a later TUI key could explain writes on a writable
+  connection.

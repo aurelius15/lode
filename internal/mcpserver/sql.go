@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/aurelius15/lode/internal/backend/sqldb"
@@ -11,8 +12,9 @@ import (
 
 // SQL limits (SPEC §7.4).
 const (
-	// queryTimeout bounds sql_query. The TUI's Query tab has no timeout
-	// (the user cancels with ctrl+c); an agent's call needs one.
+	// queryTimeout bounds sql_query and sql_explain. The TUI's Query tab
+	// has no timeout (the user cancels with ctrl+c); an agent's call
+	// needs one.
 	queryTimeout = 30 * time.Second
 	// defaultQueryRows is sql_query's row limit when none is given; the
 	// most is defaults.query_row_limit.
@@ -100,6 +102,21 @@ type queryIn struct {
 	connArg
 	Statement string `json:"statement" jsonschema:"one SQL statement; statements that may write are refused"`
 	Limit     int    `json:"limit,omitempty" jsonschema:"rows to return (default 100; at most the config's query_row_limit, 1000 by default)"`
+}
+
+type explainIn struct {
+	connArg
+	Statement string `json:"statement" jsonschema:"one SELECT, WITH, VALUES or TABLE statement, without EXPLAIN; statements that may write are refused"`
+	Analyze   bool   `json:"analyze,omitempty" jsonschema:"run the statement to the end and add actual rows and times (EXPLAIN ANALYZE); its rows are discarded"`
+}
+
+type explainOut struct {
+	Engine string `json:"engine" jsonschema:"postgres, mysql or mariadb"`
+	Format string `json:"format" jsonschema:"text (Postgres), tree (MySQL) or json (MariaDB)"`
+	// Plan is the plan as the server prints it, a line per element.
+	Plan      []string `json:"plan" jsonschema:"the plan as the server prints it, one line per element"`
+	Truncated bool     `json:"truncated,omitempty" jsonschema:"the plan was cut to fit"`
+	ElapsedMs float64  `json:"elapsed_ms"`
 }
 
 type fieldOut struct {
@@ -249,21 +266,66 @@ func (s *Server) addSQLTools() {
 			// and also stops built-ins with side effects (nextval,
 			// pg_advisory_lock, …) that a read-only session allows.
 			if sqldb.MayWrite(db.Flavor(), stmt) {
-				return queryOut{}, errors.New("refused: the statement may write, and lode mcp is read-only " +
-					"(plain reads only: SELECT, WITH, VALUES, TABLE, EXPLAIN, SHOW, ... without data-modifying words or functions with side effects)")
+				return queryOut{}, errMayWrite
 			}
 			limit := clamp(in.Limit, defaultQueryRows, s.rowLimit)
 			ctx, cancel := context.WithTimeout(ctx, s.queryTimeout)
 			defer cancel()
 			res, err := db.Query(ctx, stmt, limit)
 			if err != nil {
-				if errors.Is(err, context.DeadlineExceeded) {
-					return queryOut{}, fmt.Errorf("the statement ran longer than %s and was cancelled", s.queryTimeout)
-				}
-				return queryOut{}, err
+				return queryOut{}, s.statementErr(err)
 			}
 			return queryResult(res), nil
 		})
+
+	addTool(s, "sql_explain",
+		"Show the plan of one read-only query (SELECT, WITH, VALUES or TABLE; pass it without EXPLAIN): "+
+			"the scans, indexes and joins the server picks, with estimated rows and costs. analyze: true "+
+			"runs the query to the end (EXPLAIN ANALYZE) and adds actual rows and times; its rows are "+
+			"discarded. Statements that may write are refused, as in sql_query. The plan comes as the "+
+			"server prints it: Postgres text, MySQL tree, MariaDB JSON. 30 s timeout.",
+		func(ctx context.Context, in explainIn) (explainOut, error) {
+			db, err := s.sqlDB(ctx, in.Connection)
+			if err != nil {
+				return explainOut{}, err
+			}
+			f := db.Flavor()
+			stmt := sqldb.TrimStatement(in.Statement)
+			if sqldb.Blank(f, stmt) {
+				return explainOut{}, errors.New("statement is empty")
+			}
+			// With analyze the statement runs: refuse what sql_query
+			// refuses, also when it does not.
+			if sqldb.MayWrite(f, stmt) {
+				return explainOut{}, errMayWrite
+			}
+			q, err := sqldb.Explain(f, stmt, in.Analyze)
+			switch {
+			case errors.Is(err, sqldb.ErrExplainTwice):
+				return explainOut{}, fmt.Errorf("%w (analyze: true asks for EXPLAIN ANALYZE)", err)
+			case err != nil:
+				return explainOut{}, err
+			}
+			ctx, cancel := context.WithTimeout(ctx, s.queryTimeout)
+			defer cancel()
+			res, err := db.Query(ctx, q, 0)
+			if err != nil {
+				return explainOut{}, s.statementErr(err)
+			}
+			return explainResult(f, res), nil
+		})
+}
+
+// errMayWrite refuses a statement MayWrite flags (sql_query, sql_explain).
+var errMayWrite = errors.New("refused: the statement may write, and lode mcp is read-only " +
+	"(plain reads only: SELECT, WITH, VALUES, TABLE, EXPLAIN, SHOW, ... without data-modifying words or functions with side effects)")
+
+// statementErr explains a statement that ran out of time.
+func (s *Server) statementErr(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("the statement ran longer than %s and was cancelled", s.queryTimeout)
+	}
+	return err
 }
 
 func table(t sqldb.Table) tableOut {
@@ -315,6 +377,39 @@ func queryResult(res *sqldb.QueryResult) queryOut {
 			break
 		}
 		out.Rows = append(out.Rows, r)
+	}
+	return out
+}
+
+// explainResult turns the rows of an EXPLAIN into the plan's lines, within
+// the result limits: Postgres prints a row per line, MySQL and MariaDB one
+// value holding every line.
+func explainResult(f sqldb.Flavor, res *sqldb.QueryResult) explainOut {
+	out := explainOut{Engine: f.String(), Format: sqldb.PlanFormat(f), Plan: []string{}, ElapsedMs: millis(res.Elapsed)}
+	var b budget
+	for _, row := range res.Rows {
+		for _, v := range row {
+			var text string
+			switch x := v.(type) {
+			case nil:
+				continue
+			case string:
+				text = x
+			case []byte:
+				text = string(x)
+			default:
+				text = fmt.Sprint(x)
+			}
+			for line := range strings.SplitSeq(strings.TrimRight(text, "\r\n"), "\n") {
+				line, cut := capText(strings.TrimSuffix(line, "\r"))
+				if !b.fits(line) {
+					out.Truncated = true
+					return out
+				}
+				out.Plan = append(out.Plan, line)
+				out.Truncated = out.Truncated || cut
+			}
+		}
 	}
 	return out
 }

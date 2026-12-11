@@ -309,7 +309,7 @@ func TestToolsAreReadOnly(t *testing.T) {
 		"check_connection", "kafka_brokers", "kafka_describe_group", "kafka_describe_topic",
 		"kafka_list_groups", "kafka_list_topics", "kafka_read_messages", "list_connections",
 		"redis_command", "redis_get", "redis_info", "redis_scan", "redis_slowlog",
-		"sql_describe_table", "sql_list_schemas", "sql_list_tables", "sql_query",
+		"sql_describe_table", "sql_explain", "sql_list_schemas", "sql_list_tables", "sql_query",
 	}
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
@@ -522,6 +522,80 @@ func TestSQLQueryTimeout(t *testing.T) {
 	h.srv.queryTimeout = 50 * time.Millisecond
 	h.sql.SetDelay(5 * time.Second)
 	h.mustFail(t, "sql_query", map[string]any{"connection": "pg-local", "statement": "select 1"}, "longer than 50ms")
+	h.mustFail(t, "sql_explain", map[string]any{"connection": "pg-local", "statement": "select 1", "analyze": true}, "longer than 50ms")
+}
+
+func TestSQLExplain(t *testing.T) {
+	h := newHarness(t)
+	var stmts []string
+	var limits []int
+	var rows [][]any
+	h.sql.SetQuery(func(stmt string, limit int) (*sqldb.QueryResult, error) {
+		stmts, limits = append(stmts, stmt), append(limits, limit)
+		return &sqldb.QueryResult{ResultSet: sqldb.ResultSet{
+			Fields: []sqldb.Field{{Name: "QUERY PLAN", Type: "TEXT"}}, Rows: rows, Elapsed: 2 * time.Millisecond,
+		}, RowsAffected: -1}, nil
+	})
+
+	// Postgres prints a row per line.
+	rows = [][]any{
+		{"Seq Scan on orders  (cost=0.00..1.05 rows=5 width=8)"},
+		{"  Filter: (status = 'paid'::text)"},
+	}
+	var out explainOut
+	h.mustCall(t, "sql_explain", map[string]any{"connection": "pg-local", "statement": "select id from orders where status = 'paid';"}, &out)
+	if out.Engine != "postgres" || out.Format != "text" || out.Truncated || out.ElapsedMs != 2 ||
+		!slices.Equal(out.Plan, []string{rows[0][0].(string), rows[1][0].(string)}) {
+		t.Errorf("explain = %+v", out)
+	}
+	h.mustCall(t, "sql_explain", map[string]any{"connection": "pg-local", "statement": "select 1", "analyze": true}, nil)
+	want := []string{
+		"EXPLAIN (FORMAT TEXT) select id from orders where status = 'paid'",
+		"EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) select 1",
+	}
+	if !slices.Equal(stmts, want) || !slices.Equal(limits, []int{0, 0}) {
+		t.Errorf("statements = %q, limits = %v; want %q, all rows", stmts, limits, want)
+	}
+
+	// MySQL and MariaDB print one value holding every line (as text or
+	// bytes); a line longer than a value's limit is cut and says so.
+	long := strings.Repeat("x", maxValueBytes+100)
+	rows = [][]any{{[]byte("-> Filter: (orders.status = 'paid')\r\n    -> Table scan on orders\n")}, {nil}, {long}}
+	out = explainOut{}
+	h.mustCall(t, "sql_explain", map[string]any{"connection": "pg-local", "statement": "select 1"}, &out)
+	if len(out.Plan) != 3 || out.Plan[0] != "-> Filter: (orders.status = 'paid')" || out.Plan[1] != "    -> Table scan on orders" ||
+		!strings.HasSuffix(out.Plan[2], "…") || len(out.Plan[2]) > maxValueBytes+len("…") || !out.Truncated {
+		t.Errorf("explain = %q, truncated = %v", out.Plan, out.Truncated)
+	}
+}
+
+// TestSQLExplainRefusesWrites: sql_explain refuses what sql_query refuses,
+// with analyze or without, and takes only one query to explain; nothing
+// refused reaches the backend.
+func TestSQLExplainRefusesWrites(t *testing.T) {
+	h := newHarness(t)
+	for _, stmt := range []string{
+		"delete from orders",
+		"UPDATE orders SET status = 'x'",
+		"with d as (delete from orders returning *) select * from d",
+		"select nextval('orders_id_seq')",
+		"select pg_advisory_lock(1)",
+		"select * from orders for update",
+		"explain analyze delete from orders",
+		"analyze orders",
+		"select 1; select 2",
+	} {
+		for _, analyze := range []bool{false, true} {
+			h.mustFail(t, "sql_explain", map[string]any{"connection": "pg-local", "statement": stmt, "analyze": analyze}, "read-only")
+		}
+	}
+	h.mustFail(t, "sql_explain", map[string]any{"connection": "pg-local", "statement": "explain analyze select 1"}, "analyze: true")
+	h.mustFail(t, "sql_explain", map[string]any{"connection": "pg-local", "statement": "show work_mem"}, "can be explained")
+	h.mustFail(t, "sql_explain", map[string]any{"connection": "pg-local", "statement": "  ;  "}, "empty")
+	h.mustFail(t, "sql_explain", map[string]any{"connection": "cache", "statement": "select 1"}, "redis_ tools")
+	if q := h.sql.Queries(); len(q) != 0 {
+		t.Errorf("statements reached the backend: %q", q)
+	}
 }
 
 func TestQueryResultLimits(t *testing.T) {
@@ -767,6 +841,7 @@ func TestDebugLogHoldsNoData(t *testing.T) {
 		return nil, errors.New(`syntax error at or near "secret_table_xyz"`)
 	})
 	h.mustFail(t, "sql_query", map[string]any{"connection": "pg-local", "statement": "select * from secret_table_xyz"}, "syntax error")
+	h.mustFail(t, "sql_explain", map[string]any{"connection": "pg-local", "statement": "select * from secret_table_xyz"}, "syntax error")
 	ok(t, h.redis.Set("secret-key-abc", "v"))
 	h.mustCall(t, "redis_command", map[string]any{"connection": "cache", "args": []string{"GET", "secret-key-abc"}}, nil)
 	log := h.log.String()
@@ -775,7 +850,7 @@ func TestDebugLogHoldsNoData(t *testing.T) {
 			t.Errorf("debug log contains %q:\n%s", s, log)
 		}
 	}
-	if !strings.Contains(log, "tool=sql_query") || !strings.Contains(log, "conn=pg-local") {
+	if !strings.Contains(log, "tool=sql_query") || !strings.Contains(log, "tool=sql_explain") || !strings.Contains(log, "conn=pg-local") {
 		t.Errorf("debug log does not name the tool and connection:\n%s", log)
 	}
 }
@@ -904,6 +979,7 @@ func TestResultsFitInline(t *testing.T) {
 		args map[string]any
 	}{
 		{"sql_query", map[string]any{"connection": "pg-local", "statement": "select * from big", "limit": 1000}},
+		{"sql_explain", map[string]any{"connection": "pg-local", "statement": "select * from big", "analyze": true}},
 		{"redis_scan", map[string]any{"connection": "cache", "limit": 1000}},
 	} {
 		res, err := h.cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})

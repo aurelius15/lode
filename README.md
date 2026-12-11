@@ -154,11 +154,11 @@ and mark each connection an agent may use with `mcp: true` (none is served witho
     mcp: true
 ```
 
-Then ask, for example, "which orders in pg-local have no items?" or "what is the lag of the orders-indexer group?". The agent gets 17 tools: `list_connections` and `check_connection`; `sql_list_schemas`, `sql_list_tables`, `sql_describe_table` and `sql_query`; `redis_scan`, `redis_get`, `redis_command`, `redis_info` and `redis_slowlog`; `kafka_list_topics`, `kafka_describe_topic`, `kafka_read_messages`, `kafka_list_groups`, `kafka_describe_group` and `kafka_brokers`.
+Then ask, for example, "which orders in pg-local have no items?", "why is this query slow on pg-local?" or "what is the lag of the orders-indexer group?". The agent gets 18 tools: `list_connections` and `check_connection`; `sql_list_schemas`, `sql_list_tables`, `sql_describe_table`, `sql_query` and `sql_explain` (a query's plan, with `analyze` its actual rows and times); `redis_scan`, `redis_get`, `redis_command`, `redis_info` and `redis_slowlog`; `kafka_list_topics`, `kafka_describe_topic`, `kafka_read_messages`, `kafka_list_groups`, `kafka_describe_group` and `kafka_brokers`.
 
 - **Read-only, always**: every connection is opened read-only whatever its `readonly:` says. SQL statements that may write are refused before they are sent (and the session is read-only too), Redis write, admin and dangerous commands are refused, Kafka is read without a consumer group, and no tool writes.
 - **Opt-in per connection**: only connections with `mcp: true` are served, prod ones included; `lode ls` shows them in its `MCP` column. `lode mcp pg-local billing-dev` serves just those two; naming one without `mcp: true` is an error. What the agent reads goes to its model provider, so mark only connections whose data may go there.
-- **Bounded results**: 100 rows, 100 keys or 20 messages unless the agent asks for more (up to a cap), values cut at 4 KiB, a result at 32 KiB, with a `truncated` flag; `sql_query` stops after 30 s.
+- **Bounded results**: 100 rows, 100 keys or 20 messages unless the agent asks for more (up to a cap), values cut at 4 KiB, a result at 32 KiB, with a `truncated` flag; `sql_query` and `sql_explain` stop after 30 s.
 - **Passwords** are resolved by lode as in the TUI (a keychain or 1Password prompt comes once per connection) and never reach the agent. Use `--config` in the command for another config file; after editing the config, reconnect the server (`/mcp` in Claude Code).
 
 ## Files

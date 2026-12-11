@@ -103,12 +103,40 @@ func TestIntegrationMCPSQLReadOnly(t *testing.T) {
 		_, _ = rw.Query(context.Background(), `DROP TABLE IF EXISTS lode_it_mcp`, 0)
 	})
 	h.mustFail(t, "sql_query", map[string]any{"connection": "pg-local", "statement": "select lode_it_mcp_write()"}, "read-only transaction")
+	// sql_explain with analyze runs the query, and the session refuses the
+	// write the same way; a plain EXPLAIN plans it without running it.
+	h.mustFail(t, "sql_explain", map[string]any{"connection": "pg-local", "statement": "select lode_it_mcp_write()", "analyze": true}, "read-only transaction")
+	h.mustCall(t, "sql_explain", map[string]any{"connection": "pg-local", "statement": "select lode_it_mcp_write()"}, nil)
 	res, err := rw.Query(ctx, `SELECT count(*) FROM lode_it_mcp`, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if n := res.Rows[0][0]; n != int64(0) {
 		t.Errorf("lode_it_mcp has %v rows after a refused write, want 0", n)
+	}
+}
+
+// TestIntegrationMCPSQLExplain: on real servers sql_explain returns each
+// engine's plan in its format, and with analyze the actual rows and times.
+func TestIntegrationMCPSQLExplain(t *testing.T) {
+	h, _, _ := realHarness(t, "pg-local", "mysql-local", "mariadb-local")
+	const query = "select id from users where name like '%a%'"
+	for name, want := range map[string]struct{ format, actual string }{
+		"pg-local":      {"text", "actual time="},
+		"mysql-local":   {"tree", "actual time="},
+		"mariadb-local": {"json", `"r_rows"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, analyze := range []bool{false, true} {
+				var out explainOut
+				h.mustCall(t, "sql_explain", map[string]any{"connection": name, "statement": query, "analyze": analyze}, &out)
+				plan := strings.Join(out.Plan, "\n")
+				if out.Format != want.format || out.Truncated || !strings.Contains(plan, "users") ||
+					strings.Contains(plan, want.actual) != analyze {
+					t.Errorf("analyze %v: format %q, truncated %v, plan:\n%s", analyze, out.Format, out.Truncated, plan)
+				}
+			}
+		})
 	}
 }
 

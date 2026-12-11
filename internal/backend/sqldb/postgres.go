@@ -30,6 +30,16 @@ const pgReadOnlyOption = "-c default_transaction_read_only=on"
 // the connection is closed.
 const pgCancelGrace = 3 * time.Second
 
+// Prefixes that turn a query into the statement showing its plan
+// (Explain): EXPLAIN in text format, and with ANALYZE the actual rows,
+// times and buffers (the query runs; its rows are discarded). Checked
+// against Postgres 17 by the integration tests; the options are
+// Postgres 9.0's, so 13–16 take them too.
+const (
+	pgExplain        = `EXPLAIN (FORMAT TEXT) `
+	pgExplainAnalyze = `EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) `
+)
+
 func openPostgres(c *config.Connection, password secret.Value, timeout time.Duration) (*sql.DB, error) {
 	cfg, err := postgresConfig(c, password, timeout)
 	if err != nil {

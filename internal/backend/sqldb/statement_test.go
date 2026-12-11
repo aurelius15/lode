@@ -1,6 +1,9 @@
 package sqldb
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func TestMayWrite(t *testing.T) {
 	cases := []struct {
@@ -262,5 +265,70 @@ func TestTrimAndBlank(t *testing.T) {
 	// # is an operator in Postgres, not a comment.
 	if Blank(Postgres, "# 1") {
 		t.Error("# is code on Postgres")
+	}
+}
+
+func TestExplain(t *testing.T) {
+	cases := []struct {
+		f       Flavor
+		query   string
+		analyze bool
+		want    string
+	}{
+		{Postgres, "select * from orders;", false, "EXPLAIN (FORMAT TEXT) select * from orders"},
+		{Postgres, "select 1", true, "EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) select 1"},
+		{Postgres, "  -- why slow?\nWITH x AS (SELECT 1) SELECT * FROM x", false, "EXPLAIN (FORMAT TEXT) -- why slow?\nWITH x AS (SELECT 1) SELECT * FROM x"},
+		{Postgres, "(select 1) union (select 2)", false, "EXPLAIN (FORMAT TEXT) (select 1) union (select 2)"},
+		{Postgres, "values (1), (2)", false, "EXPLAIN (FORMAT TEXT) values (1), (2)"},
+		{Postgres, "table orders", true, "EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) table orders"},
+		{MySQL, "select 1", false, "EXPLAIN FORMAT=TREE select 1"},
+		{MySQL, "/* c */ select 1", true, "EXPLAIN ANALYZE FORMAT=TREE /* c */ select 1"},
+		{MySQL, "TABLE orders", false, "EXPLAIN FORMAT=TREE TABLE orders"},
+		{MariaDB, "select 1", false, "EXPLAIN FORMAT=JSON select 1"},
+		{MariaDB, "select 1", true, "ANALYZE FORMAT=JSON select 1"},
+	}
+	for _, c := range cases {
+		got, err := Explain(c.f, c.query, c.analyze)
+		if err != nil || got != c.want {
+			t.Errorf("Explain(%s, %q, %v) = %q, %v; want %q", c.f, c.query, c.analyze, got, err, c.want)
+		}
+	}
+
+	refused := []struct {
+		f     Flavor
+		query string
+		want  error
+	}{
+		{Postgres, " ; -- nothing", ErrEmptyStatement},
+		{Postgres, "explain select 1", ErrExplainTwice},
+		{Postgres, "/* x */ EXPLAIN (ANALYZE) select 1", ErrExplainTwice},
+		{MySQL, "describe orders", ErrExplainTwice},
+		{MySQL, "DESC ANALYZE select 1", ErrExplainTwice},
+		{MariaDB, "analyze format=json select 1", ErrExplainTwice},
+		{Postgres, "analyze orders", ErrNotExplainable},
+		{MySQL, "ANALYZE TABLE orders", ErrNotExplainable},
+		// MariaDB has no TABLE statement, and ANALYZE … TABLE would
+		// update statistics.
+		{MariaDB, "table orders", ErrNotExplainable},
+		{MySQL, "/*! ANALYZE */ select 1", ErrNotExplainable},
+		{MySQL, "FOR CONNECTION 12", ErrNotExplainable},
+		{Postgres, "show work_mem", ErrNotExplainable},
+		{Postgres, "delete from orders", ErrNotExplainable},
+		{Postgres, "execute plan1", ErrNotExplainable},
+		{Postgres, `"select" 1`, ErrNotExplainable},
+		{Postgres, "(1)", ErrNotExplainable},
+		{Postgres, "select 1; select 2", ErrNotExplainable},
+		{MySQL, "select 1; delete from orders", ErrNotExplainable},
+	}
+	for _, c := range refused {
+		if got, err := Explain(c.f, c.query, true); !errors.Is(err, c.want) {
+			t.Errorf("Explain(%s, %q) = %q, %v; want %v", c.f, c.query, got, err, c.want)
+		}
+	}
+
+	for f, want := range map[Flavor]string{Postgres: "text", MySQL: "tree", MariaDB: "json"} {
+		if got := PlanFormat(f); got != want {
+			t.Errorf("PlanFormat(%s) = %q, want %q", f, got, want)
+		}
 	}
 }

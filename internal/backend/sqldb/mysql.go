@@ -30,6 +30,22 @@ const (
 	mariadbReadOnlyVar = "tx_read_only"
 )
 
+// Prefixes that turn a query into the statement showing its plan
+// (Explain). MySQL prints its tree format: FORMAT=TREE needs MySQL
+// 8.0.16+, and EXPLAIN ANALYZE FORMAT=TREE (the query runs; its rows are
+// discarded) 8.0.21+, which first takes a format after ANALYZE; naming
+// the format keeps a server whose explain_format is JSON printing the
+// tree. MariaDB has no tree format: EXPLAIN FORMAT=JSON, and ANALYZE
+// FORMAT=JSON (its EXPLAIN ANALYZE). Checked against MySQL 8.0.18, 8.0.21
+// and 8.4 grammars, and run on MySQL 8.4 and MariaDB 11.4 by the
+// integration tests.
+const (
+	mysqlExplain          = `EXPLAIN FORMAT=TREE `
+	mysqlExplainAnalyze   = `EXPLAIN ANALYZE FORMAT=TREE `
+	mariadbExplain        = `EXPLAIN FORMAT=JSON `
+	mariadbExplainAnalyze = `ANALYZE FORMAT=JSON `
+)
+
 const mysqlDefaultPort = "3306"
 
 // The driver logs some connection errors to stderr by default, which would
