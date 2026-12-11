@@ -67,8 +67,8 @@ type Server struct {
 	byName   map[string]*config.Connection
 	timeout  time.Duration
 	rowLimit int
-	// queryTimeout bounds sql_query, readTimeout kafka_read_messages
-	// (variables for tests).
+	// queryTimeout bounds sql_query and sql_explain, readTimeout
+	// kafka_read_messages (variables for tests).
 	queryTimeout time.Duration
 	readTimeout  time.Duration
 

@@ -1,6 +1,7 @@
 package sqldb
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"unicode"
@@ -205,6 +206,74 @@ func ChangesSession(f Flavor, stmt string) bool {
 		}
 	}
 	return false
+}
+
+// explainable start the queries Explain takes: reads that have a plan.
+// MariaDB has no TABLE statement, and its ANALYZE must never be followed
+// by TABLE (ANALYZE TABLE updates statistics), so there it takes only
+// SELECT, WITH and VALUES.
+var explainable = []string{"SELECT", "WITH", "VALUES", "TABLE"}
+
+// Errors of Explain.
+var (
+	// ErrExplainTwice is returned for a statement that shows a plan
+	// already (EXPLAIN, DESCRIBE, DESC; on MariaDB also ANALYZE).
+	ErrExplainTwice = errors.New("the statement is an EXPLAIN or DESCRIBE already: pass the query itself")
+	// ErrNotExplainable is returned for anything else but one query.
+	ErrNotExplainable = errors.New("only one SELECT, WITH, VALUES or TABLE statement can be explained")
+)
+
+// Explain returns the statement that shows the plan of query, one
+// statement starting with SELECT, WITH, VALUES or TABLE (on MariaDB not
+// TABLE), in the form the engine prints for people (PlanFormat). With
+// analyze set the query runs and the plan holds actual rows and times;
+// its rows are discarded. Explain does not judge whether the query may
+// write (WITH … DELETE, nextval): callers check MayWrite first.
+func Explain(f Flavor, query string, analyze bool) (string, error) {
+	query = TrimStatement(query)
+	sc := scan(f, query)
+	switch {
+	case !sc.code:
+		return "", ErrEmptyStatement
+	case sc.multi || len(sc.words) == 0:
+		return "", ErrNotExplainable
+	}
+	first := sc.words[0]
+	switch {
+	case first.is("EXPLAIN"), first.is("DESCRIBE"), first.is("DESC"), f == MariaDB && first.is("ANALYZE"):
+		return "", ErrExplainTwice
+	case first.quoted, !slices.Contains(explainable, first.text), f == MariaDB && first.text == "TABLE":
+		return "", ErrNotExplainable
+	}
+	var prefix string
+	switch {
+	case f == Postgres && analyze:
+		prefix = pgExplainAnalyze
+	case f == Postgres:
+		prefix = pgExplain
+	case f == MariaDB && analyze:
+		prefix = mariadbExplainAnalyze
+	case f == MariaDB:
+		prefix = mariadbExplain
+	case analyze:
+		prefix = mysqlExplainAnalyze
+	default:
+		prefix = mysqlExplain
+	}
+	return prefix + query, nil
+}
+
+// PlanFormat names the format of Explain's plans: "text" on Postgres,
+// "tree" on MySQL, "json" on MariaDB.
+func PlanFormat(f Flavor) string {
+	switch f {
+	case MySQL:
+		return "tree"
+	case MariaDB:
+		return "json"
+	default:
+		return "text"
+	}
 }
 
 // scanned is what scan finds in a statement.
