@@ -252,6 +252,38 @@ func TestIntegrationMCPKafka(t *testing.T) {
 	if len(msgs.Messages) != 6 || len(parts) != 6 || !msgs.Truncated {
 		t.Errorf("shared filter = %d messages from %d partitions, truncated %v", len(msgs.Messages), len(parts), msgs.Truncated)
 	}
+	// jq selects and reshapes one message among all of them, reading its
+	// value and headers.
+	msgs = readOut{}
+	h.mustCall(t, "kafka_read_messages", map[string]any{"connection": "kafka-local", "topic": "lode.orders", "start": "oldest",
+		"jq": `select(.value.order == 88123) | {key, amount: .value.amount, trace: (.headers | from_entries)["trace-id"]}`}, &msgs)
+	if len(msgs.Messages) != 1 || len(msgs.Messages[0].Output) != 1 || msgs.Scanned < 600 || msgs.JQErrors != 0 {
+		t.Fatalf("jq = %+v", msgs)
+	}
+	got, _ := msgs.Messages[0].Output[0].(map[string]any)
+	n := uint64(123)
+	if got["key"] != "order-88123" || got["amount"] != 133.23 || got["trace"] != fmt.Sprintf("%016x", n*0x9e3779b97f4a7c15) {
+		t.Errorf("jq output = %v", got)
+	}
+	// count_by over the seeded messages: four types, 150 each; 37 SKUs,
+	// the first eight once more than the others.
+	msgs = readOut{}
+	h.mustCall(t, "kafka_read_messages", map[string]any{"connection": "kafka-local", "topic": "lode.orders", "start": "oldest",
+		"filter": "source=lode-seed", "count_by": ".value.type"}, &msgs)
+	if msgs.Counts == nil || len(*msgs.Counts) != 4 || msgs.Matched != 600 || msgs.Truncated {
+		t.Fatalf("count_by type = %+v", msgs)
+	}
+	for _, c := range *msgs.Counts {
+		if c.Count != 150 {
+			t.Errorf("count_by type: %v × %d, want 150", c.Value, c.Count)
+		}
+	}
+	msgs = readOut{}
+	h.mustCall(t, "kafka_read_messages", map[string]any{"connection": "kafka-local", "topic": "lode.orders", "start": "oldest",
+		"filter": "source=lode-seed", "count_by": ".value.items[].sku", "limit": 5}, &msgs)
+	if msgs.Counts == nil || len(*msgs.Counts) != 5 || (*msgs.Counts)[0] != (countOut{Value: "sku-0", Count: 17}) || msgs.Values != 37 || !msgs.Truncated {
+		t.Errorf("count_by sku = %+v", msgs)
+	}
 	h.mustCall(t, "kafka_describe_topic", map[string]any{"connection": "kafka-local", "topic": "lode.orders"}, nil)
 	h.mustCall(t, "kafka_brokers", conn, nil)
 
