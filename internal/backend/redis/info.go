@@ -310,7 +310,9 @@ func parseShards(raw any) []ClusterNode {
 		var slots []SlotRange
 		flat, _ := f["slots"].([]any)
 		for i := 0; i+1 < len(flat); i += 2 {
-			slots = append(slots, SlotRange{From: int(toInt(flat[i])), To: int(toInt(flat[i+1]))})
+			if r, ok := slotRange(toInt(flat[i]), toInt(flat[i+1])); ok {
+				slots = append(slots, r)
+			}
 		}
 		nodes, _ := f["nodes"].([]any)
 		start := len(out)
@@ -377,13 +379,16 @@ func parseClusterNodes(s string) []ClusterNode {
 				continue // a slot being migrated or imported
 			}
 			from, to, rng := strings.Cut(sl, "-")
-			a, err1 := strconv.Atoi(from)
+			a, err1 := strconv.ParseInt(from, 10, 64)
 			b, err2 := a, error(nil)
 			if rng {
-				b, err2 = strconv.Atoi(to)
+				b, err2 = strconv.ParseInt(to, 10, 64)
 			}
-			if err1 == nil && err2 == nil {
-				cn.Slots = append(cn.Slots, SlotRange{From: a, To: b})
+			if err1 != nil || err2 != nil {
+				continue
+			}
+			if r, ok := slotRange(a, b); ok {
+				cn.Slots = append(cn.Slots, r)
 			}
 		}
 		if p[3] != "-" {
@@ -398,6 +403,19 @@ func parseClusterNodes(s string) []ClusterNode {
 		}
 	}
 	return out
+}
+
+// maxSlot is the last of a Redis Cluster's 16384 hash slots.
+const maxSlot = 16383
+
+// slotRange checks a slot range read from the server before narrowing
+// it to int: both ends within 0..maxSlot, from not after to. A range
+// outside that is no slot of the cluster and is dropped.
+func slotRange(from, to int64) (SlotRange, bool) {
+	if from < 0 || from > maxSlot || to < from || to > maxSlot {
+		return SlotRange{}, false
+	}
+	return SlotRange{From: int(from), To: int(to)}, true
 }
 
 // sortTopology orders masters by their first slot (slotless ones last),

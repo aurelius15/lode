@@ -2830,3 +2830,16 @@ what they do; this records why.
   comes back as that JSON, cut, as a string, so the result stays valid
   JSON, and a message's outputs stop at a result's size (commas
   counted); both say `truncated`.
+
+## After v0.9.0 — cluster slot ranges checked before use
+
+- **A slot range outside 0..16383, or one that ends before it starts, is
+  dropped.** Redis Cluster has 16384 hash slots, so such a range names
+  no slot of the cluster; the node and its other ranges stay. Both
+  topology readers (CLUSTER SHARDS and CLUSTER NODES) share the one
+  check, so they agree on what a server's reply means.
+- **Checked before narrowing to `int`.** The slot numbers arrive as
+  64-bit integers; bounding them first means no conversion can wrap on
+  a platform where `int` is 32 bits (CodeQL's
+  `go/incorrect-integer-conversion`). Releases are 64-bit only, so this
+  changes nothing a release did with a well-behaved server.
