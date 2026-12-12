@@ -166,6 +166,36 @@ func TestParseClusterNodes(t *testing.T) {
 	}
 }
 
+// TestParseTopologyDropsBadSlots: a slot range outside the cluster's
+// 16384 slots, or one that ends before it starts, is dropped by both
+// parsers; the node and its good ranges stay.
+func TestParseTopologyDropsBadSlots(t *testing.T) {
+	want := []SlotRange{{0, 0}, {16383, 16383}}
+
+	flat := []any{
+		int64(0), int64(0),
+		int64(1 << 40), int64(1<<40 + 5), // beyond int32 and the slots
+		int64(-1), int64(3),
+		int64(20), int64(10),
+		int64(16000), int64(16384),
+		int64(16383), int64(16383),
+	}
+	raw := []any{map[any]any{"slots": flat, "nodes": []any{
+		map[any]any{"id": "a", "endpoint": "127.0.0.1", "port": int64(17000), "role": "master", "health": "online"},
+	}}}
+	got := sortTopology(parseShards(raw))
+	if len(got) != 1 || fmt.Sprint(got[0].Slots) != fmt.Sprint(want) {
+		t.Fatalf("CLUSTER SHARDS: %+v, want slots %v", got, want)
+	}
+
+	s := "66e7 127.0.0.1:17000@27000 myself,master - 0 0 1 connected " +
+		"0 1099511627776-1099511627781 -1-3 20-10 16000-16384 99999999999999999999 16383\n"
+	got = sortTopology(parseClusterNodes(s))
+	if len(got) != 1 || fmt.Sprint(got[0].Slots) != fmt.Sprint(want) {
+		t.Fatalf("CLUSTER NODES: %+v, want slots %v", got, want)
+	}
+}
+
 // fakeReplyErr is a server error reply (go-redis's Error interface).
 type fakeReplyErr string
 
